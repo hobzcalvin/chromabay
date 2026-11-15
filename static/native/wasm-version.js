@@ -1,1 +1,1 @@
-window.__WASM_VERSION="2de5e010d9dc";
+window.__WASM_VERSION="7cfea8fd4205";
