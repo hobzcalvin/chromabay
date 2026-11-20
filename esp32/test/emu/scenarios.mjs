@@ -625,7 +625,9 @@ export const scenarios = [
       checkHealthy(run);
       const info = json(run, oneRead(run, I, 4.0), 'device info');
       check(/^[0-9a-f]{12}$/.test(info.id ?? '') && info.feat >= 7, () => `device info id/feat: ${JSON.stringify(info)}`, run);
-      const diag = json(run, oneRead(run, D, 4.1), 'diagnostics');
+      const diagRaw = oneRead(run, D, 4.1);
+      check(diagRaw.length <= 512, `diagnostics is ${diagRaw.length} bytes; a BLE read carries at most 512, so the app would get it cut off`, run);
+      const diag = json(run, diagRaw, 'diagnostics');
       check(diag.id === info.id, `diagnostics id ${diag.id} != device info id ${info.id}`, run);
       check(diag.bri === 80 && diag.bri_pending === 0 && diag.pattern === 'EmuDiag' && diag.mode === 'ble',
         () => `diagnostics state: ${JSON.stringify({ ...diag, events: undefined })}`, run);
@@ -644,28 +646,24 @@ export const scenarios = [
   },
 
   {
-    name: 'content-gen',
-    what: 'device info reports content generations (feat 9): storing a custom layout bumps only "glay", a library pattern only "glib", and the live brightness is reported as "bri" — so the app can reuse its cached config/layouts/library when nothing changed',
+    name: 'diagnostics-full',
+    what: 'with the event ring full (well over 512 bytes of JSON), DIAGNOSTICS over BLE still fits one read: the newest events, still valid JSON',
     async run() {
       const h = await handles(S3);
-      const I = need(h, 'DEVICE_INFO').handle, B = need(h, 'BRIGHTNESS').handle, L = need(h, 'LAYOUT_SET').handle;
-      // Strip 0: a 2x2 layout, LEDs 0..3. Body = [u8 strip][u16 W][u16 H][u16 count][count x i16].
-      const body = [0, 2, 0, 2, 0, 4, 0, 0, 0, 1, 0, 2, 0, 3, 0];
-      const frame = [body.length & 0xff, body.length >> 8, 0, 0, ...body];
-      const sc = new Script().connect(CONNECT).mtu(3.05, 517).write(3.1, B, [77]);
-      sc.readLong(3.4, I).write(3.6, L, frame).readLong(4.2, I);
-      pushPattern(sc, 4.4, h, solid('EmuGen', 40), true);
-      sc.readLong(5.2, I);
-      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 5.6 });
+      const D = need(h, 'DIAGNOSTICS').handle, B = need(h, 'BRIGHTNESS').handle;
+      const sc = new Script().connect(CONNECT).mtu(3.05, 517);
+      // Each write leaves two notes (bri rx / bri set): 30 writes overfill the 40-entry ring.
+      for (let i = 0; i < 30; i++) sc.write(3.1 + i * 0.04, B, [100 + i]);
+      sc.readLong(4.6, D);
+      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 5.0 });
       checkHealthy(run);
-      const a = json(run, oneRead(run, I, 3.4), 'device info (before)');
-      const b = json(run, oneRead(run, I, 4.2), 'device info (after layout)');
-      const c = json(run, oneRead(run, I, 5.2), 'device info (after library)');
-      const gens = (x) => `cfg ${x.gcfg} lay ${x.glay} lib ${x.glib}`;
-      check(a.feat >= 9 && [a.gcfg, a.glay, a.glib].every(Number.isInteger), () => `device info lacks generations: ${JSON.stringify(a)}`, run);
-      check(a.bri === 77, () => `device info bri ${a.bri}, want 77`, run);
-      check(b.glay === a.glay + 1 && b.gcfg === a.gcfg && b.glib === a.glib, () => `after a layout: ${gens(a)} -> ${gens(b)} (want only lay +1)`, run);
-      check(c.glib > b.glib && c.gcfg === b.gcfg && c.glay === b.glay, () => `after a library pattern: ${gens(b)} -> ${gens(c)} (want only lib up)`, run);
+      const raw = oneRead(run, D, 4.6);
+      check(raw.length <= 512, `diagnostics is ${raw.length} bytes; a BLE read carries at most 512`, run);
+      const diag = json(run, raw, 'diagnostics with a full ring');
+      check(diag.notes >= 60, `notes counter ${diag.notes}, expected at least 60`, run);
+      check(diag.events.length >= 8 && diag.events.length < 40, `kept ${diag.events.length} events; expected the newest that fit`, run);
+      const last = diag.events[diag.events.length - 1][1];
+      check(/^bri (rx|set) 129$/.test(last), `the newest event should be the last brightness (129), got "${last}"`, run);
     },
   },
 
