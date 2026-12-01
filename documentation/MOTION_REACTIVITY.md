@@ -1,0 +1,123 @@
+# Motion reactivity, battery and the status light
+
+This is the "Controller board" experimental channel (`experimental.json` id `board`). It builds on
+the audio channel ([AUDIO_REACTIVITY.md](AUDIO_REACTIVITY.md)) and adds what the ChromaBay
+controller board (`hardware/controller-board`, rev A) carries: a motion sensor, a battery and a
+status light. All of it also works on other boards wired the same way.
+
+## The controller board is set up by itself
+
+At boot the firmware looks for the board's motion sensor (an LSM6DS3TR-C answering on I2C,
+GPIO 8 / 9). When it finds it, every setting that was **never saved** defaults to the board's
+wiring:
+
+| What | Pins | Default |
+|---|---|---|
+| Microphone | PDM: clock 38, data 39 | on |
+| Motion sensor | I2C SDA 8, SCL 9 (0x6A) | on |
+| Battery | GPIO 10 through a 1M/1M divider (×2), charger "power good" on GPIO 12 | saver on |
+| Status light (green) | GPIO 41, active high | button, pattern, app commands, low battery, power on |
+| Current limit | | 1.8 A (the LED rail is a 5 V / 2 A boost) |
+| LEDs | WS2812 on D1 = GPIO 16 (the existing default) | |
+| Relay / shifter /OE / button | 37 / 36 / 42 (already on main, every S3) | |
+
+A saved setting always wins. On any other board nothing is assumed: these features are off
+until set up. Device info carries `"board":"cb-ctrl-a"` when the board was recognised; the device
+card shows "Board: ChromaBay controller" and the battery level.
+
+## Motion
+
+Set up under **Devices → (device) → Motion**. It applies as you change it.
+
+- **Sensor**: an ST LSM6DS3-family part (LSM6DS3, -TR-C, DSL, DSO, ISM330) on any two GPIOs, or
+  **Simulated** (the rocking display the app's preview shows) to try patterns without one.
+- **Live view**: a square standing for the display as you face it, with a ball that rolls
+  downhill, plus how it's oriented ("upright", "lying face up", …), how far it's turned, shake and
+  spin levels, and tap counters.
+- **Which way is up**: two of the sensor's six signed axes, *up* and *right* (the third follows,
+  so all 24 rotations are possible and mirror images are not). Hang the display the way it will be
+  used and press **Up = how it hangs now**; then tip it right and press **Mirror** or **Rotate 90°**
+  until the ball rolls the same way. Defaults: up = sensor +Y, right = sensor +X.
+  - *Not yet checked on a board:* which physical direction the sensor's axes point. From the
+    footprint (unrotated, pin 1 toward the USB end) and ST's drawing, +Y should point toward the
+    USB end and +Z out of the component side. The live view settles it either way.
+- **Taps**: sensitivity, and **Tapping the device works like its button** (tap = click, double
+  tap = double click; off by default so bumps don't change things). The sensor's own tap engine
+  is used on the LSM6DS3 / DSL; other parts fall back to a software detector.
+
+### In patterns
+
+- **Automation**: under a parameter's 🔄, the 📳 Motion row.
+  - *Tilt ←→*, *Tilt ↑↓*: 0.5 when level, toward 1 as the right / bottom edge dips.
+  - *Turn*: how far the display is turned about the viewing axis, 0..1 (wraps).
+  - *Shake*, *Spin*, *Tap* (a pulse on each tap).
+  - The duration field is smoothing: an even glide for Tilt / Turn, a release for the others.
+- **Nodes** ([NODES.md](NODES.md)):
+  - **Sand**: grains with sub-pixel positions, one per pixel, falling along the *apparent*
+    gravity (shakes included, so shaking throws them), sliding off piles at a natural slope.
+    The classic LED-matrix "pixel dust" approach.
+  - **Fluid**: a small FLIP simulation (particles carry the water and its color; a grid of up to
+    32 × 32 cells keeps it incompressible), the technique behind the well-known LED fluid pendants.
+    Water (foam where it's fast), rainbow, or one color.
+  - **Motion**: the sensor as an image (Ball, Horizon, Tilt → R/G/B, Shake, Tap), like the Audio node.
+- **Examples**: **Add motion example patterns** on the Motion tab adds Sand Pour, Rainbow Water,
+  Ocean in a Box, Level Horizon, Marble, Shake the Rainbow and Tap Flash. 📳 before a name marks a
+  pattern that reacts to motion (as 🎤 does for audio).
+- **Preview**: the editor shows a 📳 button for motion patterns. The preview starts on the
+  simulated display (rocking up to ~45°, a tap every 4 s, a shake every 12 s, deterministic so
+  thumbnails are stable); on a phone, the button switches to the phone's own motion sensor, run
+  through the same C++ processor as the firmware.
+
+### How it works
+
+`native/MotionInput.h` is shared by the firmware and the WASM preview: the feature struct, the
+mount mapping, the `Processor` (15 ms smoothing for the apparent gravity, a 0.25 s average for
+the steady "down", shake level with instant attack and 0.5 s release, shake / tap / free-fall
+events) and the simulation. All in the pattern frame: x right, y down, z toward the viewer.
+
+On the device, `esp32/src/motion_input.h` reads the sensor at 100 Hz on a task on core 0
+(208 Hz output rate, ±4 g, ±500 °/s), learns the gyro's zero-rate offset whenever the device is
+still, and copies the latest features into `Motion::g_features` once per frame. Cost: a 4 KB
+stack and under 1% of a core.
+
+Wire protocol: endpoint `MOTION_CONFIG` (`a0be83e2-…`). A read returns JSON (settings, status,
+live values including the raw sensor-frame accelerometer); a write is a msgpack patch of
+`en sda scl addr ri up tap tapbtn sim`. Device info reports `"motion":1`.
+
+## Battery, current limit and the status light
+
+Under **Devices → (device) → Power**.
+
+- **Battery**: percent from a single-cell LiPo curve, voltage, and USB present (from the
+  charger's "power good"). On USB the reading is the charger's voltage, so the percentage only
+  means much on battery; "charged" vs "charging" is guessed from the voltage (the red charge LED
+  is the hardware's own).
+- **Battery saver** (on battery only): brightness is scaled down from **Start dimming below**
+  (15%) to a quarter, and the LEDs, and through the relay their power, go off at **Turn the
+  LEDs off at** (3%). They come back on USB, or once the cell recovers a few percent.
+- **Current limit** (WLED's ABL): each frame's LED current is estimated just before it is sent
+  (55 mA per LED at full white, 1 mA per dark LED, both like WLED) and brightness is capped to
+  keep it under the maximum. The battery saver and the limiter set a cap on the output; the
+  brightness setting itself is untouched.
+- **Status light**: dark normally, it answers briefly: a blink per button click (two for a double),
+  a soft pulse on a pattern change, a short dim flicker for each command from the app (time syncs
+  and data reads don't count), a double blink every 5 s on low battery, a flash at power-on, and
+  optionally a blink per tap. Each is a checkbox; brightness is adjustable. **Blink it** flashes it
+  for 4 s to find a device.
+
+Wire protocol: endpoint `POWER_CONFIG` (`a0be83e1-…`): `bpin bdiv bcal pg blow boff bsave sled
+sledm sledb maxma ledma` (+ `id` = identify); reads add `v pct usb cap bri ma abl state note`.
+Device info reports `"power":1` and, when known, `"bat"` (%) and `"usb"`.
+
+## Tests
+
+- `esp32/test/motion_test.cpp` (the `motion` scenario of `esp32/test/emu/run.mjs`): the mount's
+  24 rotations, the processor (upright / turned / flat, shakes, taps, spin, free fall), the
+  simulation, the motion shapes, and Sand / Fluid / Motion physics on 16 × 16, strips and large
+  canvases.
+- Verified on a rev A board (ChromaBay_DA90): board recognised, sensor at 100 Hz with |a| = 1.008 g
+  at rest, gyro offset learned to 0.0 °/s, mic capturing (PDM, slot A), battery 4.22 V on USB, all
+  seven examples at 50 fps, the current limiter engaging (330 mA estimate → 300 mA test limit),
+  and the app's Motion / Power tabs live over Web Bluetooth.
+- Not yet checked on hardware (needs hands): which way the sensor's axes physically point, taps,
+  the status light's look, the battery saver on battery power, and the mic hearing actual sound.
