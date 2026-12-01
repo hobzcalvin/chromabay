@@ -95,6 +95,10 @@ Under **Devices → (device) → Power**.
 - **Battery saver** (on battery only): brightness is scaled down from **Start dimming below**
   (15%) to a quarter, and the LEDs, and through the relay their power, go off at **Turn the
   LEDs off at** (3%). They come back on USB, or once the cell recovers a few percent.
+  If the cell keeps falling (under 3.4 V for 30 s with the LEDs already off), the board goes into
+  deep sleep so the ESP32 stops draining it too. Plugging in USB wakes it (the charger's "power
+  good" pin, which must be an RTC-capable GPIO: GPIO 12 on the board is); it also wakes every
+  30 minutes to look again. ESP32 and S3 only.
 - **Current limit** (WLED's ABL): each frame's LED current is estimated just before it is sent
   (55 mA per LED at full white, 1 mA per dark LED, both like WLED) and brightness is capped to
   keep it under the maximum. The battery saver and the limiter set a cap on the output; the
@@ -120,4 +124,5 @@ Device info reports `"power":1` and, when known, `"bat"` (%) and `"usb"`.
   seven examples at 50 fps, the current limiter engaging (330 mA estimate → 300 mA test limit),
   and the app's Motion / Power tabs live over Web Bluetooth.
 - Not yet checked on hardware (needs hands): which way the sensor's axes physically point, taps,
-  the status light's look, the battery saver on battery power, and the mic hearing actual sound.
+  the status light's look, the battery saver and deep sleep on battery power, and the mic hearing
+  actual sound.
