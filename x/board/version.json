@@ -1,7 +1,7 @@
 {
-  "version": "1.2.15-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.15-board.zip",
-  "buildDate": "2026-12-01T15:55:43Z",
-  "commitHash": "ea56c2ad4f924e09617bed1e58a8eb6c3d243db9",
-  "commitMessage": "Merge remote-tracking branch 'origin/main' into claude/controller-board"
+  "version": "1.2.16-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.16-board.zip",
+  "buildDate": "2026-12-01T17:59:38Z",
+  "commitHash": "10961a5800a07183e4c72e7056d9bea56678e2da",
+  "commitMessage": "Battery empty: stay off until USB, sleep at a few uA-scale draw, no timer wakes"
 }
