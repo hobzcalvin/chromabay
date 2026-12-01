@@ -3668,6 +3668,29 @@ static void watchPatternChange() {
     seen = true;
 }
 
+// Battery empty (the saver has cut the LEDs, still on battery): deep sleep, so the board stops
+// draining the cell too. Everything on the 3.3 V rail that would keep running is put down first
+// (the motion sensor, the mic's clock), the LED power and the status light are off, and the only
+// way out is USB power coming back (the charger's /PG goes low) or the power switch. No timer
+// wakes: each one would boot the board and spend more than an hour of sleep's worth of charge.
+static void enterBatteryDeepSleep(const char* why) {
+#if SOC_PM_SUPPORT_EXT_WAKEUP
+    if (Power::g.pgPin < 0 || !rtc_gpio_is_valid_gpio((gpio_num_t)Power::g.pgPin)) return;
+    Serial.printf("[Power] %s (%.2f V): deep sleep until USB power\n", why, (double)Power::g_volts);
+    DiagLog::note("deep sleep %.2fV", (double)Power::g_volts);
+    MotionInput::powerDown();
+    AudioInput::stop();
+    ledMgr.blank();
+    if (gRelayPin >= 0) digitalWrite(gRelayPin, gSettings.relayInv ? HIGH : LOW);
+    if (Power::g.ledPin >= 0) { analogWrite(Power::g.ledPin, 0); digitalWrite(Power::g.ledPin, LOW); }
+    delay(50);
+    esp_sleep_enable_ext0_wakeup((gpio_num_t)Power::g.pgPin, 0);
+    esp_deep_sleep_start();
+#else
+    (void)why;
+#endif
+}
+
 // The output cap: the battery saver's and the current limiter's, whichever is lower.
 static void applyBrightnessCap() {
     const uint8_t cap = Power::g_cap < Power::g_ablCap ? Power::g_cap : Power::g_ablCap;
@@ -3696,19 +3719,7 @@ static void processPower() {
     // Battery nearly flat (LEDs already off): deep sleep so the board itself stops draining it.
     // Wakes when USB power returns (the charger's /PG goes low), or every 30 min to look again
     // (the cell recovers a little at rest; if it is still critical it goes straight back).
-#if SOC_PM_SUPPORT_EXT_WAKEUP
-    if (Power::wantsDeepSleep() && rtc_gpio_is_valid_gpio((gpio_num_t)Power::g.pgPin)) {
-        Serial.printf("[Power] battery critical (%.2f V): deep sleep until USB power\n", (double)Power::g_volts);
-        DiagLog::note("deep sleep %.2fV", (double)Power::g_volts);
-        ledMgr.blank();
-        if (gRelayPin >= 0) digitalWrite(gRelayPin, gSettings.relayInv ? HIGH : LOW);
-        if (Power::g.ledPin >= 0) { analogWrite(Power::g.ledPin, 0); }
-        delay(50);
-        esp_sleep_enable_ext0_wakeup((gpio_num_t)Power::g.pgPin, 0);
-        esp_sleep_enable_timer_wakeup(30ULL * 60ULL * 1000000ULL);
-        esp_deep_sleep_start();
-    }
-#endif
+    if (Power::wantsDeepSleep()) enterBatteryDeepSleep("battery empty");
     static int8_t lastUsb = -2;
     if (Power::g_usb != lastUsb) {
         if (lastUsb != -2) DiagLog::note("usb %s", Power::g_usb == 1 ? "in" : "out");
@@ -4650,6 +4661,15 @@ void setup() {
     gPowerSaved = Power::load(powerDefaults());
     startPower(gPowerSaved);
     if (patternRenderer) patternRenderer->onBeforeShow = onFrameBeforeShow;
+    // Switched on with an empty battery: two short blinks ("charge me") and straight back to
+    // sleep, without lighting the LEDs (that load is what would flatten the cell).
+    Power::update();
+    if (Power::emptyAtBoot()) {
+        if (Power::g.ledPin >= 0) {
+            for (int i = 0; i < 2; i++) { analogWrite(Power::g.ledPin, Power::g.ledBright); delay(80); analogWrite(Power::g.ledPin, 0); delay(150); }
+        }
+        enterBatteryDeepSleep("battery empty at power-on");
+    }
     Power::event(Power::EV_BOOT);
 
     // Power-on test: Red, Green, Blue for 0.5s each before the saved pattern

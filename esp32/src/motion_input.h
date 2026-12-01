@@ -327,6 +327,20 @@ inline bool start(const Settings& s) {
     return true;
 }
 
+/**
+ * Before deep sleep: put the sensor in power-down (a few uA instead of ~0.9 mA for accel + gyro
+ * at 208 Hz; it would otherwise keep running on the 3.3 V rail through the sleep) and stop.
+ */
+inline void powerDown() {
+    if (g_running && g_who) {
+        g_stop = true;
+        for (int i = 0; i < 50 && g_task; i++) delay(5);
+        writeReg(g_addr, Reg::CTRL1_XL, 0x00);
+        writeReg(g_addr, Reg::CTRL2_G, 0x00);
+    }
+    stop();
+}
+
 /** Apply live-tunable settings (mount, tap sensitivity, tap-as-button) without a restart. */
 inline void applyLive(const Settings& s) {
     const bool tapChanged = s.cfg.tapSens != g_settings.cfg.tapSens;
