@@ -1,7 +1,7 @@
 {
-  "version": "1.2.21-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.21-board.zip",
-  "buildDate": "2026-12-01T18:49:45Z",
-  "commitHash": "977db8149138e2287fd9b45e0f5ad92016451822",
-  "commitMessage": "Battery resistance measured by the board, not assumed"
+  "version": "1.2.22-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.22-board.zip",
+  "buildDate": "2026-12-01T20:01:56Z",
+  "commitHash": "931386c412ca17aa5b61bd33456b767051c6431d",
+  "commitMessage": "Battery: say charged only once the voltage has stopped rising at 4.2 V"
 }
