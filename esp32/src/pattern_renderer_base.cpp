@@ -479,6 +479,7 @@ void PatternRendererBase::update() {
     frameFloatDelta = deltaTime;
     // A simulated audio input follows the (synced) frame clock, so every device agrees.
     Audio::tick(frameFloatTime);
+    Motion::tick(frameFloatTime); // likewise a simulated motion sensor
 
     lastFrameTime = currentTime;
 

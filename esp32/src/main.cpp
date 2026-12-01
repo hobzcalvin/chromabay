@@ -45,6 +45,11 @@
 #include "sentry_reporting.h" // Crash/reset-reason reporting (no-op unless a DSN is baked in)
 #include "pattern_renderer_base.h" // Include pattern renderer
 #include "audio_input.h"     // I2S/PDM microphone → Audio::g_features (audio reactivity)
+#include "motion_input.h"    // I2C motion sensor → Motion::g_features (motion reactivity)
+#include "power.h"           // battery monitor + status LED
+
+// The ChromaBay controller board was recognised at boot (see detectBoard).
+static bool gBoardDetected = false;
 
 // Latency tracing for bench debugging, off unless built with -DCB_TIMING_TRACE: when a write
 // arrives vs when the loop applies it, and any loop step slow enough to delay that.
@@ -782,6 +787,10 @@ String buildDeviceInfoJson() {
     j += "\"feat\":" + String(FIRMWARE_FEATURES) + ",";
     if (gHasWledFiles) j += "\"wled\":1,"; // WLED's settings are still on flash (see gHasWledFiles)
     j += "\"audio\":1,"; // AUDIO_CONFIG endpoint + audio automation shapes + Audio node
+    j += "\"motion\":1,\"power\":1,"; // MOTION_CONFIG + POWER_CONFIG endpoints, motion shapes + nodes
+    if (gBoardDetected) j += "\"board\":\"cb-ctrl-a\",";
+    if (Power::g_pct >= 0.0f) j += "\"bat\":" + String((int)lroundf(Power::g_pct)) + ",";
+    if (Power::g_usb >= 0) j += "\"usb\":" + String((int)Power::g_usb) + ",";
     // Does THIS image support WiFi, and how big is the OTA slot the app can flash into? The
     // app compares `slot` (the size of the partition the NEXT OTA writes to — the inactive
     // app slot, read from the live partition table, so it's correct even on devices we only
@@ -844,6 +853,10 @@ static void onDiagnosticsRead(Endpoints::Link& link) {
     // The mic, if one is set up: what it is doing, and whether it is delivering.
     if (AudioInput::g_settings.enabled)
         j += "\"audio\":\"" + String(AudioInput::g_status) + " / blocks " + String((unsigned)AudioInput::g_blocks) + "\",";
+    if (MotionInput::g_settings.enabled)
+        j += "\"motion\":\"" + String(MotionInput::g_status) + " / n " + String((unsigned)MotionInput::g_samples) + "\",";
+    if (Power::g.batPin >= 0)
+        j += "\"bat\":\"" + String(Power::g_volts, 2) + "V " + String(Power::stateText()) + "\",";
     // Events last, newest first to go if the link can't carry them all (BLE: 512 bytes).
     String head = j + "\"notes\":";
     size_t limit = link.maxLen();
@@ -1460,6 +1473,7 @@ static void onEndpointWrite(const char* uuid) {
         CHARACTERISTIC_UUID_LAYOUT_GET, CHARACTERISTIC_UUID_LIBRARY_DUMP, CHARACTERISTIC_UUID_RX,
     };
     for (const char* p : PASSIVE) if (strcasecmp(uuid, p) == 0) return;
+    Power::noteCommand(); // the status light flickers: "heard you"
     blinkRequest = false;
     blinkCancel = true;
 }
@@ -1736,8 +1750,8 @@ static void writeOe(int level) {
 // need the LEDs powered). Cheap, so the loop calls it every pass instead of hooking each
 // place brightness changes.
 static void updateRelay(bool force = false) {
-    if (gRelayPin < 0) { writeOe(LOW); return; }
-    bool on = (ledMgr.getGlobalBrightness() > 0 && !gAsleep) || gBlinking || calibrating;
+    if (gRelayPin < 0) return;
+    bool on = (ledMgr.getOutputBrightness() > 0 && !gAsleep) || gBlinking || calibrating;
     int level = (on != gSettings.relayInv) ? HIGH : LOW;
     if (force || level != gRelayLevel) {
         if (!on) writeOe(HIGH);                       // outputs off before the power goes
@@ -1884,6 +1898,7 @@ static void processButton() {
             buttonLastPressMs = now;
             if (buttonClickCount >= 2) {
                 DiagLog::note("button double");
+                Power::event(Power::EV_BUTTON, 2);
                 onButtonDoubleClick();
                 buttonClickCount = 0;
             }
@@ -1893,6 +1908,7 @@ static void processButton() {
     if (buttonClickCount == 1 && (now - buttonLastPressMs) > BUTTON_DOUBLE_GAP_MS) {
         buttonClickCount = 0;
         DiagLog::note("button single");
+        Power::event(Power::EV_BUTTON, 1);
         onButtonSingleClick();
     }
 }
@@ -3320,6 +3336,337 @@ static void processAudioConfig() {
     }
 }
 
+// ===================================================================================
+// ChromaBay controller board: recognition + defaults, the motion sensor (MOTION_CONFIG),
+// battery + status light (POWER_CONFIG)
+// ===================================================================================
+// The board (hardware/controller-board, rev A, ESP32-S3) is recognised by its motion sensor:
+// an LSM6DS3TR-C answering on I2C at GPIO8/9. When it is found, every setting that was never
+// saved defaults to the board's wiring: PDM mic (clock 38, data 39), motion sensor, battery
+// divider on GPIO10 with the charger's /PG on GPIO12, and the green status LED on GPIO41.
+// (The relay / shifter /OE / button defaults in applyBoardPinDefaults are older and apply to
+// every S3.) A saved setting always wins, and none of this happens on other boards.
+static const int BOARD_SDA = 8, BOARD_SCL = 9;
+static const int BOARD_MIC_CLK = 38, BOARD_MIC_DATA = 39;
+static const int BOARD_BAT = 10, BOARD_PG = 12, BOARD_STATUS_LED = 41;
+static void detectBoard() {
+#if CONFIG_IDF_TARGET_ESP32S3
+    if (!boardDefaultPinsSafe()) return;
+    for (int p : { BOARD_SDA, BOARD_SCL }) if (p == buttonPin || pinUsedByStrip(p)) return;
+    uint8_t addr = 0;
+    uint8_t who = MotionInput::probe(BOARD_SDA, BOARD_SCL, addr);
+    gBoardDetected = who != 0;
+    Serial.printf("[Board] %s\n", gBoardDetected ? "ChromaBay controller board (motion sensor on GPIO8/9)"
+                                                 : "not a ChromaBay controller board (no motion sensor on GPIO8/9)");
+    if (gBoardDetected) DiagLog::note("board: controller rev A");
+#endif
+}
+
+static AudioInput::Settings audioDefaults() {
+    AudioInput::Settings d;
+    if (gBoardDetected) {
+        d.enabled = true; d.type = AudioInput::MIC_PDM;
+        d.ws = BOARD_MIC_CLK; d.sd = BOARD_MIC_DATA;
+    }
+    return d;
+}
+
+static MotionInput::Settings motionDefaults() {
+    MotionInput::Settings d;
+    if (gBoardDetected) { d.enabled = true; d.sda = BOARD_SDA; d.scl = BOARD_SCL; }
+    return d;
+}
+
+static Power::Settings powerDefaults() {
+    Power::Settings d;
+    if (gBoardDetected) { d.batPin = BOARD_BAT; d.pgPin = BOARD_PG; d.ledPin = BOARD_STATUS_LED; }
+    return d;
+}
+
+// Is `pin` taken by the LEDs, the button or the relay (things configured before the inputs)?
+static bool pinTakenByOutputs(int pin) {
+    return pin >= 0 && (pin == buttonPin || pin == gRelayPin || pinUsedByStrip(pin));
+}
+
+// ---- motion sensor ----
+#define CHARACTERISTIC_UUID_MOTION_CONFIG "a0be83e2-8dc9-47f0-ab40-b19721d20ed1"
+static uint8_t* motionCfgBuf = nullptr;
+static size_t motionCfgLen = 0;
+static volatile bool newMotionCfgAvailable = false;
+static uint32_t motionSaveDue = 0;
+
+static void startMotion(const MotionInput::Settings& m) {
+    if (m.enabled && !m.simulated) {
+        for (int p : { (int)m.sda, (int)m.scl }) {
+            if (pinTakenByOutputs(p) || AudioInput::usesPin(p)) {
+                MotionInput::stop();
+                MotionInput::g_settings = m;
+                char msg[48]; snprintf(msg, sizeof(msg), "GPIO %d is used by LEDs/button/mic", p);
+                MotionInput::setStatus(msg);
+                Serial.printf("[Motion] %s\n", msg);
+                return;
+            }
+        }
+    }
+    bool ok = MotionInput::start(m);
+    Serial.printf("[Motion] %s (sda %d scl %d, right %u up %u)\n", MotionInput::g_status, m.sda, m.scl, m.mount.right, m.mount.up);
+    DiagLog::note("motion %s", ok ? "on" : MotionInput::g_status);
+    if (m.enabled) SentryReporting::logInfo("motion: %s", MotionInput::g_status);
+}
+
+static String motionJson() {
+    const MotionInput::Settings& s = MotionInput::g_settings;
+    const Motion::Features& f = Motion::get();
+    char b[200];
+    String j = "{";
+    snprintf(b, sizeof(b), "\"en\":%d,\"sda\":%d,\"scl\":%d,\"addr\":%u,\"ri\":%u,\"up\":%u,\"tap\":%u,\"tapbtn\":%d,\"sim\":%d,",
+             s.enabled ? 1 : 0, s.sda, s.scl, s.addr, s.mount.right, s.mount.up, s.cfg.tapSens, s.tapButton ? 1 : 0, s.simulated ? 1 : 0);
+    j += b;
+    j += "\"status\":\"" + String(MotionInput::g_status) + "\",";
+    snprintf(b, sizeof(b), "\"run\":%d,\"board\":%d,\"n\":%u,\"err\":%u,\"temp\":%.1f,\"raw\":[%.3f,%.3f,%.3f],",
+             (MotionInput::g_running || Motion::g_source == Motion::SOURCE_SIMULATED) ? 1 : 0, gBoardDetected ? 1 : 0,
+             (unsigned)MotionInput::g_samples, (unsigned)MotionInput::g_errors, (double)MotionInput::g_temp,
+             (double)MotionInput::g_raw[0], (double)MotionInput::g_raw[1], (double)MotionInput::g_raw[2]);
+    j += b;
+    snprintf(b, sizeof(b), "\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,\"dx\":%.3f,\"dy\":%.3f,\"dz\":%.3f,\"rx\":%.1f,\"ry\":%.1f,\"rz\":%.1f,",
+             f.ax, f.ay, f.az, f.dx, f.dy, f.dz, f.rx, f.ry, f.rz);
+    j += b;
+    snprintf(b, sizeof(b), "\"ang\":%.3f,\"mot\":%.3f,\"spin\":%.3f,\"tapv\":%.3f,\"taps\":%u,\"dtaps\":%u,\"shakes\":%u,\"ff\":%d}",
+             f.angle, f.motion, f.spin, f.tap, (unsigned)f.taps, (unsigned)f.doubleTaps, (unsigned)f.shakes, f.freefall ? 1 : 0);
+    j += b;
+    return j;
+}
+
+static void onMotionConfigRead(Endpoints::Link& link) { link.send(motionJson()); }
+
+static void onMotionConfigWrite(const uint8_t* data, size_t len, Endpoints::Link& link) {
+    (void)link;
+    if (!data || len == 0 || len > 256) return;
+    noteActivity();
+    if (motionCfgBuf) { free(motionCfgBuf); motionCfgBuf = nullptr; motionCfgLen = 0; }
+    motionCfgBuf = (uint8_t*)malloc(len);
+    if (!motionCfgBuf) return;
+    memcpy(motionCfgBuf, data, len);
+    motionCfgLen = len;
+    newMotionCfgAvailable = true;
+}
+
+// Reads every key of a msgpack map as an int: fn(key, value). Returns false on a bad patch.
+template <typename F>
+static bool forEachIntKey(const uint8_t* buf, size_t len, F fn) {
+    mpack_tree_t tree;
+    mpack_tree_init_data(&tree, (const char*)buf, len);
+    mpack_tree_parse(&tree);
+    mpack_node_t root = mpack_tree_root(&tree);
+    bool ok = mpack_tree_error(&tree) == mpack_ok && mpack_node_type(root) == mpack_type_map;
+    if (ok) {
+        size_t n = mpack_node_map_count(root);
+        for (size_t i = 0; i < n; i++) {
+            char key[8];
+            mpack_node_copy_cstr(mpack_node_map_key_at(root, i), key, sizeof(key));
+            mpack_node_t v = mpack_node_map_value_at(root, i);
+            if (mpack_tree_error(&tree) != mpack_ok) { ok = false; break; }
+            int x = 0;
+            switch (mpack_node_type(v)) {
+                case mpack_type_int:  x = (int)mpack_node_i32(v); break;
+                case mpack_type_uint: x = (int)mpack_node_u32(v); break;
+                case mpack_type_bool: x = mpack_node_bool(v) ? 1 : 0; break;
+                case mpack_type_float: x = (int)lroundf(mpack_node_float(v)); break;
+                case mpack_type_double: x = (int)lround(mpack_node_double(v)); break;
+                default: break;
+            }
+            fn(key, x);
+        }
+    }
+    mpack_tree_destroy(&tree);
+    return ok;
+}
+
+static void processMotionConfig() {
+    if (motionSaveDue && (int32_t)(millis() - motionSaveDue) >= 0) {
+        motionSaveDue = 0;
+        MotionInput::save(MotionInput::g_settings);
+    }
+    if (!newMotionCfgAvailable) return;
+    newMotionCfgAvailable = false;
+    uint8_t* buf = motionCfgBuf; size_t len = motionCfgLen;
+    motionCfgBuf = nullptr; motionCfgLen = 0;
+    if (!buf) return;
+    MotionInput::Settings m = MotionInput::g_settings;
+    bool restart = false;
+    auto pin = [](int p) -> int8_t { return (int8_t)(p < 0 || p > 48 ? -1 : p); };
+    bool ok = forEachIntKey(buf, len, [&](const char* key, int x) {
+        if      (!strcmp(key, "en"))     { m.enabled = x != 0; restart = true; }
+        else if (!strcmp(key, "sda"))    { m.sda = pin(x); restart = true; }
+        else if (!strcmp(key, "scl"))    { m.scl = pin(x); restart = true; }
+        else if (!strcmp(key, "addr"))   { m.addr = (uint8_t)(x == 0x6A || x == 0x6B ? x : 0); restart = true; }
+        else if (!strcmp(key, "sim"))    { m.simulated = x != 0; restart = true; }
+        else if (!strcmp(key, "ri"))     m.mount.right = (uint8_t)constrain(x, 0, 5);
+        else if (!strcmp(key, "up"))     m.mount.up = (uint8_t)constrain(x, 0, 5);
+        else if (!strcmp(key, "tap"))    m.cfg.tapSens = (uint8_t)constrain(x, 0, 100);
+        else if (!strcmp(key, "tapbtn")) m.tapButton = x != 0;
+    });
+    free(buf);
+    if (!ok) { Serial.println("[Motion] bad msgpack patch"); return; }
+    m.mount = Motion::sanitize(m.mount);
+    if (restart || !MotionInput::g_settings.enabled) {
+        MotionInput::save(m);
+        motionSaveDue = 0;
+        startMotion(m);
+    } else {
+        MotionInput::applyLive(m);
+        motionSaveDue = millis() + 1500;
+        if (!motionSaveDue) motionSaveDue = 1;
+    }
+}
+
+// Taps: the status light answers, and with "tap = button" a tap / double tap act like a click /
+// double click. The sensor reports a single tap at once and a double tap ~0.3 s later, so a
+// single only counts once the double-tap window has passed without one.
+static uint32_t gTapSingleAt = 0;
+static void processTaps() {
+    uint8_t t = MotionInput::takeTaps();
+    if (t & 1) Power::event(Power::EV_TAP, 1);
+    if (t & 2) Power::event(Power::EV_TAP, 2);
+    if (!MotionInput::g_settings.tapButton) { gTapSingleAt = 0; return; }
+    if (t & 2) {
+        gTapSingleAt = 0;
+        DiagLog::note("tap double");
+        onButtonDoubleClick();
+    } else if (t & 1) {
+        gTapSingleAt = millis() | 1;
+    }
+    if (gTapSingleAt && millis() - gTapSingleAt > 550) {
+        gTapSingleAt = 0;
+        DiagLog::note("tap single");
+        onButtonSingleClick();
+    }
+}
+
+// ---- battery + status light ----
+#define CHARACTERISTIC_UUID_POWER_CONFIG "a0be83e1-8dc9-47f0-ab40-b19721d20ed1"
+static uint8_t* powerCfgBuf = nullptr;
+static size_t powerCfgLen = 0;
+static volatile bool newPowerCfgAvailable = false;
+static char gPowerNote[48] = "";
+
+// Start the battery monitor + status LED from `s`, leaving out any pin something else has.
+static void startPower(const Power::Settings& s) {
+    Power::ledEnd();
+    Power::Settings r = s;
+    gPowerNote[0] = 0;
+    for (int8_t* p : { &r.batPin, &r.pgPin, &r.ledPin }) {
+        if (*p < 0) continue;
+        if (pinTakenByOutputs(*p) || AudioInput::usesPin(*p) || MotionInput::usesPin(*p)) {
+            snprintf(gPowerNote, sizeof(gPowerNote), "GPIO %d is used by something else", *p);
+            *p = -1;
+        } else if (p == &r.ledPin ? !GPIO_IS_VALID_OUTPUT_GPIO(*p) : !GPIO_IS_VALID_GPIO(*p)) {
+            snprintf(gPowerNote, sizeof(gPowerNote), "GPIO %d can't be used for that", *p);
+            *p = -1;
+        }
+    }
+    Power::begin(r);
+    Power::ledBegin();
+    Serial.printf("[Power] battery GPIO%d (x%.3f) /PG GPIO%d, status LED GPIO%d%s%s\n", r.batPin, r.divMilli / 1000.0,
+                  r.pgPin, r.ledPin, gPowerNote[0] ? " - " : "", gPowerNote);
+}
+
+static Power::Settings gPowerSaved; // as saved (pins may be -1 at runtime when they clash)
+
+static String powerJson() {
+    const Power::Settings& s = gPowerSaved;
+    char b[220];
+    String j = "{";
+    snprintf(b, sizeof(b), "\"bpin\":%d,\"bdiv\":%u,\"bcal\":%d,\"pg\":%d,\"blow\":%u,\"boff\":%u,\"bsave\":%d,\"sled\":%d,\"sledm\":%u,\"sledb\":%u,",
+             s.batPin, s.divMilli, s.calMv, s.pgPin, s.lowPct, s.offPct, s.saver ? 1 : 0, s.ledPin, s.ledMask, s.ledBright);
+    j += b;
+    snprintf(b, sizeof(b), "\"board\":%d,\"v\":%.3f,\"pct\":%.1f,\"usb\":%d,\"cap\":%u,\"bri\":%u,",
+             gBoardDetected ? 1 : 0, (double)Power::g_volts, (double)Power::g_pct, Power::g_usb, Power::g_cap,
+             ledMgr.getOutputBrightness());
+    j += b;
+    j += "\"state\":\"" + String(Power::stateText()) + "\",";
+    j += "\"note\":\"" + String(gPowerNote) + "\"}";
+    return j;
+}
+
+static void onPowerConfigRead(Endpoints::Link& link) { link.send(powerJson()); }
+
+static void onPowerConfigWrite(const uint8_t* data, size_t len, Endpoints::Link& link) {
+    (void)link;
+    if (!data || len == 0 || len > 256) return;
+    noteActivity();
+    if (powerCfgBuf) { free(powerCfgBuf); powerCfgBuf = nullptr; powerCfgLen = 0; }
+    powerCfgBuf = (uint8_t*)malloc(len);
+    if (!powerCfgBuf) return;
+    memcpy(powerCfgBuf, data, len);
+    powerCfgLen = len;
+    newPowerCfgAvailable = true;
+}
+
+static void processPowerConfig() {
+    if (!newPowerCfgAvailable) return;
+    newPowerCfgAvailable = false;
+    uint8_t* buf = powerCfgBuf; size_t len = powerCfgLen;
+    powerCfgBuf = nullptr; powerCfgLen = 0;
+    if (!buf) return;
+    Power::Settings s = gPowerSaved;
+    bool identify = false, changed = false;
+    auto pin = [](int p) -> int8_t { return (int8_t)(p < 0 || p > 48 ? -1 : p); };
+    bool ok = forEachIntKey(buf, len, [&](const char* key, int x) {
+        changed = true;
+        if      (!strcmp(key, "bpin"))  s.batPin = pin(x);
+        else if (!strcmp(key, "bdiv"))  s.divMilli = (uint16_t)constrain(x, 1000, 20000);
+        else if (!strcmp(key, "bcal"))  s.calMv = (int16_t)constrain(x, -1000, 1000);
+        else if (!strcmp(key, "pg"))    s.pgPin = pin(x);
+        else if (!strcmp(key, "blow"))  s.lowPct = (uint8_t)constrain(x, 0, 60);
+        else if (!strcmp(key, "boff"))  s.offPct = (uint8_t)constrain(x, 0, 30);
+        else if (!strcmp(key, "bsave")) s.saver = x != 0;
+        else if (!strcmp(key, "sled"))  s.ledPin = pin(x);
+        else if (!strcmp(key, "sledm")) s.ledMask = (uint8_t)x;
+        else if (!strcmp(key, "sledb")) s.ledBright = (uint8_t)constrain(x, 1, 255);
+        else if (!strcmp(key, "id"))    { identify = x != 0; changed = false; }
+        else changed = false;
+    });
+    free(buf);
+    if (!ok) { Serial.println("[Power] bad msgpack patch"); return; }
+    if (changed) {
+        gPowerSaved = s;
+        Power::save(s);
+        startPower(s);
+        DiagLog::note("power cfg bat %d led %d", s.batPin, s.ledPin);
+    }
+    if (identify) Power::identify();
+}
+
+// Status light on pattern changes (from the app, the button, cycling, a tap...).
+static void watchPatternChange() {
+    static char last[40] = "";
+    static bool seen = false;
+    if (!patternRenderer) return;
+    const char* n = patternRenderer->getCurrentPatternName();
+    if (!n || strncmp(last, n, sizeof(last) - 1) == 0) return;
+    strncpy(last, n, sizeof(last) - 1);
+    if (seen) Power::event(Power::EV_PATTERN);
+    seen = true;
+}
+
+// Battery: read, apply the saver's brightness cap, note changes.
+static void processPower() {
+    Power::update();
+    if (ledMgr.getBrightnessCap() != Power::g_cap) {
+        Serial.printf("[Power] %s: brightness cap %u -> %u (%.2f V, %.0f%%)\n", Power::stateText(),
+                      ledMgr.getBrightnessCap(), Power::g_cap, (double)Power::g_volts, (double)Power::g_pct);
+        DiagLog::note("bat cap %u %.2fV", Power::g_cap, (double)Power::g_volts);
+        ledMgr.setBrightnessCap(Power::g_cap);
+    }
+    static int8_t lastUsb = -2;
+    if (Power::g_usb != lastUsb) {
+        if (lastUsb != -2) DiagLog::note("usb %s", Power::g_usb == 1 ? "in" : "out");
+        lastUsb = Power::g_usb;
+    }
+    Power::ledUpdate();
+}
+
 // COMM_CONFIG BLE characteristic: read returns settings JSON; write stages an msgpack patch.
 static void onCommConfigRead(Endpoints::Link& link) {
     (void)link;
@@ -3830,6 +4177,8 @@ static const Endpoints::Endpoint ENDPOINTS[] = {
     { CHARACTERISTIC_UUID_LIBRARY_DUMP,   NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY,                onLibraryDumpWrite,    nullptr },
     { CHARACTERISTIC_UUID_COMM_CONFIG,    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onCommConfigWrite,     onCommConfigRead },
     { CHARACTERISTIC_UUID_AUDIO_CONFIG,   NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onAudioConfigWrite,    onAudioConfigRead },
+    { CHARACTERISTIC_UUID_MOTION_CONFIG,  NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onMotionConfigWrite,   onMotionConfigRead },
+    { CHARACTERISTIC_UUID_POWER_CONFIG,   NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onPowerConfigWrite,    onPowerConfigRead },
     // Crash relay. These are the rows the old hand-mirrored Wi-Fi table had to grow by hand
     // (commit b6743a0); here they are ordinary endpoints like any other.
     { CHARACTERISTIC_UUID_SENTRY_TX,      NIMBLE_PROPERTY::NOTIFY,                                        nullptr,               nullptr },
@@ -4008,8 +4357,12 @@ void setup() {
     // power is switched by a GPIO.
     loadButtonPin();
     applyBoardPinDefaults();
-    // Let the LED rail come up before the first frame (see RELAY_SETTLE_MS).
-    for (uint32_t t0 = millis(); !ledPowerReady() && millis() - t0 < 200; ) { delay(1); updateRelay(); }
+    // Recognise the ChromaBay controller board (its motion sensor) before any input starts, so
+    // never-saved settings can default to its wiring. Then the status LED + battery monitor.
+    detectBoard();
+    gPowerSaved = Power::load(powerDefaults());
+    startPower(gPowerSaved);
+    Power::event(Power::EV_BOOT);
 
     // Power-on test: Red, Green, Blue for 0.5s each before the saved pattern
     // starts (verifies the LEDs work AND that color order is correct — if these
@@ -4054,7 +4407,8 @@ void setup() {
     loadButtonPin(); // configure the physical button GPIO (if any)
     // Microphone (if one is configured). After the LEDs and button so pin clashes are caught,
     // and before the OTA health check, so an image that crashes starting audio rolls back.
-    startAudio(AudioInput::load());
+    startAudio(AudioInput::load(audioDefaults()));
+    startMotion(MotionInput::load(motionDefaults()));
 
     // The endpoint table is the protocol, so it is installed before either transport starts —
     // not inside the BLE branch, which on a Wi-Fi boot would leave the dispatcher empty.
@@ -4307,6 +4661,7 @@ void loop() {
             // frame and skip this, reverting automatically once packets stop.
             updateCycle();   // pick the synced playlist pattern before rendering
             AudioInput::snapshot(); // this frame's audio features, for operators + automation
+            MotionInput::snapshot(); // and the motion sensor's
             TIMED("update", patternRenderer->update());
             TIMED("render", patternRenderer->render());
             fpsFrames++;
@@ -4342,6 +4697,11 @@ void loop() {
     TIMED("commcfg", processCommConfig());
     processAudioConfig();
     watchAudioStatus();
+    processMotionConfig();
+    processTaps();
+    processPowerConfig();
+    processPower();
+    watchPatternChange();
 
     // Take the render buffers back once an update is no longer in flight. Done here rather
     // than on each abort path because there are many ways for an update to end and only one

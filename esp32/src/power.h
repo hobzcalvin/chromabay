@@ -1,0 +1,260 @@
+#pragma once
+// Battery monitoring and the status light, for battery-powered boards like the ChromaBay
+// controller (battery through a 1M/1M divider on GPIO10, the charger's /PG "USB power good" on
+// GPIO12, a green status LED on GPIO41).
+//
+// Battery: the ADC reading times the divider ratio, smoothed, turned into a percentage with a
+// typical single-cell LiPo discharge curve. On USB the reading is the charger's voltage, not
+// the cell's resting one, so the percentage is only meaningful on battery; "charging" vs
+// "charged" is a guess from the voltage while on USB (the charge LED itself is hardware).
+// Saver: on battery, LED brightness is scaled down below `lowPct` and cut at `offPct`, to save
+// the cell (and the boost converter's input current, which rises as the cell sags).
+//
+// Status light: dark normally. It answers what you do, briefly: a blink per button click,
+// a soft pulse when the pattern changes, a short flicker when the app sends a command, a
+// double blink every few seconds on low battery, and a flash at power-on. Each of those can be
+// switched off (`mask`); "identify" blinks it for a few seconds so you can find a device.
+#include <Arduino.h>
+#include <Preferences.h>
+
+namespace Power {
+
+enum LedEvent : uint8_t {
+    EV_BUTTON = 1, EV_PATTERN = 2, EV_COMMAND = 4, EV_LOWBAT = 8, EV_BOOT = 16, EV_TAP = 32,
+};
+static const uint8_t EV_DEFAULT = EV_BUTTON | EV_PATTERN | EV_COMMAND | EV_LOWBAT | EV_BOOT;
+
+struct Settings {
+    int8_t   batPin = -1;        // ADC pin with the battery divider; -1 = no battery monitor
+    uint16_t divMilli = 2000;    // divider ratio x1000 (1M/1M = 2.000)
+    int16_t  calMv = 0;          // added to the battery voltage (calibration), mV
+    int8_t   pgPin = -1;         // charger "power good" (low = USB present); -1 = none
+    uint8_t  lowPct = 15;        // saver starts dimming below this (on battery)
+    uint8_t  offPct = 3;         // saver turns the LEDs off at or below this
+    bool     saver = true;
+    int8_t   ledPin = -1;        // status LED (active high); -1 = none
+    uint8_t  ledMask = EV_DEFAULT;
+    uint8_t  ledBright = 255;    // PWM level for a full blink
+};
+
+static const char* NS = "cbay_pw";
+
+inline bool hasSaved() {
+    Preferences p;
+    if (!p.begin(NS, true)) return false;
+    bool has = p.isKey("bpin");
+    p.end();
+    return has;
+}
+
+inline Settings load(const Settings& defaults) {
+    Settings s = defaults;
+    Preferences p;
+    if (!p.begin(NS, true)) return s;
+    if (!p.isKey("bpin")) { p.end(); return s; }
+    s.batPin = p.getChar("bpin", s.batPin);
+    s.divMilli = p.getUShort("bdiv", s.divMilli);
+    s.calMv = p.getShort("bcal", s.calMv);
+    s.pgPin = p.getChar("pg", s.pgPin);
+    s.lowPct = p.getUChar("blow", s.lowPct);
+    s.offPct = p.getUChar("boff", s.offPct);
+    s.saver = p.getBool("bsave", s.saver);
+    s.ledPin = p.getChar("sled", s.ledPin);
+    s.ledMask = p.getUChar("sledm", s.ledMask);
+    s.ledBright = p.getUChar("sledb", s.ledBright);
+    p.end();
+    return s;
+}
+
+inline void save(const Settings& s) {
+    Preferences p;
+    if (!p.begin(NS, false)) return;
+    p.putChar("bpin", s.batPin); p.putUShort("bdiv", s.divMilli); p.putShort("bcal", s.calMv);
+    p.putChar("pg", s.pgPin); p.putUChar("blow", s.lowPct); p.putUChar("boff", s.offPct);
+    p.putBool("bsave", s.saver);
+    p.putChar("sled", s.ledPin); p.putUChar("sledm", s.ledMask); p.putUChar("sledb", s.ledBright);
+    p.end();
+}
+
+// ---- battery ------------------------------------------------------------------------------
+
+// Single-cell LiPo, resting voltage → % (a common table; good to ~10% at light load).
+inline float percentFromVolts(float v) {
+    static const float V[] = { 3.27f, 3.61f, 3.69f, 3.71f, 3.73f, 3.75f, 3.77f, 3.79f, 3.80f, 3.82f, 3.84f,
+                               3.85f, 3.87f, 3.91f, 3.95f, 3.98f, 4.02f, 4.08f, 4.11f, 4.15f, 4.20f };
+    const int n = sizeof(V) / sizeof(V[0]);
+    if (v <= V[0]) return 0.0f;
+    if (v >= V[n - 1]) return 100.0f;
+    for (int i = 1; i < n; i++) {
+        if (v < V[i]) return 5.0f * ((float)(i - 1) + (v - V[i - 1]) / (V[i] - V[i - 1]));
+    }
+    return 100.0f;
+}
+
+inline Settings g;
+inline float g_volts = 0.0f;      // smoothed battery voltage (0 = not measured)
+inline float g_pct = -1.0f;       // -1 = unknown
+inline int8_t g_usb = -1;         // 1 = USB power present, 0 = on battery, -1 = unknown (no /PG pin)
+inline bool g_saverOff = false;   // the saver has turned the LEDs off
+inline uint8_t g_cap = 255;       // brightness cap from the saver
+inline uint32_t g_lastRead = 0;
+inline bool g_haveBattery = true; // false when the reading says nothing is connected
+
+inline const char* stateText() {
+    if (g.batPin < 0) return "no battery monitor";
+    if (g_volts <= 0.0f) return "measuring";
+    if (!g_haveBattery) return g_usb == 1 ? "no battery (on USB)" : "no battery";
+    if (g_usb == 1) return g_volts >= 4.15f ? "on USB, charged" : "on USB, charging";
+    if (g_saverOff) return "on battery, LEDs off to save it";
+    if (g_cap < 255) return "on battery, low: dimmed";
+    return g_usb == 0 ? "on battery" : "battery";
+}
+
+inline void begin(const Settings& s) {
+    g = s;
+    g_volts = 0.0f; g_pct = -1.0f; g_usb = -1; g_saverOff = false; g_cap = 255; g_lastRead = 0;
+    if (g.batPin >= 0) {
+        analogSetPinAttenuation(g.batPin, ADC_11db);
+        pinMode(g.batPin, INPUT);
+    }
+    if (g.pgPin >= 0) pinMode(g.pgPin, INPUT); // the board pulls it up; the charger pulls it low
+}
+
+// Read and update the brightness cap. Call from the loop; it reads at most every 500 ms.
+inline void update() {
+    const uint32_t now = millis();
+    if (g_lastRead && now - g_lastRead < 500) return;
+    g_lastRead = now;
+    if (g.pgPin >= 0) g_usb = digitalRead(g.pgPin) == LOW ? 1 : 0;
+    if (g.batPin < 0) { g_cap = 255; g_saverOff = false; return; }
+    uint32_t mv = 0;
+    for (int i = 0; i < 16; i++) mv += analogReadMilliVolts(g.batPin);
+    const float v = (float)mv / 16.0f * (float)g.divMilli / 1000.0f / 1000.0f + (float)g.calMv / 1000.0f;
+    // A cell is 2.5-4.4 V. Much below that is no cell (the divider reads ~0 with nothing on BAT).
+    g_haveBattery = v > 2.5f;
+    if (g_volts <= 0.0f || fabsf(v - g_volts) > 0.5f) g_volts = v;   // first reading / plugged in
+    else g_volts += (v - g_volts) * 0.1f;                            // ~5 s smoothing
+    g_pct = g_haveBattery ? percentFromVolts(g_volts) : -1.0f;
+
+    // Saver (on battery only; on USB or with no /PG pin knowledge, assume powered when > 4.1 V).
+    const bool onBattery = g_haveBattery && (g_usb == 0 || (g_usb < 0 && g_volts < 4.1f));
+    if (!g.saver || !onBattery) { g_cap = 255; g_saverOff = false; return; }
+    if (g_saverOff) {
+        if (g_pct > (float)g.offPct + 4.0f) g_saverOff = false;       // hysteresis
+    } else if (g_pct <= (float)g.offPct) {
+        g_saverOff = true;
+    }
+    if (g_saverOff) { g_cap = 0; return; }
+    if (g_pct < (float)g.lowPct && g.lowPct > g.offPct) {
+        // Linear from full at lowPct down to 25% just above offPct.
+        float t = (g_pct - (float)g.offPct) / (float)(g.lowPct - g.offPct);
+        g_cap = (uint8_t)(64.0f + 191.0f * (t < 0 ? 0 : (t > 1 ? 1 : t)));
+    } else {
+        g_cap = 255;
+    }
+}
+
+inline bool lowBattery() {
+    const bool onBattery = g_haveBattery && g_pct >= 0 && (g_usb == 0 || (g_usb < 0 && g_volts < 4.1f));
+    return g.batPin >= 0 && onBattery && g_pct < (float)g.lowPct;
+}
+
+// ---- status LED ---------------------------------------------------------------------------
+
+struct Step { uint8_t level; uint16_t ms; };
+inline Step g_seq[12];
+inline uint8_t g_seqLen = 0, g_seqPos = 0;
+inline uint32_t g_stepAt = 0;
+inline int g_ledLevel = -1;
+inline volatile uint32_t g_cmdBlipReq = 0;      // set from the BLE task: millis() of the last command
+inline uint32_t g_lastCmdBlip = 0;
+inline uint32_t g_nextLowBlink = 0;
+inline uint32_t g_identifyUntil = 0;
+
+inline void ledWrite(int level) {
+    if (g.ledPin < 0 || level == g_ledLevel) return;
+    analogWrite(g.ledPin, level);
+    g_ledLevel = level;
+}
+
+inline void ledBegin() {
+    g_seqLen = 0; g_ledLevel = -1;
+    if (g.ledPin >= 0) { pinMode(g.ledPin, OUTPUT); ledWrite(0); }
+}
+
+/** Release the old status LED pin (call before changing settings). */
+inline void ledEnd() {
+    if (g.ledPin >= 0) { analogWrite(g.ledPin, 0); pinMode(g.ledPin, INPUT); }
+    g_ledLevel = -1; g_seqLen = 0;
+}
+
+inline void play(std::initializer_list<Step> steps, bool interrupt = true) {
+    if (g.ledPin < 0) return;
+    if (!interrupt && g_seqPos < g_seqLen) return;
+    g_seqLen = 0;
+    for (const Step& s : steps) if (g_seqLen < 12) g_seq[g_seqLen++] = s;
+    g_seqPos = 0; g_stepAt = millis();
+    if (g_seqLen) ledWrite((g_seq[0].level * g.ledBright) / 255);
+}
+
+inline void blinks(int n, uint16_t on = 70, uint16_t off = 110) {
+    Step s[12]; int k = 0;
+    for (int i = 0; i < n && k < 11; i++) { s[k++] = { 255, on }; s[k++] = { 0, off }; }
+    g_seqLen = 0;
+    for (int i = 0; i < k; i++) g_seq[g_seqLen++] = s[i];
+    g_seqPos = 0; g_stepAt = millis();
+    if (g_seqLen) ledWrite((g_seq[0].level * g.ledBright) / 255);
+}
+
+inline void event(LedEvent ev, int count = 1) {
+    if (g.ledPin < 0 || !(g.ledMask & ev)) return;
+    switch (ev) {
+        case EV_BUTTON: case EV_TAP: blinks(count); break;
+        case EV_PATTERN: play({ { 60, 40 }, { 140, 40 }, { 255, 60 }, { 140, 40 }, { 60, 40 }, { 0, 10 } }, false); break;
+        case EV_BOOT: play({ { 255, 250 }, { 0, 10 } }); break;
+        default: break;
+    }
+}
+
+/** From any task: the app sent a command. Shown as a short, dim flicker (rate-limited). */
+inline void noteCommand() { g_cmdBlipReq = millis() | 1; }
+
+inline void identify(uint32_t ms = 4000) { g_identifyUntil = millis() + ms; }
+
+inline void ledUpdate() {
+    if (g.ledPin < 0) return;
+    const uint32_t now = millis();
+    if (g_identifyUntil && (int32_t)(g_identifyUntil - now) > 0) {
+        ledWrite(((now / 120) & 1) ? g.ledBright : 0);
+        return;
+    }
+    if (g_identifyUntil) { g_identifyUntil = 0; ledWrite(0); }
+    if (g_seqPos < g_seqLen) {
+        if (now - g_stepAt >= g_seq[g_seqPos].ms) {
+            g_stepAt = now;
+            if (++g_seqPos < g_seqLen) ledWrite((g_seq[g_seqPos].level * g.ledBright) / 255);
+            else ledWrite(0);
+        }
+        return;
+    }
+    const uint32_t req = g_cmdBlipReq;
+    if (req && (g.ledMask & EV_COMMAND) && now - g_lastCmdBlip > 150) {
+        g_cmdBlipReq = 0;
+        g_lastCmdBlip = now;
+        play({ { 90, 25 }, { 0, 10 } });
+        return;
+    }
+    g_cmdBlipReq = 0;
+    if ((g.ledMask & EV_LOWBAT) && lowBattery()) {
+        if ((int32_t)(now - g_nextLowBlink) >= 0) {
+            g_nextLowBlink = now + 5000;
+            blinks(2, 60, 140);
+        }
+    }
+}
+
+inline bool usesPin(int pin) {
+    return pin >= 0 && (pin == g.batPin || pin == g.pgPin || pin == g.ledPin);
+}
+
+} // namespace Power

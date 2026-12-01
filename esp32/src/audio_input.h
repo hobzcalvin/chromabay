@@ -42,10 +42,12 @@ struct Settings {
 
 static const char* NS = "cbay_au";
 
-inline Settings load() {
-    Settings s;
+// `defaults` apply when nothing was ever saved (a board's built-in mic, see main.cpp).
+inline Settings load(const Settings& defaults = Settings()) {
+    Settings s = defaults;
     Preferences p;
     if (!p.begin(NS, true)) return s;
+    if (!p.isKey("en")) { p.end(); return s; }
     s.enabled = p.getBool("en", s.enabled);
     s.type = p.getUChar("type", s.type);
     s.sd = p.getChar("sd", s.sd); s.ws = p.getChar("ws", s.ws);

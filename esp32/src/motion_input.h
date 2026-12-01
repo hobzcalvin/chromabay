@@ -1,0 +1,334 @@
+#pragma once
+// Motion sensor input for motion reactivity: an ST LSM6DS3-family IMU (accelerometer + gyro,
+// as on the ChromaBay controller board: LSM6DS3TR-C at 0x6A on SDA 8 / SCL 9) read over I2C
+// on a FreeRTOS task, turned into Motion::Features by the shared Motion::Processor
+// (native/MotionInput.h), published once per frame into Motion::g_features for operators and
+// automation to read. Shaped like audio_input.h.
+//
+// Cost: ~1 KB of RAM and a 4 KB task stack while enabled; one 13-byte I2C read 100 times a
+// second on core 0 (well under 1% of a core).
+#include <Arduino.h>
+#include <Preferences.h>
+#include <Wire.h>
+#include "../../native/MotionInput.h"
+
+namespace MotionInput {
+
+struct Settings {
+    bool    enabled = false;
+    int8_t  sda = -1, scl = -1;
+    uint8_t addr = 0;              // 0 = find it (0x6A, then 0x6B)
+    Motion::Mount mount;           // which sensor axes are the pattern's right and up
+    Motion::Config cfg;            // tap sensitivity
+    bool    tapButton = false;     // a tap / double tap acts like a click / double click of the button
+    bool    simulated = false;     // no sensor: the same rocking display the app's preview shows
+};
+
+static const char* NS = "cbay_mo";
+
+/** Has anything ever been saved? (If not, the board defaults apply.) */
+inline bool hasSaved() {
+    Preferences p;
+    if (!p.begin(NS, true)) return false;
+    bool has = p.isKey("en");
+    p.end();
+    return has;
+}
+
+inline Settings load(const Settings& defaults) {
+    Settings s = defaults;
+    Preferences p;
+    if (!p.begin(NS, true)) return s;
+    if (!p.isKey("en")) { p.end(); return s; }
+    s.enabled = p.getBool("en", s.enabled);
+    s.sda = p.getChar("sda", s.sda); s.scl = p.getChar("scl", s.scl);
+    s.addr = p.getUChar("addr", s.addr);
+    s.mount.right = p.getUChar("ri", s.mount.right);
+    s.mount.up = p.getUChar("up", s.mount.up);
+    s.cfg.tapSens = p.getUChar("tap", s.cfg.tapSens);
+    s.tapButton = p.getBool("tapbtn", s.tapButton);
+    s.simulated = p.getBool("sim", s.simulated);
+    p.end();
+    s.mount = Motion::sanitize(s.mount);
+    return s;
+}
+
+inline void save(const Settings& s) {
+    Preferences p;
+    if (!p.begin(NS, false)) return;
+    p.putBool("en", s.enabled);
+    p.putChar("sda", s.sda); p.putChar("scl", s.scl); p.putUChar("addr", s.addr);
+    p.putUChar("ri", s.mount.right); p.putUChar("up", s.mount.up);
+    p.putUChar("tap", s.cfg.tapSens); p.putBool("tapbtn", s.tapButton);
+    p.putBool("sim", s.simulated);
+    p.end();
+}
+
+// ---- the sensor --------------------------------------------------------------------------
+
+namespace Reg {
+constexpr uint8_t WHO_AM_I = 0x0F, CTRL1_XL = 0x10, CTRL2_G = 0x11, CTRL3_C = 0x12;
+constexpr uint8_t TAP_SRC = 0x1C, OUT_TEMP_L = 0x20, OUTX_L_G = 0x22;
+constexpr uint8_t TAP_CFG = 0x58, TAP_THS_6D = 0x59, INT_DUR2 = 0x5A, WAKE_UP_THS = 0x5B;
+}
+
+inline const char* chipName(uint8_t who) {
+    switch (who) {
+        case 0x69: return "LSM6DS3";
+        case 0x6A: return "LSM6DS3TR-C/DSL";
+        case 0x6B: return "LSM6DS33/ISM330";
+        case 0x6C: return "LSM6DSO";
+        default:   return nullptr;
+    }
+}
+// The LSM6DS3, -TR-C and DSL share the tap engine's registers; the others are read for taps
+// in software instead.
+inline bool hwTapSupported(uint8_t who) { return who == 0x69 || who == 0x6A; }
+
+inline bool writeReg(uint8_t addr, uint8_t reg, uint8_t v) {
+    Wire.beginTransmission(addr);
+    Wire.write(reg); Wire.write(v);
+    return Wire.endTransmission() == 0;
+}
+inline bool readRegs(uint8_t addr, uint8_t reg, uint8_t* buf, size_t n) {
+    Wire.beginTransmission(addr);
+    Wire.write(reg);
+    if (Wire.endTransmission(false) != 0) return false;
+    if (Wire.requestFrom((int)addr, (int)n) != (int)n) return false;
+    for (size_t i = 0; i < n; i++) buf[i] = (uint8_t)Wire.read();
+    return true;
+}
+
+/** WHO_AM_I at `addr`, or 0 when nothing (or not an LSM6DS3-family part) answers. */
+inline uint8_t probeAt(uint8_t addr) {
+    uint8_t who = 0;
+    if (!readRegs(addr, Reg::WHO_AM_I, &who, 1)) return 0;
+    return chipName(who) ? who : 0;
+}
+
+// Tap threshold register (5 bits, 1 LSB = FS/32 = 125 mg at +/-4 g) from 0..100 sensitivity.
+inline uint8_t tapThreshold(uint8_t sens) {
+    int t = 18 - (int)sens * 15 / 100; // 100 → 3 (0.4 g), 50 → 11 (1.4 g), 0 → 18 (2.25 g)
+    return (uint8_t)(t < 2 ? 2 : (t > 31 ? 31 : t));
+}
+
+inline bool configure(uint8_t addr, uint8_t who, uint8_t tapSens) {
+    if (!writeReg(addr, Reg::CTRL3_C, 0x01)) return false;  // software reset
+    delay(15);
+    bool ok = writeReg(addr, Reg::CTRL3_C, 0x44);            // block data update, auto-increment
+    ok = ok && writeReg(addr, Reg::CTRL1_XL, 0x58);          // accel 208 Hz, +/-4 g
+    ok = ok && writeReg(addr, Reg::CTRL2_G, 0x54);           // gyro 208 Hz, 500 dps
+    if (ok && hwTapSupported(who)) {
+        writeReg(addr, Reg::TAP_CFG, 0x8F);                  // tap on X/Y/Z, latched, functions on
+        writeReg(addr, Reg::TAP_THS_6D, tapThreshold(tapSens));
+        writeReg(addr, Reg::INT_DUR2, 0x37);                 // double-tap window ~0.5 s, quiet 3, shock 3
+        writeReg(addr, Reg::WAKE_UP_THS, 0x80);              // single AND double tap
+    }
+    return ok;
+}
+
+// ---- runtime state ------------------------------------------------------------------------
+
+constexpr float ACC_G_PER_LSB = 0.122e-3f;   // +/-4 g
+constexpr float GYRO_DPS_PER_LSB = 17.5e-3f; // 500 dps
+constexpr uint32_t PERIOD_MS = 10;           // 100 Hz
+
+inline Settings g_settings;
+inline Motion::Processor* g_proc = nullptr;
+inline TaskHandle_t g_task = nullptr;
+inline volatile bool g_stop = false;
+inline volatile bool g_running = false;
+inline bool g_wireStarted = false;
+inline uint8_t g_addr = 0, g_who = 0;
+inline Motion::Features g_latest;
+inline volatile bool g_fresh = false;
+inline portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
+inline char g_status[48] = "off";
+inline volatile uint32_t g_samples = 0, g_errors = 0;
+inline volatile float g_raw[3] = { 0, 0, 0 };      // last accel in the SENSOR's frame (g), for setup
+inline volatile float g_temp = 0.0f;               // sensor temperature, degC
+inline volatile uint32_t g_pendingTaps = 0;        // bit0 single, bit1 double, for the loop to act on
+inline volatile uint8_t g_tapThsWanted = 0xFF;     // live tap sensitivity change for the task to apply
+inline float g_bias[3] = { 0, 0, 0 };              // gyro zero-rate offset, deg/s (motion task)
+inline bool g_biasInit = false;
+inline uint32_t g_stillFor = 0;
+
+inline void setStatus(const char* s) { strncpy(g_status, s, sizeof(g_status) - 1); g_status[sizeof(g_status) - 1] = 0; }
+
+inline void motionTask(void*) {
+    TickType_t last = xTaskGetTickCount();
+    uint32_t lastUs = micros();
+    const bool hwTap = hwTapSupported(g_who);
+    uint32_t badRun = 0;
+    while (!g_stop) {
+        vTaskDelayUntil(&last, pdMS_TO_TICKS(PERIOD_MS));
+        if (g_tapThsWanted != 0xFF && hwTap) {
+            writeReg(g_addr, Reg::TAP_THS_6D, g_tapThsWanted);
+            g_tapThsWanted = 0xFF;
+        }
+        uint8_t b[14];
+        if (!readRegs(g_addr, Reg::OUT_TEMP_L, b, 14)) {
+            g_errors++;
+            if (++badRun == 50) setStatus("sensor stopped answering");
+            continue;
+        }
+        if (badRun >= 50) setStatus("running");
+        badRun = 0;
+        uint8_t tapSrc = 0;
+        if (hwTap) readRegs(g_addr, Reg::TAP_SRC, &tapSrc, 1);
+        auto i16 = [&](int k) { return (int16_t)(b[k] | (b[k + 1] << 8)); };
+        g_temp = 25.0f + (float)i16(0) / 256.0f;
+        const float gyroS[3] = { i16(2) * GYRO_DPS_PER_LSB, i16(4) * GYRO_DPS_PER_LSB, i16(6) * GYRO_DPS_PER_LSB };
+        const float accS[3] = { i16(8) * ACC_G_PER_LSB, i16(10) * ACC_G_PER_LSB, i16(12) * ACC_G_PER_LSB };
+        g_raw[0] = accS[0]; g_raw[1] = accS[1]; g_raw[2] = accS[2];
+        // Gyro zero-rate offset (a few deg/s on these parts, and it drifts with temperature):
+        // learned while the device is still, i.e. gravity alone (~1 g) and the gyro reading
+        // close to the current estimate. Moving or not, the estimate is subtracted.
+        {
+            const float am = sqrtf(accS[0] * accS[0] + accS[1] * accS[1] + accS[2] * accS[2]);
+            float d2 = 0;
+            for (int k = 0; k < 3; k++) { float d = gyroS[k] - g_bias[k]; d2 += d * d; }
+            const bool still = fabsf(am - 1.0f) < 0.04f && d2 < (g_biasInit ? 4.0f * 4.0f : 12.0f * 12.0f);
+            g_stillFor = still ? g_stillFor + 1 : 0;
+            if (g_stillFor > 50) { // half a second of stillness
+                const float k = g_biasInit ? 0.01f : 0.2f;
+                for (int c = 0; c < 3; c++) g_bias[c] += (gyroS[c] - g_bias[c]) * k;
+                if (g_stillFor > 100) g_biasInit = true;
+            }
+        }
+        const float gyroC[3] = { gyroS[0] - g_bias[0], gyroS[1] - g_bias[1], gyroS[2] - g_bias[2] };
+        float acc[3], gyro[3];
+        const Motion::Mount m = g_settings.mount;
+        Motion::toPattern(m, accS, acc);
+        Motion::toPattern(m, gyroC, gyro);
+        const uint32_t nowUs = micros();
+        const float dt = (float)(uint32_t)(nowUs - lastUs) * 1e-6f;
+        lastUs = nowUs;
+        uint8_t taps = 0;
+        if (tapSrc & 0x40) { // TAP_IA
+            if (tapSrc & 0x10) taps |= 2;      // DOUBLE_TAP
+            else if (tapSrc & 0x20) taps |= 1; // SINGLE_TAP
+        }
+        g_proc->cfg = g_settings.cfg;
+        g_proc->push(acc, gyro, dt, taps, hwTap);
+        if (!hwTap) {
+            // Software taps: report changes in the processor's counters.
+            static uint32_t lt = 0, ld = 0;
+            const Motion::Features& f = g_proc->features();
+            if (f.taps != lt) taps |= 1;
+            if (f.doubleTaps != ld) taps |= 2;
+            lt = f.taps; ld = f.doubleTaps;
+        }
+        if (taps) g_pendingTaps |= taps;
+        portENTER_CRITICAL(&g_mux);
+        g_latest = g_proc->features();
+        g_fresh = true;
+        portEXIT_CRITICAL(&g_mux);
+        g_samples++;
+    }
+    g_running = false;
+    g_task = nullptr;
+    vTaskDelete(nullptr);
+}
+
+inline void stop() {
+    if (g_task) {
+        g_stop = true;
+        for (int i = 0; i < 50 && g_task; i++) delay(5);
+    }
+    delete g_proc; g_proc = nullptr;
+    g_running = false;
+    if (g_wireStarted) { Wire.end(); g_wireStarted = false; }
+    Motion::g_source = Motion::SOURCE_NONE;
+    Motion::set(Motion::Features{});
+    setStatus("off");
+}
+
+/**
+ * Look for the sensor on (sda, scl) without starting anything: the WHO_AM_I value, or 0.
+ * Used at boot to recognise the ChromaBay controller board. Leaves the bus released.
+ */
+inline uint8_t probe(int sda, int scl, uint8_t& addrOut) {
+    if (sda < 0 || scl < 0 || g_wireStarted) return 0;
+    if (!Wire.begin(sda, scl, 400000)) return 0;
+    uint8_t who = 0;
+    for (uint8_t a : { (uint8_t)0x6A, (uint8_t)0x6B }) {
+        who = probeAt(a);
+        if (who) { addrOut = a; break; }
+    }
+    Wire.end();
+    return who;
+}
+
+// (Re)start from `s`. Safe to call repeatedly; returns false with a status message when the
+// configuration can't run.
+inline bool start(const Settings& s) {
+    stop();
+    g_settings = s;
+    g_settings.mount = Motion::sanitize(s.mount);
+    if (!s.enabled) return false;
+    if (s.simulated) {
+        Motion::g_source = Motion::SOURCE_SIMULATED; // the renderer ticks it on the frame clock
+        setStatus("simulated");
+        return true;
+    }
+    if (s.sda < 0 || s.scl < 0) { setStatus("set the SDA / SCL pins"); return false; }
+    if (s.sda == s.scl || !GPIO_IS_VALID_OUTPUT_GPIO(s.sda) || !GPIO_IS_VALID_OUTPUT_GPIO(s.scl)) {
+        setStatus("invalid I2C pins"); return false;
+    }
+    if (!Wire.begin(s.sda, s.scl, 400000)) { setStatus("I2C failed to start"); return false; }
+    g_wireStarted = true;
+    g_addr = 0; g_who = 0;
+    if (s.addr) { g_who = probeAt(s.addr); if (g_who) g_addr = s.addr; }
+    else {
+        for (uint8_t a : { (uint8_t)0x6A, (uint8_t)0x6B }) { g_who = probeAt(a); if (g_who) { g_addr = a; break; } }
+    }
+    if (!g_who) { stop(); setStatus("no motion sensor found"); return false; }
+    if (!configure(g_addr, g_who, s.cfg.tapSens)) { stop(); setStatus("sensor setup failed"); return false; }
+    g_proc = new (std::nothrow) Motion::Processor();
+    if (!g_proc) { stop(); setStatus("not enough memory"); return false; }
+    g_proc->cfg = s.cfg;
+    g_stop = false;
+    g_running = true;
+    g_samples = 0; g_errors = 0; g_pendingTaps = 0;
+    g_biasInit = false; g_stillFor = 0; g_bias[0] = g_bias[1] = g_bias[2] = 0;
+    BaseType_t ok = xTaskCreatePinnedToCore(motionTask, "motion", 4096, nullptr, 2, &g_task, 0);
+    if (ok != pdPASS) { g_running = false; g_task = nullptr; stop(); setStatus("no room for the motion task"); return false; }
+    Motion::g_source = Motion::SOURCE_LIVE;
+    char st[48]; snprintf(st, sizeof(st), "running (%s)", chipName(g_who));
+    setStatus(st);
+    return true;
+}
+
+/** Apply live-tunable settings (mount, tap sensitivity, tap-as-button) without a restart. */
+inline void applyLive(const Settings& s) {
+    const bool tapChanged = s.cfg.tapSens != g_settings.cfg.tapSens;
+    g_settings.mount = Motion::sanitize(s.mount);
+    g_settings.cfg = s.cfg;
+    g_settings.tapButton = s.tapButton;
+    if (tapChanged && g_running) g_tapThsWanted = tapThreshold(s.cfg.tapSens);
+}
+
+// Once per frame on the render task: copy the latest features into Motion::g_features.
+inline void snapshot() {
+    if (Motion::g_source != Motion::SOURCE_LIVE || !g_fresh) return;
+    portENTER_CRITICAL(&g_mux);
+    Motion::Features f = g_latest;
+    g_fresh = false;
+    portEXIT_CRITICAL(&g_mux);
+    Motion::set(f);
+}
+
+/** Taps since the last call (bit 0 single, bit 1 double). Loop task. */
+inline uint8_t takeTaps() {
+    uint32_t t = g_pendingTaps;
+    g_pendingTaps = 0;
+    return (uint8_t)t;
+}
+
+inline bool usesPin(int pin) {
+    if (!g_settings.enabled || g_settings.simulated || pin < 0) return false;
+    return pin == g_settings.sda || pin == g_settings.scl;
+}
+
+} // namespace MotionInput

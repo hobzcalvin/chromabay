@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cmath>
 #include "AudioReactive.h"
+#include "MotionInput.h"
 
 namespace Modulation {
 
@@ -17,9 +18,35 @@ enum Shape {
     AUDIO_BEAT = 10,  // pulse: 1 on each beat, decays
     BEAT_WAVE = 11,   // smooth sine locked to the tempo, peaking on the beat
     BEAT_RAMP = 12,   // 0->1 sawtooth locked to the tempo, resetting on the beat
+    // 13+ follow the motion sensor (Motion::g_features). `period` is a smoothing time in
+    // seconds: a release for the level shapes (MOTION, SPIN, TAP: rise at once, fall back over
+    // `period`), an even glide both ways for the position shapes (TILT_X, TILT_Y, TURN).
+    TILT_X = 13,      // 0.5 level; toward 1 as the right edge dips, toward 0 as the left edge dips
+    TILT_Y = 14,      // 0.5 level; toward 1 as the bottom edge dips (1 = hanging upright), 0 upside down
+    MOTION_LEVEL = 15,// shaking, 0..1
+    SPIN = 16,        // rotation speed, 0..1 (1 = a full turn per second)
+    TAP = 17,         // pulse: 1 on each tap, decays
+    TURN = 18,        // 0..1 how far the display is turned about the viewing axis (wraps)
 };
 inline bool isAudioShape(int shape) { return shape >= AUDIO_VOLUME && shape <= BEAT_RAMP; }
 inline bool isBeatLocked(int shape) { return shape == BEAT_WAVE || shape == BEAT_RAMP; }
+inline bool isMotionShape(int shape) { return shape >= TILT_X && shape <= TURN; }
+// Motion shapes that glide evenly both ways (positions), rather than peak-and-release (levels).
+inline bool isMotionPosition(int shape) { return shape == TILT_X || shape == TILT_Y || shape == TURN; }
+
+// Current 0..1 value of a motion shape.
+inline float motion01(int shape) {
+    const Motion::Features& f = Motion::get();
+    switch (shape) {
+        case TILT_X:       return Motion::clamp01(0.5f + 0.5f * f.dx);
+        case TILT_Y:       return Motion::clamp01(0.5f + 0.5f * f.dy);
+        case MOTION_LEVEL: return f.motion;
+        case SPIN:         return f.spin;
+        case TAP:          return f.tap;
+        case TURN:         return f.angle;
+        default:           return 0.0f;
+    }
+}
 
 // Integer hash → [0,1). Pure integer ops, so it's bit-identical across toolchains (the RANDOM
 // shape and PERLIN's lattice points never drift between preview and device).
@@ -77,6 +104,7 @@ inline float audio01(int shape, float beatsPerCycle) {
 // (for RANDOM, seconds between jumps). tMs = milliseconds on the shared clock.
 inline float modulate(int shape, float mn, float mx, float period, uint32_t tMs, uint32_t seed) {
     if (isAudioShape(shape)) return mn + (mx - mn) * audio01(shape, period);
+    if (isMotionShape(shape)) return mn + (mx - mn) * motion01(shape);
     float phase = (period > 0.0001f) ? ((float)tMs * 0.001f / period) : 0.0f;
     return mn + (mx - mn) * shaped01(shape, phase, seed);
 }
@@ -108,6 +136,29 @@ inline float modulate(ModState& st, int shape, float mn, float mx, float period,
         }
         st.audioInit = true; st.lastMs = tMs;
         return mn + (mx - mn) * v;
+    }
+    if (isMotionShape(shape)) {
+        float v = motion01(shape);
+        float dt = st.audioInit ? (float)(uint32_t)(tMs - st.lastMs) * 0.001f : 0.0f;
+        if (dt < 0.0f || dt > 1.0f) dt = 0.0f;
+        if (!st.audioInit || period <= 0.0001f) {
+            st.level = v;
+        } else {
+            const float k = 1.0f - expf(-dt / period);
+            if (shape == TURN) {
+                // Glide the short way round, so 0.98 -> 0.02 doesn't sweep back through 0.5.
+                float d = v - st.level;
+                d -= floorf(d + 0.5f);
+                st.level += d * k;
+                st.level -= floorf(st.level);
+            } else if (isMotionPosition(shape)) {
+                st.level += (v - st.level) * k;
+            } else {
+                st.level = v >= st.level ? v : st.level + (v - st.level) * k;
+            }
+        }
+        st.audioInit = true; st.lastMs = tMs;
+        return mn + (mx - mn) * st.level;
     }
     float tSec = (float)tMs * 0.001f;
     float per = period > 0.0001f ? period : 0.0001f;
