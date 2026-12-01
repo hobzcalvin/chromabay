@@ -1696,36 +1696,70 @@ static int resolveRelayPin() {
     return p;
 }
 
+// Power sequencing (the controller board: LED_EN -> boost (~5 ms soft start) -> load switch (RC
+// soft start) -> VLED, which also powers the level shifter). Data sent while VLED is still rising
+// is latched as garbage: the boot R/G/B test showed most LEDs green instead of red. So:
+//   on:  relay active, wait RELAY_SETTLE_MS, THEN drive /OE (GPIO36) low so data reaches the strip
+//   off: /OE high first, then relay inactive
+// /OE is only sequenced when there is a relay; with none it is simply held low.
+static const uint32_t RELAY_SETTLE_MS = 30;
+static bool gOeManaged = false;       // GPIO36 is ours (board default, not claimed elsewhere)
+static int gOeLevel = -1;
+static bool gRelayOn = false;
+static uint32_t gRelayOnAtMs = 0;
+
+static void writeOe(int level) {
+    if (!gOeManaged || level == gOeLevel) return;
+    digitalWrite(36, level);
+    gOeLevel = level;
+}
+
 // Relay active while the LEDs are on: brightness above 0 and not asleep (blink/calibration also
 // need the LEDs powered). Cheap, so the loop calls it every pass instead of hooking each
 // place brightness changes.
 static void updateRelay(bool force = false) {
-    if (gRelayPin < 0) return;
+    if (gRelayPin < 0) { writeOe(LOW); return; }
     bool on = (ledMgr.getGlobalBrightness() > 0 && !gAsleep) || gBlinking || calibrating;
     int level = (on != gSettings.relayInv) ? HIGH : LOW;
-    if (!force && level == gRelayLevel) return;
-    digitalWrite(gRelayPin, level);
-    gRelayLevel = level;
-    Serial.printf("[Relay] GPIO%d %s (%s)\n", gRelayPin, level ? "HIGH" : "LOW", on ? "on" : "off");
+    if (force || level != gRelayLevel) {
+        if (!on) writeOe(HIGH);                       // outputs off before the power goes
+        if (on && (!gRelayOn || gRelayLevel < 0)) gRelayOnAtMs = millis();
+        digitalWrite(gRelayPin, level);
+        gRelayLevel = level;
+        gRelayOn = on;
+        Serial.printf("[Relay] GPIO%d %s (%s)\n", gRelayPin, level ? "HIGH" : "LOW", on ? "on" : "off");
+    }
+    if (gRelayOn && millis() - gRelayOnAtMs >= RELAY_SETTLE_MS) writeOe(LOW);
+}
+
+// True once the LED power is up and the outputs are enabled (or nothing gates them).
+static bool ledPowerReady() {
+    return gRelayPin < 0 || (gRelayOn && millis() - gRelayOnAtMs >= RELAY_SETTLE_MS);
 }
 
 // Call after anything that changes the strips, the button pin or the relay setting.
 static void applyBoardPinDefaults() {
     int relay = resolveRelayPin();
+    // GPIO36 = the board's shifter /OE. Claimed first, and HIGH (outputs off) until the relay
+    // has settled; with no relay it just goes low.
+    bool oe = boardDefaultPinsSafe() && 36 != buttonPin && 36 != relay && !pinUsedByStrip(36);
+    if (oe && !gOeManaged) {
+        gOeManaged = true;
+        gOeLevel = -1;
+        pinMode(36, OUTPUT);
+        writeOe(relay >= 0 && !(relay == gRelayPin && ledPowerReady()) ? HIGH : LOW);
+    } else if (!oe) {
+        gOeManaged = false;
+    }
     if (relay != gRelayPin) {
         // Hand the old pin back unless a strip or the button has taken it over.
         if (gRelayPin >= 0 && gRelayPin != buttonPin && !pinUsedByStrip(gRelayPin)) pinMode(gRelayPin, INPUT);
         gRelayPin = relay;
         gRelayLevel = -1;
-        if (gRelayPin >= 0) pinMode(gRelayPin, OUTPUT);
+        gRelayOn = false;
+        if (gRelayPin >= 0) { pinMode(gRelayPin, OUTPUT); writeOe(HIGH); }
     }
     updateRelay(true);
-
-    // GPIO36 (the board's shifter /OE) is enable-only, so it is simply held low.
-    if (boardDefaultPinsSafe() && 36 != buttonPin && 36 != gRelayPin && !pinUsedByStrip(36)) {
-        pinMode(36, OUTPUT);
-        digitalWrite(36, LOW);
-    }
 }
 
 // --- Physical button (first pass: single click steps brightness) ---
@@ -3762,6 +3796,8 @@ void setup() {
     // power is switched by a GPIO.
     loadButtonPin();
     applyBoardPinDefaults();
+    // Let the LED rail come up before the first frame (see RELAY_SETTLE_MS).
+    for (uint32_t t0 = millis(); !ledPowerReady() && millis() - t0 < 200; ) { delay(1); updateRelay(); }
 
     // Power-on test: Red, Green, Blue for 0.5s each before the saved pattern
     // starts (verifies the LEDs work AND that color order is correct — if these
