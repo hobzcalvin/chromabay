@@ -67,7 +67,7 @@ public:
 
         // Global Brightness
         mpack_write_cstr(&writer, ConfigKeys::GLOBAL_BRIGHTNESS);
-        mpack_write_u8(&writer, _ledManager.getGlobalBrightness());
+        mpack_write_u8(&writer, _ledManager.getSaveBrightness());
 
         // Strips Array
         mpack_write_cstr(&writer, ConfigKeys::STRIPS);

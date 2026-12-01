@@ -793,6 +793,7 @@ public:
         applyBrightness();
     }
     uint8_t getBrightnessCap() const { return _brightnessCap; }
+    uint8_t _saveBrightness = 0;
 
     // What the strips are actually driven at: brightness scaled by the cap.
     uint8_t getOutputBrightness() const {
@@ -804,6 +805,11 @@ public:
     uint8_t getGlobalBrightness() const {
         return _globalBrightness;
     }
+
+    // The brightness to SAVE: while the battery saver has lowered the setting, the user's own
+    // level (so a reboot or a later charge doesn't keep the dimmed value). 0 = save the setting.
+    void setSaveBrightness(uint8_t b) { _saveBrightness = b; }
+    uint8_t getSaveBrightness() const { return _saveBrightness ? _saveBrightness : _globalBrightness; }
 
     // Accessors
     size_t getNumStrips() const {

@@ -140,6 +140,7 @@ export interface DeviceInfo {
   board?: string;           // "cb-ctrl-a" = recognised as the ChromaBay controller board (rev A)
   bat?: number;             // battery percent, when a battery monitor is set up
   usb?: number;             // 1 = USB power present, 0 = on battery (boards that can tell)
+  dimFrom?: number;         // low battery: the saver lowered brightness from this (the user's) level
 }
 
 // --- Motion sensor -------------------------------------------------------------------------
@@ -205,6 +206,8 @@ export interface PowerStatus extends PowerSettings {
   vraw: number;               // battery voltage as measured (v is load-compensated)
   bresm: number;              // the resistance in use, mOhm (measured in auto mode)
   bresn: number;              // load steps measured this boot
+  dimfrom: number;            // low battery: brightness was lowered from this level (0 = not dimming)
+  dimovr: number;             // 1 = the user turned brightness back up while dimmed (no more dimming until USB)
   state: string; note: string;
 }
 export type PowerSettingsPatch = Partial<PowerSettings> & { id?: number };

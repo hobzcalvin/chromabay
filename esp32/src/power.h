@@ -137,7 +137,16 @@ inline float g_pct = -1.0f;       // -1 = unknown
 inline int8_t g_usb = -1;         // 1 = USB power present, 0 = on battery, -1 = unknown (no /PG pin)
 inline bool g_saverOff = false;   // the saver has turned the LEDs off
 inline uint8_t g_emptyReads = 0;   // consecutive readings at or below offPct
-inline uint8_t g_cap = 255;       // brightness cap from the saver
+inline uint8_t g_cap = 255;       // output cap from the saver: only the fade-out at cutoff (255 = none)
+// Low-battery dimming lowers the real brightness setting (main.cpp), so the app's slider shows it
+// and the user can simply turn it back up. g_dimFrac is the fraction of the user's brightness the
+// saver wants (1 = no dimming); g_dimFrom is the user's brightness before it started (0 = not
+// dimming); g_dimOverride = the user changed brightness while dimmed, hands off until USB returns.
+inline float g_dimFrac = 1.0f;
+inline uint8_t g_dimFrom = 0;
+inline bool g_dimOverride = false;
+inline uint32_t g_offAtMs = 0;    // when the saver cut the LEDs (for the fade-out)
+static constexpr uint32_t FADE_OUT_MS = 2500;
 inline uint32_t g_lastRead = 0;
 inline bool g_haveBattery = true; // false when the reading says nothing is connected
 // "Charged" = at the charger's 4.2 V and no longer rising (the CV phase tapering off). A plain
@@ -152,13 +161,15 @@ inline const char* stateText() {
     if (!g_haveBattery) return g_usb == 1 ? "no battery (on USB)" : "no battery";
     if (g_usb == 1) return g_charged ? "on USB, charged" : "on USB, charging";
     if (g_saverOff) return "on battery, LEDs off to save it";
-    if (g_cap < 255) return "on battery, low: dimmed";
+    if (g_dimFrom) return "on battery, low: dimmed";
+    if (g_dimOverride) return "on battery, low (dimming overridden)";
     return g_usb == 0 ? "on battery" : "battery";
 }
 
 inline void begin(const Settings& s) {
     g = s;
     g_volts = 0.0f; g_vraw = 0.0f; g_pct = -1.0f; g_usb = -1; g_saverOff = false; g_emptyReads = 0; g_cap = 255; g_lastRead = 0;
+    g_dimFrac = 1.0f;
     g_prevV = 0.0f; g_resSamples = 0;
     if (g_resLearned <= 0.0f) { g_resSavedMilli = loadLearnedRes(); g_resLearned = g_resSavedMilli / 1000.0f; }
     if (g.batPin >= 0) {
@@ -175,7 +186,7 @@ inline void update() {
     g_lastRead = now;
     if (g.pgPin >= 0) g_usb = digitalRead(g.pgPin) == LOW ? 1 : 0;
     if (g_usb != 1) { g_charged = false; g_chgRefT = 0; }
-    if (g.batPin < 0) { g_cap = 255; g_saverOff = false; return; }
+    if (g.batPin < 0) { g_cap = 255; g_saverOff = false; g_dimFrac = 1.0f; return; }
     uint32_t mv = 0;
     for (int i = 0; i < 16; i++) mv += analogReadMilliVolts(g.batPin);
     const float v = (float)mv / 16.0f * (float)g.divMilli / 1000.0f / 1000.0f + (float)g.calMv / 1000.0f;
@@ -232,7 +243,7 @@ inline void update() {
     // low reading could just as well be a USB-powered board with a misconfigured battery pin, and
     // turning its LEDs off "to save the battery" would be exactly wrong.
     const bool onBattery = g_haveBattery && g_usb == 0;
-    if (!g.saver || !onBattery) { g_cap = 255; g_saverOff = false; return; }
+    if (!g.saver || !onBattery) { g_cap = 255; g_saverOff = false; g_dimFrac = 1.0f; return; }
     // Once the LEDs are cut, they stay cut until USB power returns: with the load gone the cell
     // bounces back up 0.1 V or more, and coming back on would only flatten it further.
     // ...and only after it has read empty continuously for ~3 s (6 readings), never on one.
@@ -241,15 +252,24 @@ inline void update() {
     // floor keeps a wrong resistance setting from running the cell flat.
     const bool empty = g_pct <= (float)g.offPct || g_vraw < 3.30f;
     g_emptyReads = empty ? g_emptyReads + 1 : 0;
-    if (!g_saverOff && g_emptyReads >= 6) g_saverOff = true;
-    if (g_saverOff) { g_cap = 0; return; }
+    if (!g_saverOff && g_emptyReads >= 6) { g_saverOff = true; g_offAtMs = now; }
+    if (g_saverOff) return;   // the cap fades to 0 (fadeCap), then the relay drops
     if (g_pct < (float)g.lowPct && g.lowPct > g.offPct) {
-        // Linear from full at lowPct down to 25% just above offPct.
-        float t = (g_pct - (float)g.offPct) / (float)(g.lowPct - g.offPct);
-        g_cap = (uint8_t)(64.0f + 191.0f * (t < 0 ? 0 : (t > 1 ? 1 : t)));
+        // Linear from full at lowPct down to a quarter at offPct + 1, then, in the last percent,
+        // almost nothing: the LEDs are about to go out, and that should be obvious.
+        if (g_pct <= (float)g.offPct + 1.0f) { g_dimFrac = 0.06f; return; }
+        const float t = (g_pct - (float)g.offPct - 1.0f) / (float)(g.lowPct - g.offPct - 1);
+        g_dimFrac = 0.25f + 0.75f * (t < 0 ? 0 : (t > 1 ? 1 : t));
     } else {
-        g_cap = 255;
+        g_dimFrac = 1.0f;
     }
+}
+
+/** The output cap right now: 255, or the fade to 0 once the saver has cut the LEDs. */
+inline uint8_t fadeCap(uint32_t now) {
+    if (!g_saverOff) return 255;
+    const uint32_t dt = now - g_offAtMs;
+    return dt >= FADE_OUT_MS ? 0 : (uint8_t)(255 - 255 * dt / FADE_OUT_MS);
 }
 
 // ---- current limiter ------------------------------------------------------------------------

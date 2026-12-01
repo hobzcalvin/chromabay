@@ -92,15 +92,19 @@ Under **Devices → (device) → Power**.
   charger's "power good"). On USB the reading is the charger's voltage, so the percentage only
   means much on battery; "charged" vs "charging" is guessed from the voltage (the red charge LED
   is the hardware's own).
-- **Battery saver** (on battery only): brightness is scaled down from **Start dimming below**
-  (15%) to a quarter, and the LEDs, and through the relay their power, go off at **Turn the
-  LEDs off at** (3%). They come back on USB, or once the cell recovers a few percent.
-  Once the LEDs are cut they stay off until USB power returns (with the load gone the cell bounces
+- **Battery saver** (on battery only): below **Start dimming below** (15%) the saver lowers the
+  brightness *setting* itself, gradually to a quarter of yours, and to almost nothing in the last
+  percent so it's obvious the LEDs are about to go out. The app's slider shows it, with "Battery
+  low: dimmed from N … Back to N" under it. Any brightness change while dimmed (slider, button,
+  schedule) is the user taking over: no more dimming until USB returns. USB returning restores the
+  user's level if they didn't change it, and the value saved to flash is always the user's level.
+  At **Turn the LEDs off at** (3%) the LEDs fade out over 2.5 s and their power (the relay) goes
+  off. Once the LEDs are cut they stay off until USB power returns (with the load gone the cell bounces
   back up, and coming back on would only flatten it). Ten seconds later the board deep-sleeps with
   the motion sensor and mic powered down, so it draws tens of µA, about what the power switch leaves
   (the charger and the battery divider stay connected either way). Plugging in USB wakes it (the
   charger's "power good" pin, which must be an RTC-capable GPIO: GPIO 12 on the board is). Switched
-  on with an empty battery, it blinks the status light twice and goes straight back to sleep
+  on with an empty battery, it blinks the status light five times and goes straight back to sleep
   without lighting the LEDs. ESP32 and S3 only.
 - **Load compensation**: under load a cell reads lower than its charge (a small cell at ~1 A sags
   ~0.1 V), and the percentage curve is for a cell at rest. On battery, the level, dimming and cutoff
@@ -115,8 +119,8 @@ Under **Devices → (device) → Power**.
   current limit comes from the board's LED supply.
 - **Current limit** (WLED's ABL): each frame's LED current is estimated just before it is sent
   (55 mA per LED at full white, 1 mA per dark LED, both like WLED) and brightness is capped to
-  keep it under the maximum. The battery saver and the limiter set a cap on the output; the
-  brightness setting itself is untouched.
+  keep it under the maximum. Unlike the battery saver, the limiter is a cap on the output that
+  always applies, so the slider keeps its full 0–255 range within the limit.
 - **Status light**: dark normally, it answers briefly: a blink per button click (two for a double),
   a soft pulse on a pattern change, a short dim flicker for each command from the app (time syncs
   and data reads don't count), a double blink every 5 s on low battery, a flash at power-on, and
@@ -124,8 +128,9 @@ Under **Devices → (device) → Power**.
   for 4 s to find a device.
 
 Wire protocol: endpoint `POWER_CONFIG` (`a0be83e1-…`): `bpin bdiv bcal pg blow boff bsave sled
-sledm sledb maxma ledma` (+ `id` = identify); reads add `v pct usb cap bri ma abl state note`.
-Device info reports `"power":1` and, when known, `"bat"` (%) and `"usb"`.
+sledm sledb maxma ledma bres` (+ `id` = identify); reads add `v vraw pct usb cap bri ma abl bresm
+bresn dimfrom dimovr state note`. Device info reports `"power":1` and, when known, `"bat"` (%),
+`"usb"` and `"dimFrom"` (the user's brightness while the saver has lowered it).
 
 ## Tests
 
