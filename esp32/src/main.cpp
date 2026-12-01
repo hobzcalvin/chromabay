@@ -4507,8 +4507,35 @@ static void finishBootValidation(bool criticalSystemsOK) {
     }
 }
 
+// Switched on with an empty battery: five quick blinks of the status light ("charge me").
+static void chargeMeBlinks() {
+    if (Power::g.ledPin < 0) return;
+    pinMode(Power::g.ledPin, OUTPUT);
+    for (int i = 0; i < 5; i++) { analogWrite(Power::g.ledPin, Power::g.ledBright); delay(70); analogWrite(Power::g.ledPin, 0); delay(110); }
+}
+
+// First thing at power-on, before the LED config, library and radio load (~2 s): if this is a
+// board with a known battery monitor and the battery is empty, blink and go back to sleep at
+// once, without powering the LEDs. Uses only the saved power settings (and the remembered
+// controller board for its defaults), so it costs a few ms.
+static void earlyBatteryCheck() {
+    Preferences p;
+    bool board = false;
+    if (p.begin("cbay_bd", true)) { board = p.getBool("ctrl", false); p.end(); }
+    Power::Settings d;
+    if (board) { d.batPin = BOARD_BAT; d.pgPin = BOARD_PG; d.ledPin = BOARD_STATUS_LED; }
+    const Power::Settings s = Power::load(d);
+    if (s.batPin < 0 || s.pgPin < 0 || !s.saver) return;
+    Power::begin(s);
+    Power::update();
+    if (!Power::emptyAtBoot()) return;
+    chargeMeBlinks();
+    enterBatteryDeepSleep("battery empty at power-on");
+}
+
 void setup() {
     Serial.begin(115200);
+    earlyBatteryCheck();
     delay(1000);
     Serial.printf("ChromaBay %s starting (hardware %s)\n", FIRMWARE_VERSION, HARDWARE_VERSION);
 
@@ -4672,15 +4699,10 @@ void setup() {
     gPowerSaved = Power::load(powerDefaults());
     startPower(gPowerSaved);
     if (patternRenderer) patternRenderer->onBeforeShow = onFrameBeforeShow;
-    // Switched on with an empty battery: two short blinks ("charge me") and straight back to
-    // sleep, without lighting the LEDs (that load is what would flatten the cell).
+    // (The empty-battery check normally happened at the top of setup; this covers a board seen
+    // for the first time, whose power settings weren't known then.)
     Power::update();
-    if (Power::emptyAtBoot()) {
-        if (Power::g.ledPin >= 0) {
-            for (int i = 0; i < 2; i++) { analogWrite(Power::g.ledPin, Power::g.ledBright); delay(80); analogWrite(Power::g.ledPin, 0); delay(150); }
-        }
-        enterBatteryDeepSleep("battery empty at power-on");
-    }
+    if (Power::emptyAtBoot()) { chargeMeBlinks(); enterBatteryDeepSleep("battery empty at power-on"); }
     applyBoardPinDefaults();
     Power::event(Power::EV_BOOT);
 
