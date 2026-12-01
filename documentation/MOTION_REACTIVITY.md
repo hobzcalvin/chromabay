@@ -102,6 +102,17 @@ Under **Devices → (device) → Power**.
   charger's "power good" pin, which must be an RTC-capable GPIO: GPIO 12 on the board is). Switched
   on with an empty battery, it blinks the status light twice and goes straight back to sleep
   without lighting the LEDs. ESP32 and S3 only.
+- **Load compensation**: under load a cell reads lower than its charge (a small cell at ~1 A sags
+  ~0.1 V), and the percentage curve is for a cell at rest. On battery, the level, dimming and cutoff
+  use the measured voltage plus I × R: I from the LEDs' estimated draw through the boost plus ~0.3 W
+  for the rest of the board, R measured by the board itself from every load step of 0.3 A or more
+  (power-on, pattern and brightness changes), kept across boots and re-learned continuously, so it
+  follows whatever battery and LEDs are fitted (and absorbs errors in the LED estimate). Until a
+  step has been seen, 100 mΩ. It can be set by hand instead. Since compensation only ever reads
+  higher, the LEDs also switch off if the measured voltage stays under 3.3 V. Nothing in the power
+  management is specific to one cell or LED setup: thresholds are in percent of a single-cell Li-ion
+  curve (what the 4.2 V charger requires), the LED estimate scales with the configured LEDs, and the
+  current limit comes from the board's LED supply.
 - **Current limit** (WLED's ABL): each frame's LED current is estimated just before it is sent
   (55 mA per LED at full white, 1 mA per dark LED, both like WLED) and brightness is capped to
   keep it under the maximum. The battery saver and the limiter set a cap on the output; the

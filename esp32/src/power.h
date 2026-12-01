@@ -37,7 +37,7 @@ struct Settings {
     uint8_t  ledBright = 255;    // PWM level for a full blink
     uint16_t maxMa = 0;          // current limiter (WLED's ABL): LED supply budget in mA; 0 = off
     uint8_t  ledMa = 55;         // one LED's draw at full white, mA (WLED's default for WS2812)
-    uint16_t resMilli = 100;     // battery internal resistance + wiring, mOhm (load compensation)
+    uint16_t resMilli = 0;       // battery internal resistance + wiring, mOhm; 0 = measure it (auto)
 };
 
 static const char* NS = "cbay_pw";
@@ -72,6 +72,21 @@ inline Settings load(const Settings& defaults) {
     return s;
 }
 
+// The resistance measured from load steps (auto mode), kept across boots. 0 = not yet measured.
+inline uint16_t loadLearnedRes() {
+    Preferences p;
+    if (!p.begin(NS, true)) return 0;
+    uint16_t v = p.getUShort("breslrn", 0);
+    p.end();
+    return v;
+}
+inline void saveLearnedRes(uint16_t mOhm) {
+    Preferences p;
+    if (!p.begin(NS, false)) return;
+    p.putUShort("breslrn", mOhm);
+    p.end();
+}
+
 inline void save(const Settings& s) {
     Preferences p;
     if (!p.begin(NS, false)) return;
@@ -102,6 +117,22 @@ inline Settings g;
 inline float g_volts = 0.0f;      // smoothed battery voltage, load-compensated (0 = not measured)
 inline float g_vraw = 0.0f;       // smoothed battery voltage as measured (under load)
 inline float g_ledNowMa = 0.0f;   // the LEDs' estimated draw right now, mA at 5 V (main.cpp keeps it)
+// Battery resistance, learned from load steps (auto mode): the voltage change over the change in
+// estimated cell current whenever the load jumps (power-on, pattern / brightness changes, the
+// saver dimming). Against the board's own current ESTIMATE, so any error in that estimate (other
+// LED types, other efficiency) is absorbed into it, and the compensation stays right.
+inline float g_resLearned = 0.0f;  // ohm, 0 = not measured yet
+inline uint8_t g_resSamples = 0;   // load steps measured this boot
+inline float g_prevV = 0.0f, g_prevI = 0.0f;
+inline uint32_t g_resSavedAt = 0;
+inline uint16_t g_resSavedMilli = 0;
+constexpr float RES_DEFAULT = 0.10f;   // until measured: typical for a small cell + wiring
+
+/** The resistance in use for compensation (ohm). */
+inline float resistance() {
+    if (g.resMilli > 0) return (float)g.resMilli / 1000.0f;
+    return g_resLearned > 0.0f ? g_resLearned : RES_DEFAULT;
+}
 inline float g_pct = -1.0f;       // -1 = unknown
 inline int8_t g_usb = -1;         // 1 = USB power present, 0 = on battery, -1 = unknown (no /PG pin)
 inline bool g_saverOff = false;   // the saver has turned the LEDs off
@@ -123,6 +154,8 @@ inline const char* stateText() {
 inline void begin(const Settings& s) {
     g = s;
     g_volts = 0.0f; g_vraw = 0.0f; g_pct = -1.0f; g_usb = -1; g_saverOff = false; g_emptyReads = 0; g_cap = 255; g_lastRead = 0;
+    g_prevV = 0.0f; g_resSamples = 0;
+    if (g_resLearned <= 0.0f) { g_resSavedMilli = loadLearnedRes(); g_resLearned = g_resSavedMilli / 1000.0f; }
     if (g.batPin >= 0) {
         analogSetPinAttenuation(g.batPin, ADC_11db);
         pinMode(g.batPin, INPUT);
@@ -149,7 +182,30 @@ inline void update() {
     float vc = v;
     if (g_usb == 0 && v > 2.5f) {
         const float watts = 5.1f * (g_ledNowMa / 1000.0f) / 0.88f + 0.30f;
-        vc = v + (watts / v) * ((float)g.resMilli / 1000.0f);
+        const float amps = watts / v;
+        // Learn the resistance from a load step between this reading and the last (500 ms apart).
+        if (g_prevV > 2.5f) {
+            const float dI = amps - g_prevI, dV = g_prevV - v;
+            if (fabsf(dI) >= 0.30f) {   // smaller steps are within the ADC's noise
+                const float r = dV / dI;
+                if (r > 0.01f && r < 1.0f) {
+                    g_resLearned = g_resLearned > 0.0f ? g_resLearned + (r - g_resLearned) * 0.25f : r;
+                    if (g_resSamples < 255) g_resSamples++;
+                }
+            }
+        }
+        g_prevV = v; g_prevI = amps;
+        vc = v + amps * resistance();
+    } else {
+        g_prevV = 0.0f;
+    }
+    // Keep the learned value across boots (at most every 10 min, and only when it moved > 10%).
+    if (g_resLearned > 0.0f) {
+        const uint16_t mo = (uint16_t)lroundf(g_resLearned * 1000.0f);
+        if ((!g_resSavedMilli || abs((int)mo - (int)g_resSavedMilli) * 10 > (int)g_resSavedMilli) &&
+            (!g_resSavedAt || millis() - g_resSavedAt > 600000)) {
+            saveLearnedRes(mo); g_resSavedMilli = mo; g_resSavedAt = millis() | 1;
+        }
     }
     // First reading as-is; after that always smoothed (~5 s). No jumping to a reading that differs
     // a lot: one glitch would otherwise read as an empty battery, and the saver latches off.
