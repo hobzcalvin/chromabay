@@ -718,3 +718,7 @@ Fix on the next board spin:
    on purpose, draw our own copper-free rail (no fiducials within ~5 mm of the antenna) and size the case for it.
 8. **CPL / rotations:** all rev 1 rotations were right (JLC-library footprints). Add pin-1 dots to the silkscreen
    for U3 and MK1 and a polarity mark for D1, so JLC's preview can be checked against the board.
+9. **Drop the shifter /OE GPIO.** U7 now runs from VLED, so it's unpowered whenever LED_EN is off and /OE no
+   longer guards anything (it was for boot glitches back when U7 ran from 3.3 V). Tie /OE (U7 pin 19) to GND,
+   remove R24 and free GPIO36. Keep LED_EN (GPIO37) firmware-controlled: dark WS2812s draw ~0.5-1 mA each, so the
+   LEDs must be cut in sleep and at low battery. It maps directly onto WLED's "relay pin" (GPIO37, active high).
