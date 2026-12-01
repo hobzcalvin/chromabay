@@ -144,11 +144,9 @@ inline void update() {
     // Saver (on battery only; on USB or with no /PG pin knowledge, assume powered when > 4.1 V).
     const bool onBattery = g_haveBattery && (g_usb == 0 || (g_usb < 0 && g_volts < 4.1f));
     if (!g.saver || !onBattery) { g_cap = 255; g_saverOff = false; return; }
-    if (g_saverOff) {
-        if (g_pct > (float)g.offPct + 4.0f) g_saverOff = false;       // hysteresis
-    } else if (g_pct <= (float)g.offPct) {
-        g_saverOff = true;
-    }
+    // Once the LEDs are cut, they stay cut until USB power returns: with the load gone the cell
+    // bounces back up 0.1 V or more, and coming back on would only flatten it further.
+    if (!g_saverOff && g_pct <= (float)g.offPct) g_saverOff = true;
     if (g_saverOff) { g_cap = 0; return; }
     if (g_pct < (float)g.lowPct && g.lowPct > g.offPct) {
         // Linear from full at lowPct down to 25% just above offPct.
@@ -181,15 +179,20 @@ inline uint8_t limitFor(uint32_t rgbSum, uint32_t leds, uint8_t bright) {
     return (uint8_t)(cap >= 255.0f ? 255.0f : cap);
 }
 
-// Critically low and still on battery for a while: time to deep-sleep (main.cpp decides how).
-// Needs the "power good" pin, so plugging in can wake it.
+// The saver has cut the LEDs and we're still on battery: deep-sleep soon, while the cell still
+// has some reserve (main.cpp does it). Needs the "power good" pin, so plugging in can wake it.
 inline uint32_t g_criticalSince = 0;
 inline bool wantsDeepSleep() {
-    const bool critical = g.batPin >= 0 && g.pgPin >= 0 && g.saver && g_haveBattery && g_usb == 0 &&
-                          g_saverOff && g_volts > 0.0f && g_volts < 3.40f;
+    const bool critical = g.batPin >= 0 && g.pgPin >= 0 && g.saver && g_haveBattery && g_usb == 0 && g_saverOff;
     if (!critical) { g_criticalSince = 0; return false; }
     if (!g_criticalSince) g_criticalSince = millis() | 1;
-    return millis() - g_criticalSince > 30000;
+    return millis() - g_criticalSince > 10000;
+}
+
+/** At power-on: the battery is already empty (resting voltage), so don't start at all. */
+inline bool emptyAtBoot() {
+    return g.batPin >= 0 && g.pgPin >= 0 && g.saver && g_haveBattery && g_usb == 0 && g_pct >= 0.0f &&
+           g_pct <= (float)g.offPct + 2.0f;
 }
 
 inline bool lowBattery() {
