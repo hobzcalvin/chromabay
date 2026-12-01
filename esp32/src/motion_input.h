@@ -245,18 +245,44 @@ inline void stop() {
 }
 
 /**
+ * Free a stuck bus. A reset that lands in the middle of a read (an OTA reboot, a crash) leaves
+ * the sensor holding SDA low, waiting for clocks that never come; until it gets them every
+ * transaction fails. Nine clocks with SDA released, then a STOP, put it back to idle.
+ */
+inline void busRecover(int sda, int scl) {
+    pinMode(sda, INPUT_PULLUP);
+    pinMode(scl, OUTPUT_OPEN_DRAIN);
+    digitalWrite(scl, HIGH);
+    delayMicroseconds(10);
+    for (int i = 0; i < 9 && digitalRead(sda) == LOW; i++) {
+        digitalWrite(scl, LOW); delayMicroseconds(10);
+        digitalWrite(scl, HIGH); delayMicroseconds(10);
+    }
+    // STOP: SDA low -> high while SCL is high.
+    pinMode(sda, OUTPUT_OPEN_DRAIN);
+    digitalWrite(sda, LOW); delayMicroseconds(10);
+    digitalWrite(scl, HIGH); delayMicroseconds(10);
+    digitalWrite(sda, HIGH); delayMicroseconds(10);
+    pinMode(sda, INPUT); pinMode(scl, INPUT);
+}
+
+/**
  * Look for the sensor on (sda, scl) without starting anything: the WHO_AM_I value, or 0.
  * Used at boot to recognise the ChromaBay controller board. Leaves the bus released.
  */
 inline uint8_t probe(int sda, int scl, uint8_t& addrOut) {
     if (sda < 0 || scl < 0 || g_wireStarted) return 0;
-    if (!Wire.begin(sda, scl, 400000)) return 0;
     uint8_t who = 0;
-    for (uint8_t a : { (uint8_t)0x6A, (uint8_t)0x6B }) {
-        who = probeAt(a);
-        if (who) { addrOut = a; break; }
+    for (int attempt = 0; attempt < 3 && !who; attempt++) {
+        busRecover(sda, scl);
+        if (!Wire.begin(sda, scl, 400000)) continue;
+        for (uint8_t a : { (uint8_t)0x6A, (uint8_t)0x6B }) {
+            who = probeAt(a);
+            if (who) { addrOut = a; break; }
+        }
+        Wire.end();
+        if (!who) delay(5);
     }
-    Wire.end();
     return who;
 }
 
@@ -276,6 +302,7 @@ inline bool start(const Settings& s) {
     if (s.sda == s.scl || !GPIO_IS_VALID_OUTPUT_GPIO(s.sda) || !GPIO_IS_VALID_OUTPUT_GPIO(s.scl)) {
         setStatus("invalid I2C pins"); return false;
     }
+    busRecover(s.sda, s.scl);
     if (!Wire.begin(s.sda, s.scl, 400000)) { setStatus("I2C failed to start"); return false; }
     g_wireStarted = true;
     g_addr = 0; g_who = 0;
