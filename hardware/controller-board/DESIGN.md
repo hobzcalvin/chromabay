@@ -699,6 +699,10 @@ Fix on the next board spin:
 3. **Back silkscreen labels for every hole and the WAGOs.** Label on B.Silkscreen:
    J3 (BAT+ / BAT− / NTC), the J5 output strip (G V C1 D1 … C4 D4), every J7 user-header pin, and the WAGO poles
    (from the USB-C end: **GND, 5V** on J2; **C1, D1** on J6), mirrored for reading from the back.
+   Put the **GPIO number** next to each output on both sides (users configure firmware like WLED by GPIO, and
+   C/D means nothing to WS2812 users): C1 15, D1 16, C2 17, D2 18, C3 21, D3 33, C4 34, D4 35. Each is a 5 V
+   buffered copy of that GPIO, so WS2812 users get 8 data outputs. Also note somewhere visible: GPIO37 high = LED
+   power on, GPIO36 low = outputs enabled.
 4. **Hole sizes:** keep every via / small hole at ≥ 0.2 / 0.45 mm (pad). Anything smaller (we had 0.2/0.35 REGN
    vias and 0.2/0.4 thermal vias under U3) makes JLC charge a mandatory 4-wire Kelvin test (~$50). Rev 1 files
    were fixed before fab; keep `ds.m_ViasMinSize` at 0.45 and the U3 library footprint at 0.45.
