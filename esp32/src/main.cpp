@@ -3606,9 +3606,9 @@ static String powerJson() {
     snprintf(b, sizeof(b), "\"bpin\":%d,\"bdiv\":%u,\"bcal\":%d,\"pg\":%d,\"blow\":%u,\"boff\":%u,\"bsave\":%d,\"sled\":%d,\"sledm\":%u,\"sledb\":%u,",
              s.batPin, s.divMilli, s.calMv, s.pgPin, s.lowPct, s.offPct, s.saver ? 1 : 0, s.ledPin, s.ledMask, s.ledBright);
     j += b;
-    snprintf(b, sizeof(b), "\"board\":%d,\"v\":%.3f,\"pct\":%.1f,\"usb\":%d,\"cap\":%u,\"bri\":%u,\"maxma\":%u,\"ledma\":%u,\"ma\":%u,\"abl\":%u,",
+    snprintf(b, sizeof(b), "\"board\":%d,\"v\":%.3f,\"pct\":%.1f,\"usb\":%d,\"cap\":%u,\"bri\":%u,\"maxma\":%u,\"ledma\":%u,\"ma\":%u,\"abl\":%u,\"vraw\":%.3f,\"bres\":%u,",
              gBoardDetected ? 1 : 0, (double)Power::g_volts, (double)Power::g_pct, Power::g_usb, Power::g_cap,
-             ledMgr.getOutputBrightness(), s.maxMa, s.ledMa, Power::g_estMa, Power::g_ablCap);
+             ledMgr.getOutputBrightness(), s.maxMa, s.ledMa, Power::g_estMa, Power::g_ablCap, (double)Power::g_vraw, s.resMilli);
     j += b;
     j += "\"state\":\"" + String(Power::stateText()) + "\",";
     j += "\"note\":\"" + String(gPowerNote) + "\"}";
@@ -3652,6 +3652,7 @@ static void processPowerConfig() {
         else if (!strcmp(key, "sledb")) s.ledBright = (uint8_t)constrain(x, 1, 255);
         else if (!strcmp(key, "maxma")) s.maxMa = (uint16_t)constrain(x, 0, 60000);
         else if (!strcmp(key, "ledma")) s.ledMa = (uint8_t)constrain(x, 1, 255);
+        else if (!strcmp(key, "bres"))  s.resMilli = (uint16_t)constrain(x, 0, 1000);
         else if (!strcmp(key, "id"))    { identify = x != 0; changed = false; }
         else changed = false;
     });
@@ -3717,6 +3718,8 @@ static void onFrameBeforeShow(uint32_t rgbSum, uint32_t leds) {
 
 // Battery: read, apply the saver's brightness cap, note changes.
 static void processPower() {
+    // LEDs dark or their power off: the rail draws (nearly) nothing.
+    if (ledMgr.getOutputBrightness() == 0 || (gRelayPin >= 0 && !gRelayOn) || gAsleep) Power::g_ledNowMa = 0.0f;
     Power::update();
     static uint8_t lastBatCap = 255;
     if (Power::g_cap != lastBatCap) {

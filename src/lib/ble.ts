@@ -196,11 +196,13 @@ export interface PowerSettings {
   sled: number; sledm: number; sledb: number;
   maxma: number;              // current limit for the LEDs, mA (0 = off)
   ledma: number;              // one LED at full white, mA
+  bres: number;               // battery internal resistance, mOhm (load compensation)
 }
 export interface PowerStatus extends PowerSettings {
   board: number; v: number; pct: number; usb: number; cap: number; bri: number;
   ma: number;                 // estimated LED current now (after limiting), mA
   abl: number;                // the limiter's brightness cap (255 = not limiting)
+  vraw: number;               // battery voltage as measured (v is load-compensated)
   state: string; note: string;
 }
 export type PowerSettingsPatch = Partial<PowerSettings> & { id?: number };

@@ -37,6 +37,7 @@ struct Settings {
     uint8_t  ledBright = 255;    // PWM level for a full blink
     uint16_t maxMa = 0;          // current limiter (WLED's ABL): LED supply budget in mA; 0 = off
     uint8_t  ledMa = 55;         // one LED's draw at full white, mA (WLED's default for WS2812)
+    uint16_t resMilli = 100;     // battery internal resistance + wiring, mOhm (load compensation)
 };
 
 static const char* NS = "cbay_pw";
@@ -66,6 +67,7 @@ inline Settings load(const Settings& defaults) {
     s.ledBright = p.getUChar("sledb", s.ledBright);
     s.maxMa = p.getUShort("maxma", s.maxMa);
     s.ledMa = p.getUChar("ledma", s.ledMa);
+    s.resMilli = p.getUShort("bres", s.resMilli);
     p.end();
     return s;
 }
@@ -77,7 +79,7 @@ inline void save(const Settings& s) {
     p.putChar("pg", s.pgPin); p.putUChar("blow", s.lowPct); p.putUChar("boff", s.offPct);
     p.putBool("bsave", s.saver);
     p.putChar("sled", s.ledPin); p.putUChar("sledm", s.ledMask); p.putUChar("sledb", s.ledBright);
-    p.putUShort("maxma", s.maxMa); p.putUChar("ledma", s.ledMa);
+    p.putUShort("maxma", s.maxMa); p.putUChar("ledma", s.ledMa); p.putUShort("bres", s.resMilli);
     p.end();
 }
 
@@ -97,7 +99,9 @@ inline float percentFromVolts(float v) {
 }
 
 inline Settings g;
-inline float g_volts = 0.0f;      // smoothed battery voltage (0 = not measured)
+inline float g_volts = 0.0f;      // smoothed battery voltage, load-compensated (0 = not measured)
+inline float g_vraw = 0.0f;       // smoothed battery voltage as measured (under load)
+inline float g_ledNowMa = 0.0f;   // the LEDs' estimated draw right now, mA at 5 V (main.cpp keeps it)
 inline float g_pct = -1.0f;       // -1 = unknown
 inline int8_t g_usb = -1;         // 1 = USB power present, 0 = on battery, -1 = unknown (no /PG pin)
 inline bool g_saverOff = false;   // the saver has turned the LEDs off
@@ -118,7 +122,7 @@ inline const char* stateText() {
 
 inline void begin(const Settings& s) {
     g = s;
-    g_volts = 0.0f; g_pct = -1.0f; g_usb = -1; g_saverOff = false; g_emptyReads = 0; g_cap = 255; g_lastRead = 0;
+    g_volts = 0.0f; g_vraw = 0.0f; g_pct = -1.0f; g_usb = -1; g_saverOff = false; g_emptyReads = 0; g_cap = 255; g_lastRead = 0;
     if (g.batPin >= 0) {
         analogSetPinAttenuation(g.batPin, ADC_11db);
         pinMode(g.batPin, INPUT);
@@ -138,10 +142,19 @@ inline void update() {
     const float v = (float)mv / 16.0f * (float)g.divMilli / 1000.0f / 1000.0f + (float)g.calMv / 1000.0f;
     // A cell is 2.5-4.4 V. Much below that is no cell (the divider reads ~0 with nothing on BAT).
     g_haveBattery = v > 2.5f;
+    // Load compensation: under load the cell reads lower than its charge (I x R of the cell and
+    // wiring; a small cell at ~1 A sags ~0.1 V), and the percentage table is for a cell at rest.
+    // Cell current = the LEDs through the boost (~88% efficient) + the ESP32 and sensors (~0.3 W).
+    // Only on battery: on USB the charger, not the LEDs, sets the battery's voltage.
+    float vc = v;
+    if (g_usb == 0 && v > 2.5f) {
+        const float watts = 5.1f * (g_ledNowMa / 1000.0f) / 0.88f + 0.30f;
+        vc = v + (watts / v) * ((float)g.resMilli / 1000.0f);
+    }
     // First reading as-is; after that always smoothed (~5 s). No jumping to a reading that differs
     // a lot: one glitch would otherwise read as an empty battery, and the saver latches off.
-    if (g_volts <= 0.0f) g_volts = v;
-    else g_volts += (v - g_volts) * 0.1f;
+    if (g_volts <= 0.0f) { g_volts = vc; g_vraw = v; }
+    else { g_volts += (vc - g_volts) * 0.1f; g_vraw += (v - g_vraw) * 0.1f; }
     g_pct = g_haveBattery ? percentFromVolts(g_volts) : -1.0f;
 
     // Saver: only when we KNOW we're on battery (the charger's /PG says no USB). Without that pin a
@@ -152,7 +165,11 @@ inline void update() {
     // Once the LEDs are cut, they stay cut until USB power returns: with the load gone the cell
     // bounces back up 0.1 V or more, and coming back on would only flatten it further.
     // ...and only after it has read empty continuously for ~3 s (6 readings), never on one.
-    g_emptyReads = g_pct <= (float)g.offPct ? g_emptyReads + 1 : 0;
+    // Empty by the (compensated) percentage, or, whatever the estimate says, the cell itself
+    // sagging under 3.3 V: the compensation can only ever make the gauge read higher, so this
+    // floor keeps a wrong resistance setting from running the cell flat.
+    const bool empty = g_pct <= (float)g.offPct || g_vraw < 3.30f;
+    g_emptyReads = empty ? g_emptyReads + 1 : 0;
     if (!g_saverOff && g_emptyReads >= 6) g_saverOff = true;
     if (g_saverOff) { g_cap = 0; return; }
     if (g_pct < (float)g.lowPct && g.lowPct > g.offPct) {
@@ -174,14 +191,15 @@ inline uint16_t g_estMa = 0;      // estimated LED current after limiting, mA
  * draw ~1 mA each (WS2812), which is counted but can't be limited.
  */
 inline uint8_t limitFor(uint32_t rgbSum, uint32_t leds, uint8_t bright) {
-    if (g.maxMa == 0 || leds == 0) { g_estMa = 0; return 255; }
     const float idle = (float)leds;
     const float atFull = (float)g.ledMa * (float)rgbSum / 765.0f;   // mA at brightness 255
     const float est = idle + atFull * (float)bright / 255.0f;
-    if (est <= (float)g.maxMa || atFull <= 0.0f || bright == 0) { g_estMa = (uint16_t)fminf(est, 65535.0f); return 255; }
+    if (g.maxMa == 0 || leds == 0) { g_estMa = 0; g_ledNowMa = est; return 255; }
+    if (est <= (float)g.maxMa || atFull <= 0.0f || bright == 0) { g_estMa = (uint16_t)fminf(est, 65535.0f); g_ledNowMa = est; return 255; }
     float allowed = ((float)g.maxMa - idle) / atFull * 255.0f;        // brightness that fits
     if (allowed < 1.0f) allowed = 1.0f;
     g_estMa = g.maxMa;
+    g_ledNowMa = (float)g.maxMa;
     float cap = allowed * 255.0f / (float)bright;
     return (uint8_t)(cap >= 255.0f ? 255.0f : cap);
 }

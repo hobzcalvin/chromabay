@@ -17,7 +17,7 @@
   let bpin = $state(-1), bdiv = $state(2000), bcal = $state(0), pg = $state(-1);
   let blow = $state(15), boff = $state(3), bsave = $state(true);
   let sled = $state(-1), sledm = $state(31), sledb = $state(255);
-  let maxma = $state(0), ledma = $state(55);
+  let maxma = $state(0), ledma = $state(55), bres = $state(100);
 
   const gpios = $derived(gpioChoices(chip));
 
@@ -25,7 +25,7 @@
     bpin = s.bpin; bdiv = s.bdiv; bcal = s.bcal; pg = s.pg;
     blow = s.blow; boff = s.boff; bsave = s.bsave === 1;
     sled = s.sled; sledm = s.sledm; sledb = s.sledb;
-    maxma = s.maxma ?? 0; ledma = s.ledma ?? 55;
+    maxma = s.maxma ?? 0; ledma = s.ledma ?? 55; bres = s.bres ?? 100;
   }
 
   $effect(() => {
@@ -94,7 +94,7 @@
         </div>
         <div class="facts">
           <div>{status.state}</div>
-          <div class="small">{status.v > 0 ? `${status.v.toFixed(2)} V` : ''}{status.usb === 1 ? ' · USB power' : status.usb === 0 ? ' · no USB' : ''}{status.cap < 255 ? ` · LEDs limited to ${Math.round(status.cap / 2.55)}%` : ''}</div>
+          <div class="small">{status.v > 0 ? `${status.v.toFixed(2)} V` : ''}{status.vraw && status.usb === 0 && Math.abs(status.vraw - status.v) > 0.01 ? ` (${status.vraw.toFixed(2)} V under load)` : ''}{status.usb === 1 ? ' · USB power' : status.usb === 0 ? ' · no USB' : ''}{status.cap < 255 ? ` · LEDs limited to ${Math.round(status.cap / 2.55)}%` : ''}</div>
         </div>
       </div>
       {#if status.usb === 1}
@@ -175,6 +175,12 @@
         <label class="pin"><span class="lbl">Calibration <i>mV added to the reading</i></span>
           <input type="number" min="-1000" max="1000" step="10" value={bcal}
             onchange={(e) => { bcal = Math.round(parseFloat(e.currentTarget.value) || 0); send({ bcal }); }} /></label>
+      {/if}
+      {#if bpin >= 0}
+        <label class="pin"><span class="lbl">Battery resistance <i>mΩ, for load compensation (0 = off)</i></span>
+          <input type="number" min="0" max="1000" step="10" value={bres}
+            onchange={(e) => { bres = Math.max(0, Math.min(1000, Math.round(+e.currentTarget.value || 0))); send({ bres }); }} /></label>
+        <p class="help">Under load a battery reads lower than its charge. The level shown, the dimming and the cutoff use the voltage with that sag added back, from the LEDs' estimated draw. Small cells ~100–150, 18650s ~50. Too high reads optimistic, so the LEDs also switch off if the battery itself drops under 3.3 V.</p>
       {/if}
       <label class="pin"><span class="lbl">USB-power pin <i>charger “power good”, low = USB</i></span>
         <select value={pg} onchange={(e) => { pg = +e.currentTarget.value; send({ pg }); }}>
