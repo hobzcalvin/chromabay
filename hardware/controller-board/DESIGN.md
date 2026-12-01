@@ -703,6 +703,8 @@ Fix on the next board spin:
    C/D means nothing to WS2812 users): C1 15, D1 16, C2 17, D2 18, C3 21, D3 33, C4 34, D4 35. Each is a 5 V
    buffered copy of that GPIO, so WS2812 users get 8 data outputs. Also note somewhere visible: GPIO37 high = LED
    power on, GPIO36 low = outputs enabled.
+   Also label the **user button (GPIO42, to GND, needs the internal pull-up)** on B.Silkscreen behind SW2 (no room
+   on top), and the status LED (GPIO41) if it fits.
 4. **Hole sizes:** keep every via / small hole at ≥ 0.2 / 0.45 mm (pad). Anything smaller (we had 0.2/0.35 REGN
    vias and 0.2/0.4 thermal vias under U3) makes JLC charge a mandatory 4-wire Kelvin test (~$50). Rev 1 files
    were fixed before fab; keep `ds.m_ViasMinSize` at 0.45 and the U3 library footprint at 0.45.
