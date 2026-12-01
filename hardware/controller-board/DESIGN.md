@@ -736,3 +736,12 @@ Fix on the next board spin:
     off, and SYS still runs from VBUS. Pure hardware, so it holds with the power switch off (the ESP32 is
     unpowered then, so firmware can't do this). Silkscreen: "NO BATT: cut". Re-bridge it before fitting a battery,
     or the cell never charges. Rev 1 boards: remove R34 to silence the red LED. Never short BAT to GND.
+12. **Move the user button to a GPIO that can wake the chip.** GPIO42 is not an RTC GPIO (on the S3 only
+    GPIO0–21 are), so the button can't wake the board from deep sleep. The firmware already deep-sleeps at a
+    critically low battery, waking only on USB power (/PG, GPIO12) or a 30-min timer. A button on an RTC pin could
+    also wake it, and would allow a real "off" (deep sleep) from a long press without the slide switch. Use
+    **GPIO11** (unused on rev 1, RTC-capable, not a strapping pin; it's on the user header, so relabel that hole). Avoid
+    GPIO0/3/45/46 (strapping). Add an external 10k pull-up to 3V3 so the wake level doesn't depend on the RTC
+    pull-up staying configured in sleep, and update the back-silk label ("BTN 11"). Firmware: the button default
+    is 42 for rev 1, so rev 2 needs to be told apart. For example, add a board-rev strap (a resistor to GND on a
+    spare pin, read at boot), or check for the pull-up on GPIO11.
