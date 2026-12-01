@@ -73,6 +73,10 @@
 #include "DisplaceOperator.h"
 // Audio reactivity (native/AudioReactive.h)
 #include "AudioOperator.h"
+// Motion reactivity (native/MotionInput.h)
+#include "MotionOperator.h"
+#include "SandOperator.h"
+#include "FluidOperator.h"
 
 // Add your new operators here:
 // #include "RainbowOperator.h"

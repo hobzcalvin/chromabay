@@ -677,7 +677,7 @@ public:
     void begin() {
         for (auto& strip_ptr : _strips) {
             strip_ptr->begin();
-            strip_ptr->setBrightness(_globalBrightness); // Apply global brightness at init
+            strip_ptr->setBrightness(getOutputBrightness()); // Apply global brightness at init
         }
         configureDithering(); // decide per-strip dithering once strips exist + brightness set
     }
@@ -782,9 +782,23 @@ public:
 
     void setGlobalBrightness(uint8_t brightness) {
         _globalBrightness = brightness;
-        for (auto& strip_ptr : _strips) {
-            if (strip_ptr) strip_ptr->setBrightness(_globalBrightness);
-        }
+        applyBrightness();
+    }
+
+    // A ceiling on the output, separate from the user's brightness (which getGlobalBrightness
+    // keeps reporting): the battery saver dims through this without touching the setting.
+    void setBrightnessCap(uint8_t cap) {
+        if (cap == _brightnessCap) return;
+        _brightnessCap = cap;
+        applyBrightness();
+    }
+    uint8_t getBrightnessCap() const { return _brightnessCap; }
+
+    // What the strips are actually driven at: brightness scaled by the cap.
+    uint8_t getOutputBrightness() const {
+        if (_brightnessCap == 255) return _globalBrightness;
+        uint16_t b = ((uint16_t)_globalBrightness * (uint16_t)_brightnessCap + 254) / 255;
+        return (uint8_t)b;
     }
 
     uint8_t getGlobalBrightness() const {
@@ -813,6 +827,13 @@ public:
 private:
     std::vector<std::unique_ptr<LedBus>> _strips;
     uint8_t _globalBrightness;
+    uint8_t _brightnessCap = 255;
+    void applyBrightness() {
+        const uint8_t b = getOutputBrightness();
+        for (auto& strip_ptr : _strips) {
+            if (strip_ptr) strip_ptr->setBrightness(b);
+        }
+    }
 };
 
 } // namespace LedConfig
