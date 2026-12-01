@@ -3582,7 +3582,7 @@ static void startPower(const Power::Settings& s) {
     Power::ledEnd();
     Power::Settings r = s;
     gPowerNote[0] = 0;
-    for (int8_t* p : { &r.batPin, &r.pgPin, &r.ledPin }) {
+    for (int8_t* p : { &r.batPin, &r.pgPin, &r.ledPin, &r.statPin }) {
         if (*p < 0) continue;
         if (pinTakenByOutputs(*p) || AudioInput::usesPin(*p) || MotionInput::usesPin(*p)) {
             snprintf(gPowerNote, sizeof(gPowerNote), "GPIO %d is used by something else", *p);
@@ -3602,15 +3602,15 @@ static Power::Settings gPowerSaved; // as saved (pins may be -1 at runtime when 
 
 static String powerJson() {
     const Power::Settings& s = gPowerSaved;
-    char b[320];
+    char b[448];
     String j = "{";
     snprintf(b, sizeof(b), "\"bpin\":%d,\"bdiv\":%u,\"bcal\":%d,\"pg\":%d,\"blow\":%u,\"boff\":%u,\"bsave\":%d,\"sled\":%d,\"sledm\":%u,\"sledb\":%u,",
              s.batPin, s.divMilli, s.calMv, s.pgPin, s.lowPct, s.offPct, s.saver ? 1 : 0, s.ledPin, s.ledMask, s.ledBright);
     j += b;
-    snprintf(b, sizeof(b), "\"board\":%d,\"v\":%.3f,\"pct\":%.1f,\"usb\":%d,\"cap\":%u,\"bri\":%u,\"maxma\":%u,\"ledma\":%u,\"ma\":%u,\"abl\":%u,\"vraw\":%.3f,\"bres\":%u,\"bresm\":%u,\"bresn\":%u,\"dimfrom\":%u,\"dimovr\":%d,",
+    snprintf(b, sizeof(b), "\"board\":%d,\"v\":%.3f,\"pct\":%.1f,\"usb\":%d,\"cap\":%u,\"bri\":%u,\"maxma\":%u,\"ledma\":%u,\"ma\":%u,\"abl\":%u,\"vraw\":%.3f,\"bres\":%u,\"bresm\":%u,\"bresn\":%u,\"dimfrom\":%u,\"dimovr\":%d,\"stpin\":%d,\"chg\":%d,",
              gBoardDetected ? 1 : 0, (double)Power::g_volts, (double)Power::g_pct, Power::g_usb, Power::g_cap,
              ledMgr.getOutputBrightness(), s.maxMa, s.ledMa, Power::g_estMa, Power::g_ablCap, (double)Power::g_vraw, s.resMilli,
-             (unsigned)lroundf(Power::resistance() * 1000.0f), (unsigned)Power::g_resSamples, Power::g_dimFrom, Power::g_dimOverride ? 1 : 0);
+             (unsigned)lroundf(Power::resistance() * 1000.0f), (unsigned)Power::g_resSamples, Power::g_dimFrom, Power::g_dimOverride ? 1 : 0, s.statPin, Power::g_chg);
     j += b;
     j += "\"state\":\"" + String(Power::stateText()) + "\",";
     j += "\"note\":\"" + String(gPowerNote) + "\"}";
@@ -3646,6 +3646,7 @@ static void processPowerConfig() {
         else if (!strcmp(key, "bdiv"))  s.divMilli = (uint16_t)constrain(x, 1000, 20000);
         else if (!strcmp(key, "bcal"))  s.calMv = (int16_t)constrain(x, -1000, 1000);
         else if (!strcmp(key, "pg"))    s.pgPin = pin(x);
+        else if (!strcmp(key, "stpin")) s.statPin = pin(x);
         else if (!strcmp(key, "blow"))  s.lowPct = (uint8_t)constrain(x, 0, 60);
         else if (!strcmp(key, "boff"))  s.offPct = (uint8_t)constrain(x, 0, 30);
         else if (!strcmp(key, "bsave")) s.saver = x != 0;
@@ -3768,6 +3769,7 @@ static void onFrameBeforeShow(uint32_t rgbSum, uint32_t leds) {
 static void processPower() {
     // LEDs dark or their power off: the rail draws (nearly) nothing.
     if (ledMgr.getOutputBrightness() == 0 || (gRelayPin >= 0 && !gRelayOn) || gAsleep) Power::g_ledNowMa = 0.0f;
+    Power::statSample();
     Power::update();
     saverBrightness();
     static uint8_t lastBatCap = 255;

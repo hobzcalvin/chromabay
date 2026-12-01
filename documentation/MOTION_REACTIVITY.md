@@ -90,8 +90,12 @@ Under **Devices → (device) → Power**.
 
 - **Battery**: percent from a single-cell LiPo curve, voltage, and USB present (from the
   charger's "power good"). On USB the reading is the charger's voltage, so the percentage only
-  means much on battery; "charged" vs "charging" is guessed from the voltage (the red charge LED
-  is the hardware's own).
+  means much on battery. "Charged" vs "charging" comes from a **Charge status pin** when one is set
+  (the charger's open-drain STAT / CHRG output: low = charging, blinking = fault; BQ2560x, TP4056,
+  MCP73831 and most others have one; rev A doesn't route it to a GPIO, rev 2 will). Without one it's
+  guessed: "charged" once the voltage sits at 4.2 V and stops rising. The red charge LED is the
+  charger's own. It can stay on with the LEDs running from a weak USB port: the charger is then
+  held back by the port's limit and never finishes.
 - **Battery saver** (on battery only): below **Start dimming below** (15%) the saver lowers the
   brightness *setting* itself, gradually to a quarter of yours, and to almost nothing in the last two
   percent so it's obvious the LEDs are about to go out. The app's slider shows it, with "Battery
@@ -128,8 +132,8 @@ Under **Devices → (device) → Power**.
   for 4 s to find a device.
 
 Wire protocol: endpoint `POWER_CONFIG` (`a0be83e1-…`): `bpin bdiv bcal pg blow boff bsave sled
-sledm sledb maxma ledma bres` (+ `id` = identify); reads add `v vraw pct usb cap bri ma abl bresm
-bresn dimfrom dimovr state note`. Device info reports `"power":1` and, when known, `"bat"` (%),
+sledm sledb maxma ledma bres stpin` (+ `id` = identify); reads add `v vraw pct usb cap bri ma abl
+bresm bresn dimfrom dimovr chg state note`. Device info reports `"power":1` and, when known, `"bat"` (%),
 `"usb"` and `"dimFrom"` (the user's brightness while the saver has lowered it).
 
 ## Tests
