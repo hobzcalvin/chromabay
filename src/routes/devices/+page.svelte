@@ -28,6 +28,7 @@
     startOTAStatusNotifications,
     stopOTAStatusNotifications,
     startBrightnessNotifications,
+    readPowerStatus,
     type DeviceInfo,
     type FirmwareRegistryEntry,
     type OTAUpdateStatus,
@@ -51,7 +52,7 @@
   import { watchSentryRelay, stopSentryRelay } from '$lib/sentryRelay';
   import { Capacitor } from '@capacitor/core';
   import { connectedDevices, getConnectedDevicesList, type ConnectedDevice } from '$lib/stores/deviceStore';
-  import { deviceSettings, liveBrightness, initializedDevices } from '$lib/stores/deviceUiStore.svelte';
+  import { deviceSettings, liveBrightness, batteryDim, initializedDevices } from '$lib/stores/deviceUiStore.svelte';
   import LedConfigurationComponent from '$lib/components/LedConfiguration.svelte';
   import { recordDeviceConfig } from '$lib/stores/deviceLayoutStore';
   import { syncCore } from '$lib/deviceSync';
@@ -543,6 +544,8 @@
         liveBrightness[deviceId] = b;
         const s = deviceSettings[deviceId];
         if (s?.ledConfig) s.ledConfig.globalBrightness = b;
+        // Might be the battery saver dimming it: ask the device (only boards with a battery).
+        if (s?.deviceInfo?.power) refreshBatteryDim(deviceId);
       });
     } catch (e) { console.error('brightness subscribe failed', e); }
     try { await checkForUpdateSilently(deviceId); } catch (e) { console.error('update check failed', e); }
@@ -658,7 +661,10 @@
     settings.ledConfigLoading = true;
     try {
       const core = await syncCore(deviceId, { force });
-      if (core.info) settings.deviceInfo = core.info;
+      if (core.info) {
+        settings.deviceInfo = core.info;
+        batteryDim[deviceId] = core.info.dimFrom ? { from: core.info.dimFrom, pct: core.info.bat ?? -1 } : null;
+      }
       settings.ledConfig = core.config;
       liveBrightness[deviceId] = core.config.globalBrightness;
       console.log(`[devices] ✅ config ${core.fromCache ? 'unchanged (saved copy)' : 'loaded'} for ${deviceId}: ${core.config.strips.length} strip(s), brightness ${core.config.globalBrightness}`);
@@ -809,7 +815,19 @@
     }
   }
 
+  // Low battery: the device lowers its own brightness and says so; moving the slider (or
+  // "Back to N") hands control back to the user until it's on USB again.
+  const dimRefresh: Record<string, ReturnType<typeof setTimeout>> = {};
+  function refreshBatteryDim(deviceId: string) {
+    clearTimeout(dimRefresh[deviceId]);
+    dimRefresh[deviceId] = setTimeout(async () => {
+      const p = await readPowerStatus(deviceId);
+      if (p) batteryDim[deviceId] = p.dimfrom ? { from: p.dimfrom, pct: Math.round(p.pct) } : null;
+    }, 800);
+  }
+
   function handleBrightnessInput(deviceId: string, value: number) {
+    batteryDim[deviceId] = null;
     const settings = getDeviceSettings(deviceId);
     // Keep ledConfig in sync so a later "Save Configuration" persists the same value.
     if (settings.ledConfig) settings.ledConfig.globalBrightness = value;
@@ -1108,6 +1126,13 @@
                       oninput={(e) => handleBrightnessInput(device.deviceId, parseInt(e.currentTarget.value))} />
                     <span class="bri-value">{liveBrightness[device.deviceId] ?? settings.ledConfig.globalBrightness}</span>
                   </div>
+                  {#if batteryDim[device.deviceId]}
+                    {@const dim = batteryDim[device.deviceId]!}
+                    <div class="bat-dim">
+                      <span>🔋 Battery low{dim.pct >= 0 ? ` (${dim.pct}%)` : ''}: dimmed from {dim.from} to make it last longer.</span>
+                      <button class="btn secondary small" onclick={() => handleBrightnessInput(device.deviceId, dim.from)}>Back to {dim.from}</button>
+                    </div>
+                  {/if}
                 {/if}
                 <div class="device-actions">
                   <button class="btn danger small" onclick={() => handleDisconnect(device.deviceId)} disabled={settings.otaInProgress}>
@@ -1194,6 +1219,13 @@
                       oninput={(e) => handleBrightnessInput(device.deviceId, parseInt(e.currentTarget.value))} />
                     <span class="bri-value">{liveBrightness[device.deviceId] ?? settings.ledConfig.globalBrightness}</span>
                   </div>
+                  {#if batteryDim[device.deviceId]}
+                    {@const dim = batteryDim[device.deviceId]!}
+                    <div class="bat-dim">
+                      <span>🔋 Battery low{dim.pct >= 0 ? ` (${dim.pct}%)` : ''}: dimmed from {dim.from} to make it last longer.</span>
+                      <button class="btn secondary small" onclick={() => handleBrightnessInput(device.deviceId, dim.from)}>Back to {dim.from}</button>
+                    </div>
+                  {/if}
                 {/if}
                 <div class="device-actions">
                   <button class="btn danger small" onclick={() => handleDisconnect(device.deviceId)} disabled={settings.otaInProgress}>
@@ -1449,6 +1481,10 @@
   }
 
   /* Always-visible live brightness slider (applies immediately, no Save). */
+  .bat-dim {
+    display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
+    font-size: 0.85rem; margin: 0.25rem 0 0.5rem; opacity: 0.9;
+  }
   .brightness-bar {
     display: flex;
     align-items: center;

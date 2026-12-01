@@ -116,7 +116,7 @@
           <input type="range" min="0" max="20" step="1" value={boff}
             oninput={(e) => { boff = +e.currentTarget.value; send({ boff }); }} />
         </div>
-        <p class="help">On battery, brightness is scaled down gradually below the first level (to a quarter), and the LEDs (and their power) are switched off at the second, so the cell isn't run flat. The board then sleeps, using about what it does switched off.</p>
+        <p class="help">On battery, below the first level the brightness setting itself is turned down gradually (to a quarter, and almost nothing in the last percent), so the slider shows it and you can turn it straight back up: any change you make while it's dimmed is yours, and it won't dim again until it's been on USB. Plugging in USB puts your brightness back. At the second level the LEDs fade out and their power switches off, so the cell isn't run flat. The board then sleeps, using about what it does switched off.</p>
         <p class="help"><b>To get the LEDs back:</b> plug in USB (they come straight back, and it charges), or switch the power off and on: if the battery has recovered a little it runs again until the saver steps in; if it's truly empty the status light blinks twice and it stays asleep. Turning the saver off here removes all of this.</p>
       {/if}
     {:else}

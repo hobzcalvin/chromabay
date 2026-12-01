@@ -27,5 +27,7 @@ export type DeviceSettings = {
 export const deviceSettings = $state<Record<string, DeviceSettings>>({});
 // Slider value, kept out of deviceSettings so dragging doesn't churn that object.
 export const liveBrightness = $state<Record<string, number>>({});
+/** Low battery: the device lowered its brightness from `from` (the user's level) at `pct`%. */
+export const batteryDim = $state<Record<string, { from: number; pct: number } | null>>({});
 // Devices whose initial handshake has completed — so a remount doesn't re-run it.
 export const initializedDevices = new Set<string>();

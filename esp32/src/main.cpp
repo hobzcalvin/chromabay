@@ -798,6 +798,7 @@ String buildDeviceInfoJson() {
     j += "\"motion\":1,\"power\":1,"; // MOTION_CONFIG + POWER_CONFIG endpoints, motion shapes + nodes
     if (gBoardDetected) j += "\"board\":\"cb-ctrl-a\",";
     if (Power::g_pct >= 0.0f) j += "\"bat\":" + String((int)lroundf(Power::g_pct)) + ",";
+    if (Power::g_dimFrom) j += "\"dimFrom\":" + String(Power::g_dimFrom) + ",";
     if (Power::g_usb >= 0) j += "\"usb\":" + String((int)Power::g_usb) + ",";
     // Does THIS image support WiFi, and how big is the OTA slot the app can flash into? The
     // app compares `slot` (the size of the partition the NEXT OTA writes to — the inactive
@@ -3606,10 +3607,10 @@ static String powerJson() {
     snprintf(b, sizeof(b), "\"bpin\":%d,\"bdiv\":%u,\"bcal\":%d,\"pg\":%d,\"blow\":%u,\"boff\":%u,\"bsave\":%d,\"sled\":%d,\"sledm\":%u,\"sledb\":%u,",
              s.batPin, s.divMilli, s.calMv, s.pgPin, s.lowPct, s.offPct, s.saver ? 1 : 0, s.ledPin, s.ledMask, s.ledBright);
     j += b;
-    snprintf(b, sizeof(b), "\"board\":%d,\"v\":%.3f,\"pct\":%.1f,\"usb\":%d,\"cap\":%u,\"bri\":%u,\"maxma\":%u,\"ledma\":%u,\"ma\":%u,\"abl\":%u,\"vraw\":%.3f,\"bres\":%u,\"bresm\":%u,\"bresn\":%u,",
+    snprintf(b, sizeof(b), "\"board\":%d,\"v\":%.3f,\"pct\":%.1f,\"usb\":%d,\"cap\":%u,\"bri\":%u,\"maxma\":%u,\"ledma\":%u,\"ma\":%u,\"abl\":%u,\"vraw\":%.3f,\"bres\":%u,\"bresm\":%u,\"bresn\":%u,\"dimfrom\":%u,\"dimovr\":%d,",
              gBoardDetected ? 1 : 0, (double)Power::g_volts, (double)Power::g_pct, Power::g_usb, Power::g_cap,
              ledMgr.getOutputBrightness(), s.maxMa, s.ledMa, Power::g_estMa, Power::g_ablCap, (double)Power::g_vraw, s.resMilli,
-             (unsigned)lroundf(Power::resistance() * 1000.0f), (unsigned)Power::g_resSamples);
+             (unsigned)lroundf(Power::resistance() * 1000.0f), (unsigned)Power::g_resSamples, Power::g_dimFrom, Power::g_dimOverride ? 1 : 0);
     j += b;
     j += "\"state\":\"" + String(Power::stateText()) + "\",";
     j += "\"note\":\"" + String(gPowerNote) + "\"}";
@@ -3705,7 +3706,53 @@ static void enterBatteryDeepSleep(const char* why) {
 }
 
 // The output cap: the battery saver's and the current limiter's, whichever is lower.
+// Low battery: the saver lowers the brightness SETTING itself (the app's slider shows it; the
+// value saved to flash stays the user's). It only ever lowers. Any other change while dimmed
+// (app slider, button, schedule) is the user taking over: hands off until USB power returns.
+// When USB returns without an override, the user's brightness comes back.
+static void saverBrightness() {
+    static uint8_t sSet = 0;    // what the saver last set
+    const bool active = Power::g.saver && Power::g_haveBattery && Power::g_usb == 0 && !Power::g_saverOff;
+    const uint8_t cur = ledMgr.getGlobalBrightness();
+    if (!active) {
+        if (Power::g_usb == 1 || !Power::g.saver) {
+            if (Power::g_dimFrom && cur == sSet) {
+                ledMgr.setGlobalBrightness(Power::g_dimFrom);
+                DiagLog::note("bat dim undone %u", Power::g_dimFrom);
+            }
+            Power::g_dimFrom = 0; Power::g_dimOverride = false; sSet = 0;
+            ledMgr.setSaveBrightness(0);
+        }
+        return;
+    }
+    if (Power::g_dimFrom && cur != sSet) {          // the user changed it: theirs now
+        Serial.printf("[Power] brightness %u -> %u by the user while dimmed: dimming off until USB\n", sSet, cur);
+        DiagLog::note("bat dim override %u", cur);
+        Power::g_dimFrom = 0; Power::g_dimOverride = true; sSet = 0;
+        ledMgr.setSaveBrightness(0);
+        return;
+    }
+    if (Power::g_dimOverride || Power::g_dimFrac >= 1.0f) return;
+    if (!Power::g_dimFrom) {
+        if (cur == 0) return;                        // already off: nothing to dim
+        Power::g_dimFrom = cur;
+        ledMgr.setSaveBrightness(cur);
+    }
+    long t = lroundf((float)Power::g_dimFrom * Power::g_dimFrac);
+    const uint8_t target = (uint8_t)(t < 1 ? 1 : t);
+    if (target < cur) {
+        Serial.printf("[Power] low battery (%.0f%%): brightness %u -> %u (was %u)\n",
+                      (double)Power::g_pct, cur, target, Power::g_dimFrom);
+        DiagLog::note("bat dim %u->%u", cur, target);
+        ledMgr.setGlobalBrightness(target);
+        sSet = target;
+    } else if (!sSet) {
+        sSet = cur;
+    }
+}
+
 static void applyBrightnessCap() {
+    Power::g_cap = Power::fadeCap(millis());
     const uint8_t cap = Power::g_cap < Power::g_ablCap ? Power::g_cap : Power::g_ablCap;
     if (ledMgr.getBrightnessCap() != cap) ledMgr.setBrightnessCap(cap);
 }
@@ -3722,6 +3769,7 @@ static void processPower() {
     // LEDs dark or their power off: the rail draws (nearly) nothing.
     if (ledMgr.getOutputBrightness() == 0 || (gRelayPin >= 0 && !gRelayOn) || gAsleep) Power::g_ledNowMa = 0.0f;
     Power::update();
+    saverBrightness();
     static uint8_t lastBatCap = 255;
     if (Power::g_cap != lastBatCap) {
         Serial.printf("[Power] %s: battery cap %u -> %u (%.2f V, %.0f%%)\n", Power::stateText(),
@@ -3732,8 +3780,7 @@ static void processPower() {
     if (Power::g.maxMa == 0) Power::g_ablCap = 255;
     applyBrightnessCap();
     // Battery nearly flat (LEDs already off): deep sleep so the board itself stops draining it.
-    // Wakes when USB power returns (the charger's /PG goes low), or every 30 min to look again
-    // (the cell recovers a little at rest; if it is still critical it goes straight back).
+    // Wakes only when USB power returns (the charger's /PG goes low).
     if (Power::wantsDeepSleep()) enterBatteryDeepSleep("battery empty");
     static int8_t lastUsb = -2;
     if (Power::g_usb != lastUsb) {
@@ -4722,7 +4769,7 @@ void loop() {
         static uint8_t sBriObs = 255; static uint32_t sBriSince = 0;
         uint8_t cur = ledMgr.getGlobalBrightness();
         if (cur != sBriObs) { sBriObs = cur; sBriSince = currentTime; }
-        else if (cur > 0 && cur != gSettings.lastNonZeroBright && (currentTime - sBriSince) >= LNZB_DEBOUNCE_MS) {
+        else if (cur > 0 && !Power::g_dimFrom && cur != gSettings.lastNonZeroBright && (currentTime - sBriSince) >= LNZB_DEBOUNCE_MS) {
             gSettings.lastNonZeroBright = cur;
             DeviceSettings::saveLastNonZero(cur);
             Serial.printf("[Bri] last-on level = %u\n", cur);
