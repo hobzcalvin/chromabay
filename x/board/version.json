@@ -1,7 +1,7 @@
 {
-  "version": "1.2.24-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.24-board.zip",
-  "buildDate": "2026-12-01T22:21:34Z",
-  "commitHash": "233d4f7ce88a1dab33ba3a5451abf5d480712fa6",
-  "commitMessage": "Battery saver: near-dark warning over the last two percent (the cell's knee makes them go fast)"
+  "version": "1.2.25-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.25-board.zip",
+  "buildDate": "2026-12-01T23:41:15Z",
+  "commitHash": "abdbe6ed89fc0308966e5dc51e799bc9ba3d5646",
+  "commitMessage": "Charge status pin: a generic setting for the charger's STAT / CHRG output"
 }
