@@ -682,3 +682,35 @@ gauge's charge-rate register.
 3. JLC stock / basic-vs-extended: ICS-43434, LSM6DS3TR-C, BQ25606, boost, mid-mount USB-C,
    low-profile inductors.
 4. KiCad schematic → layout → outline/feature JSON → parametric case → PCBA order (~10).
+
+---
+
+## Board rev 2 to-do (from the first JLC boards, Dec 2026)
+
+Fix on the next board spin:
+
+1. **J2 entry-side 5 V pad is not connected.** The F.Cu VLED pour that should join J2's two "V" pads stops at
+   x 29.6 and misses the big 2 × 6 mm pad at the wire entry; only the back pad carries 5 V (KiCad doesn't flag it
+   because both pads are pin 1). Extend the pour (or add a track) so both pads are wired, as they are on J2 GND
+   and J6.
+2. **JST J4 polarity on the silkscreen.** No + / − marks at the JST (only on the J3 wire holes), although the
+   battery table above says they're there. Add **+** by the pin toward the antenna end (BAT_IN) and **−** by the
+   pin toward the USB-C (GND).
+3. **Back silkscreen labels for every hole and the WAGOs.** Label on B.Silkscreen:
+   J3 (BAT+ / BAT− / NTC), the J5 output strip (G V C1 D1 … C4 D4), every J7 user-header pin, and the WAGO poles
+   (from the USB-C end: **GND, 5V** on J2; **C1, D1** on J6), mirrored for reading from the back.
+4. **Hole sizes:** keep every via / small hole at ≥ 0.2 / 0.45 mm (pad). Anything smaller (we had 0.2/0.35 REGN
+   vias and 0.2/0.4 thermal vias under U3) makes JLC charge a mandatory 4-wire Kelvin test (~$50). Rev 1 files
+   were fixed before fab; keep `ds.m_ViasMinSize` at 0.45 and the U3 library footprint at 0.45.
+5. **Cost model was wrong.** The ESP32-S3-MINI-1, the mic (GMA3526) and the IMU (LSM6DS3) are "Standard PCBA
+   only" at JLC (their parts API marks them `componentProductType: 2`), so Economic isn't possible. Actual 5-board
+   order: PCB $13.10 + PCBA $200.14, plus 35 % duty and shipping ≈ $60 / board landed (estimate was ~$31 before
+   duty/shipping). Update `tools/jlc_cost.py`: Standard fees, flag type-2 parts, add duty (35 %) and shipping.
+   Options: bigger runs (fixed cost ≈ $125 / order), or for Economic: a PDM mic without the flag (e.g. MSM261DGT003,
+   check pinout), no IMU (or hand-solder), and a chip-down ESP32-S3FN8 (antenna + RF design, loses module certs).
+6. **Optional through-hole JST-PH** (B2B-PH-K-S / S2B-PH-K-S, 2.0 mm) holes beside J4's SMD pads, same nets,
+   without cutting the BAT_IN band / pours (re-route locally).
+7. **Antenna end:** some boards keep JLC's break-off rail as a guard under the antenna overhang. If we want that
+   on purpose, draw our own copper-free rail (no fiducials within ~5 mm of the antenna) and size the case for it.
+8. **CPL / rotations:** all rev 1 rotations were right (JLC-library footprints). Add pin-1 dots to the silkscreen
+   for U3 and MK1 and a polarity mark for D1, so JLC's preview can be checked against the board.
