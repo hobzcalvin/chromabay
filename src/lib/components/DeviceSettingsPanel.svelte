@@ -11,6 +11,8 @@
   import { rememberWifiDevice } from '$lib/stores/wifiDeviceStore';
   import { isWifiId } from '$lib/transport';
   import AudioSettings from './AudioSettings.svelte';
+  import MotionSettings from './MotionSettings.svelte';
+  import PowerSettings from './PowerSettings.svelte';
 
   // A device id is all this needs — the characteristic operations below go out over whatever
   // link that device is on, so there is nothing transport-shaped in this component.
@@ -29,9 +31,13 @@
   let saving = $state(false);
   let msg = $state('');
   let msgKind = $state<'ok' | 'err' | 'info'>('info');
-  let tab = $state<'connection' | 'schedule' | 'audio' | 'advanced'>('connection');
+  let tab = $state<'connection' | 'schedule' | 'audio' | 'motion' | 'power' | 'advanced'>('connection');
   // Audio input has its own endpoint (and its own Save, with a live meter).
   const hasAudio = $derived(deviceInfo?.audio === 1);
+  // Likewise the motion sensor and battery / status light (each applies as you change it).
+  const hasMotion = $derived(deviceInfo?.motion === 1);
+  const hasPower = $derived(deviceInfo?.power === 1);
+  const liveTab = $derived(tab === 'audio' || tab === 'motion' || tab === 'power');
 
   // Form state
   let transport = $state<'ble' | 'wifi'>('ble');
@@ -209,6 +215,12 @@
       {#if hasAudio}
         <button role="tab" class:active={tab === 'audio'} aria-selected={tab === 'audio'} onclick={() => (tab = 'audio')}>Audio</button>
       {/if}
+      {#if hasMotion}
+        <button role="tab" class:active={tab === 'motion'} aria-selected={tab === 'motion'} onclick={() => (tab = 'motion')}>Motion</button>
+      {/if}
+      {#if hasPower}
+        <button role="tab" class:active={tab === 'power'} aria-selected={tab === 'power'} onclick={() => (tab = 'power')}>Power</button>
+      {/if}
       <button role="tab" class:active={tab === 'advanced'} aria-selected={tab === 'advanced'} onclick={() => (tab = 'advanced')}>Advanced</button>
     </div>
 
@@ -273,6 +285,10 @@
         {/if}
       {:else if tab === 'audio'}
         <AudioSettings {deviceId} chip={deviceInfo?.chip} />
+      {:else if tab === 'motion'}
+        <MotionSettings {deviceId} chip={deviceInfo?.chip} />
+      {:else if tab === 'power'}
+        <PowerSettings {deviceId} chip={deviceInfo?.chip} />
       {:else}
         <label class="field row">
           <span>Sleep after (min, 0 = never)</span>
@@ -342,7 +358,7 @@
       {/if}
     </div>
 
-    {#if tab !== 'audio'}
+    {#if !liveTab}
     <div class="save-bar">
       <button class="btn primary" disabled={saving} onclick={save}>{saving ? 'Saving…' : 'Save'}</button>
       {#if msg}<span class="msg {msgKind}">{msg}</span>{/if}
@@ -355,9 +371,9 @@
   .settings-section { display: flex; flex-direction: column; gap: 0.6rem; }
 
   /* Tabs */
-  .tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid rgba(255,255,255,0.12); }
+  .tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid rgba(255,255,255,0.12); overflow-x: auto; scrollbar-width: none; }
   .tabs button {
-    flex: 1; padding: 0.5rem 0.4rem; background: none; border: none; color: rgba(255,255,255,0.6);
+    flex: 1 0 auto; padding: 0.5rem 0.4rem; background: none; border: none; color: rgba(255,255,255,0.6);
     font-size: 0.85rem; font-weight: 600; cursor: pointer; border-bottom: 2px solid transparent;
   }
   .tabs button.active { color: #fff; border-bottom-color: #4f8cff; }

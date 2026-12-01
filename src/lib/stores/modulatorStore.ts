@@ -8,8 +8,11 @@ import { writable, get } from 'svelte/store';
 
 // Shape enum — must match native/Modulation.h. 0-5 run on the clock; 6+ follow the audio input
 // (the device's microphone; in the preview, the simulated groove or the browser mic).
+// 13+ follow the motion sensor (the device's; in the preview, a simulated rocking display or
+// this phone's own sensor).
 export const SHAPES = ['Sine', 'Triangle', 'Sawtooth', 'Square', 'Random', 'Perlin',
-  'Volume', 'Bass', 'Mids', 'Treble', 'Beat', 'Beat wave', 'Beat ramp'] as const;
+  'Volume', 'Bass', 'Mids', 'Treble', 'Beat', 'Beat wave', 'Beat ramp',
+  'Tilt ←→', 'Tilt ↑↓', 'Shake', 'Spin', 'Tap', 'Turn'] as const;
 export type Shape = number; // index into SHAPES
 export const CLOCK_SHAPES = 6;          // shapes [0, 6) are LFOs on the clock
 export const FIRST_AUDIO_SHAPE = 6;
@@ -17,12 +20,18 @@ export const FIRST_AUDIO_SHAPE = 6;
 export function isAudioLevelShape(shape: number): boolean { return shape >= 6 && shape <= 10; }
 /** Tempo-locked shapes: `period` is the cycle length in beats. */
 export function isBeatLockedShape(shape: number): boolean { return shape === 11 || shape === 12; }
-export function isAudioShape(shape: number): boolean { return shape >= FIRST_AUDIO_SHAPE && shape < SHAPES.length; }
+export const FIRST_MOTION_SHAPE = 13;
+export function isAudioShape(shape: number): boolean { return shape >= FIRST_AUDIO_SHAPE && shape < FIRST_MOTION_SHAPE; }
+export function isMotionShape(shape: number): boolean { return shape >= FIRST_MOTION_SHAPE && shape < SHAPES.length; }
+/** Motion shapes that glide evenly both ways (positions: tilt, turn), vs peak-and-release levels. */
+export function isMotionPositionShape(shape: number): boolean { return shape === 13 || shape === 14 || shape === 18; }
 /** What `period` means for a shape, for labels: seconds per cycle, release seconds, or beats. */
 export function periodLabel(shape: number): string {
+  if (isMotionShape(shape)) return isMotionPositionShape(shape) ? 'Smoothing (s)' : 'Release (s)';
   return isBeatLockedShape(shape) ? 'Beats per cycle' : isAudioLevelShape(shape) ? 'Release (s)' : 'Period (s)';
 }
 export function periodSuffix(shape: number, period: number): string {
+  if (isMotionShape(shape)) return `${period}s ${isMotionPositionShape(shape) ? 'smoothing' : 'release'}`;
   if (isBeatLockedShape(shape)) return `${Math.max(1, Math.round(period))} beat${Math.round(period) > 1 ? 's' : ''}`;
   return isAudioLevelShape(shape) ? `${period}s release` : `${period}s`;
 }

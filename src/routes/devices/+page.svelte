@@ -1142,7 +1142,7 @@
                         id={`btnpin-${device.deviceId}`}
                         type="number"
                         min="0"
-                        max="39"
+                        max="48"
                         placeholder="none"
                         value={buttonPinValue[device.deviceId] ?? (settings.buttonPin ?? '')}
                         oninput={(e) => (buttonPinValue[device.deviceId] = e.currentTarget.value)}
@@ -1150,6 +1150,8 @@
                     </div>
                     <div class="info-grid">
                       <div><strong>Firmware:</strong> {settings.deviceInfo.fw_ver}</div>
+                      {#if settings.deviceInfo.board === 'cb-ctrl-a'}<div><strong>Board:</strong> ChromaBay controller</div>{/if}
+                      {#if settings.deviceInfo.bat != null}<div><strong>Battery:</strong> {settings.deviceInfo.bat}%{settings.deviceInfo.usb === 1 ? ' · on USB' : ''} <span style="opacity:0.6">(at connect; live under Settings → Power)</span></div>{/if}
                     </div>
                   </div>
                 {/if}
@@ -1226,7 +1228,7 @@
                         id={`btnpin-${device.deviceId}`}
                         type="number"
                         min="0"
-                        max="39"
+                        max="48"
                         placeholder="none"
                         value={buttonPinValue[device.deviceId] ?? (settings.buttonPin ?? '')}
                         oninput={(e) => (buttonPinValue[device.deviceId] = e.currentTarget.value)}
@@ -1234,6 +1236,8 @@
                     </div>
                     <div class="info-grid">
                       <div><strong>Firmware:</strong> {settings.deviceInfo.fw_ver}</div>
+                      {#if settings.deviceInfo.board === 'cb-ctrl-a'}<div><strong>Board:</strong> ChromaBay controller</div>{/if}
+                      {#if settings.deviceInfo.bat != null}<div><strong>Battery:</strong> {settings.deviceInfo.bat}%{settings.deviceInfo.usb === 1 ? ' · on USB' : ''} <span style="opacity:0.6">(at connect; live under Settings → Power)</span></div>{/if}
                     </div>
                   </div>
                 {/if}

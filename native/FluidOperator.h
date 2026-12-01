@@ -26,7 +26,7 @@ class FluidOperator : public BaseOperator {
     std::vector<float> _dens;            // particles per cell (for drift correction)
     std::vector<uint8_t> _fluid;         // cell holds water
     std::vector<uint16_t> _cellStart, _cellIdx; // particle binning for separation
-    std::vector<float> _acc;             // drawing: per pixel weight, r, g, b
+    std::vector<float> _acc;             // drawing: per grid cell weight, r, g, b
     float _rest = 0.0f;                  // rest density (particles per fluid cell)
     uint32_t _rng = 0x1234567u;
 
@@ -46,7 +46,7 @@ class FluidOperator : public BaseOperator {
         _v.assign(nv, 0); _dv.assign(nv, 0); _wv.assign(nv, 0); _pv.assign(nv, 0);
         _dens.assign(nc, 0); _fluid.assign(nc, 0);
         _cellStart.assign(nc + 1, 0);
-        _acc.assign((size_t)w * h * 4, 0);
+        _acc.assign((size_t)_nx * _ny * 4, 0);
         _p.clear();
         _rest = 0.0f;
     }
@@ -241,41 +241,58 @@ public:
         const int sub = 2;
         for (int s = 0; s < sub; s++) simulate(dt / (float)sub, gx, gy, flip);
 
-        // Draw: splat each particle's color onto the pixels around it.
+        // Draw: splat each particle's color onto the grid cells around it, then sample the grid
+        // smoothly per pixel (so a canvas bigger than the grid stays solid, not speckled).
+        const int nc = _nx * _ny;
+        if (_acc.size() != (size_t)nc * 4) _acc.assign((size_t)nc * 4, 0.0f);
         std::fill(_acc.begin(), _acc.end(), 0.0f);
         const uint8_t shift = (uint8_t)((int)hueShift & 255);
+        const float vRef = (float)(_nx > _ny ? _nx : _ny) * 1.2f;
         for (const P& q : _p) {
             CRGB c;
             if (colors == 1) c = CHSV((uint8_t)(q.hue + shift), 235, 255);          // rainbow
             else if (colors == 2) c = color;                                          // one color
             else {                                                                    // water: foam where it's fast
-                const float sp = sqrtf(q.vx * q.vx + q.vy * q.vy) / ((float)(_nx > _ny ? _nx : _ny) * 1.2f);
+                const float sp = sqrtf(q.vx * q.vx + q.vy * q.vy) / vRef;
                 const float foam = OpUtil::clamp01(sp * sp);
                 c = CRGB((uint8_t)(color.r + (255 - color.r) * foam), (uint8_t)(color.g + (255 - color.g) * foam),
                          (uint8_t)(color.b + (255 - color.b) * foam));
             }
-            const float px = q.x * _scale - 0.5f, py = q.y * _scale - 0.5f;
-            int x0 = (int)floorf(px), y0 = (int)floorf(py);
-            float tx = px - x0, ty = py - y0;
-            for (int dy = 0; dy < 2; dy++) for (int dx = 0; dx < 2; dx++) {
-                int xx = x0 + dx, yy = y0 + dy;
-                if (xx < 0) xx = 0;
-                if (yy < 0) yy = 0;
-                if (xx >= (int)width) xx = (int)width - 1;
-                if (yy >= (int)height) yy = (int)height - 1;
-                float w = (dx ? tx : 1 - tx) * (dy ? ty : 1 - ty);
-                float* a = &_acc[((size_t)yy * width + xx) * 4];
+            forCorners(q.x, q.y, 0.5f, 0.5f, _nx, _ny, [&](int i, int j, float w) {
+                float* a = &_acc[((size_t)j * _nx + i) * 4];
                 a[0] += w; a[1] += w * c.r; a[2] += w * c.g; a[3] += w * c.b;
-            }
+            });
         }
-        // A pixel is full at about one cell's worth of particles (2 per cell, spread over scale^2 pixels).
-        const float full = 1.3f / (_scale * _scale);
-        for (uint32_t i = 0; i < width * height; i++) {
-            const float* a = &_acc[(size_t)i * 4];
-            if (a[0] <= 0.001f) { out[i] = CRGB::Black; continue; }
+        // A cell is full at about its share of particles (2 per cell).
+        const float full = 1.3f;
+        auto cellAt = [&](int i, int j, float rgb[3]) -> float {
+            const float* a = &_acc[((size_t)j * _nx + i) * 4];
+            if (a[0] <= 0.001f) { rgb[0] = rgb[1] = rgb[2] = 0; return 0.0f; }
             const float lvl = OpUtil::clamp01(a[0] / full);
-            const float k = lvl / a[0];
-            out[i] = CRGB((uint8_t)fminf(255.0f, a[1] * k), (uint8_t)fminf(255.0f, a[2] * k), (uint8_t)fminf(255.0f, a[3] * k));
+            rgb[0] = a[1] / a[0]; rgb[1] = a[2] / a[0]; rgb[2] = a[3] / a[0];
+            return lvl;
+        };
+        for (uint32_t y = 0; y < height; y++) for (uint32_t x = 0; x < width; x++) {
+            // Pixel centre in grid cells.
+            const float gx = ((float)x + 0.5f) / _scale - 0.5f, gy = ((float)y + 0.5f) / _scale - 0.5f;
+            int i0 = (int)floorf(gx), j0 = (int)floorf(gy);
+            float tx = gx - (float)i0, ty = gy - (float)j0;
+            float lv = 0, r = 0, g = 0, b = 0, wsum = 0;
+            for (int dj = 0; dj < 2; dj++) for (int di = 0; di < 2; di++) {
+                int ii = i0 + di, jj = j0 + dj;
+                if (ii < 0) ii = 0;
+                if (jj < 0) jj = 0;
+                if (ii >= _nx) ii = _nx - 1;
+                if (jj >= _ny) jj = _ny - 1;
+                const float w = (di ? tx : 1 - tx) * (dj ? ty : 1 - ty);
+                float rgb[3];
+                const float l = cellAt(ii, jj, rgb);
+                lv += l * w;
+                if (l > 0) { r += rgb[0] * l * w; g += rgb[1] * l * w; b += rgb[2] * l * w; wsum += l * w; }
+            }
+            if (wsum <= 0.0001f) { out[y * width + x] = CRGB::Black; continue; }
+            const float k = lv / wsum;
+            out[y * width + x] = CRGB((uint8_t)fminf(255.0f, r * k), (uint8_t)fminf(255.0f, g * k), (uint8_t)fminf(255.0f, b * k));
         }
     }
 

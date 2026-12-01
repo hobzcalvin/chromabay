@@ -29,3 +29,16 @@ test('live editor state and odd inputs', () => {
   expect(displayPatternName(null)).toBe('Unnamed');
   expect(displayPatternName({ meta: { output: 0 } } as any)).toBe('Unnamed');
 });
+
+test('motion: Motion / Sand / Fluid nodes and motion automation (13+) are marked 📳', async () => {
+  const { patternUsesMotion, liveUsesMotion } = await import('../patternAudio');
+  expect(displayPatternName(pat([{ t: 'sand', o: 0 }]))).toBe('📳 Waves');
+  expect(displayPatternName(pat([{ t: 'fluid', o: 0 }, { t: 'audio', o: 1 }]))).toBe('🎤📳 Waves');
+  expect(displayPatternName(pat([{ t: 'plasma', o: 0, m: { speed: { s: 13, lo: 0, hi: 1, pr: 0.2 } } }]))).toBe('📳 Waves');
+  // Audio shapes stop at 12: a motion shape is not "audio".
+  expect(patternUsesAudio(pat([{ t: 'plasma', o: 0, m: { speed: { s: 15, lo: 0, hi: 1, pr: 0.2 } } }]))).toBe(false);
+  expect(patternUsesMotion(pat([{ t: 'plasma', o: 0, m: { speed: { s: 12, lo: 0, hi: 1, pr: 4 } } }]))).toBe(false);
+  expect(liveUsesMotion(['motion'], [])).toBe(true);
+  expect(liveUsesMotion(['plasma'], [18])).toBe(true);
+  expect(withAudioMark('X', false, true)).toBe('📳 X');
+});

@@ -3,7 +3,7 @@
   import { goto } from '$app/navigation';
   import { base } from '$app/paths';
   import { patterns, loadPatterns, switchToPattern, currentPatternName, createEmptyPattern, saveAsPattern, patternNameExists, suggestPatternName, importLibraryPattern, forkToLibrary } from '$lib/stores/patternsStore';
-  import { displayPatternName, withAudioMark, patternUsesAudio } from '$lib/patternAudio';
+  import { displayPatternName, withAudioMark, patternUsesAudio, patternUsesMotion } from '$lib/patternAudio';
   import PatternPreview from '$lib/components/PatternPreview.svelte';
   import type { SerializedPattern } from '$lib/patternSerializer';
   import { uniqueKeys } from '$lib/patternKey';
@@ -614,7 +614,7 @@
               {@const nm = p.meta?.name ?? ''}
               <div class="simple-row">
                 <PatternPreview pattern={myByName.get(nm) ?? p} size={44} />
-                <span class="simple-name">{withAudioMark(nm || 'Unnamed', patternUsesAudio(p))}</span>
+                <span class="simple-name">{withAudioMark(nm || 'Unnamed', patternUsesAudio(p), patternUsesMotion(p))}</span>
                 {#if nm && !myNames.has(nm)}
                   <button class="import-btn" onclick={() => handleImportDevicePattern(p)}>Import</button>
                 {/if}
@@ -660,7 +660,7 @@
         {@const st = galleryState(g)}
         <div class="simple-row" class:dim={galleryLoading}>
           <PatternPreview pattern={g.blob} size={44} />
-          <span class="simple-name">{withAudioMark(g.name, patternUsesAudio(g.blob))}<span class="by">{st === 'mine' ? ' · yours' : g.handle ? ` · by ${g.handle}` : ''}</span></span>
+          <span class="simple-name">{withAudioMark(g.name, patternUsesAudio(g.blob), patternUsesMotion(g.blob))}<span class="by">{st === 'mine' ? ' · yours' : g.handle ? ` · by ${g.handle}` : ''}</span></span>
           <span class="upvotes" title="Upvotes (importing a pattern upvotes it)">▲ {g.upvote_count}</span>
           {#if st === 'mine'}
             <button class="mini-btn" disabled={galleryBusy[g.id]} onclick={() => handleUnpublish(g)} title="Remove from the gallery" aria-label="Unpublish">🗑</button>

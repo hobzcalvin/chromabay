@@ -3379,7 +3379,8 @@ static MotionInput::Settings motionDefaults() {
 
 static Power::Settings powerDefaults() {
     Power::Settings d;
-    if (gBoardDetected) { d.batPin = BOARD_BAT; d.pgPin = BOARD_PG; d.ledPin = BOARD_STATUS_LED; }
+    // The board's LED rail is a 5 V / 2 A boost: keep the estimate under 1.8 A.
+    if (gBoardDetected) { d.batPin = BOARD_BAT; d.pgPin = BOARD_PG; d.ledPin = BOARD_STATUS_LED; d.maxMa = 1800; }
     return d;
 }
 
@@ -3580,9 +3581,9 @@ static String powerJson() {
     snprintf(b, sizeof(b), "\"bpin\":%d,\"bdiv\":%u,\"bcal\":%d,\"pg\":%d,\"blow\":%u,\"boff\":%u,\"bsave\":%d,\"sled\":%d,\"sledm\":%u,\"sledb\":%u,",
              s.batPin, s.divMilli, s.calMv, s.pgPin, s.lowPct, s.offPct, s.saver ? 1 : 0, s.ledPin, s.ledMask, s.ledBright);
     j += b;
-    snprintf(b, sizeof(b), "\"board\":%d,\"v\":%.3f,\"pct\":%.1f,\"usb\":%d,\"cap\":%u,\"bri\":%u,",
+    snprintf(b, sizeof(b), "\"board\":%d,\"v\":%.3f,\"pct\":%.1f,\"usb\":%d,\"cap\":%u,\"bri\":%u,\"maxma\":%u,\"ledma\":%u,\"ma\":%u,\"abl\":%u,",
              gBoardDetected ? 1 : 0, (double)Power::g_volts, (double)Power::g_pct, Power::g_usb, Power::g_cap,
-             ledMgr.getOutputBrightness());
+             ledMgr.getOutputBrightness(), s.maxMa, s.ledMa, Power::g_estMa, Power::g_ablCap);
     j += b;
     j += "\"state\":\"" + String(Power::stateText()) + "\",";
     j += "\"note\":\"" + String(gPowerNote) + "\"}";
@@ -3624,6 +3625,8 @@ static void processPowerConfig() {
         else if (!strcmp(key, "sled"))  s.ledPin = pin(x);
         else if (!strcmp(key, "sledm")) s.ledMask = (uint8_t)x;
         else if (!strcmp(key, "sledb")) s.ledBright = (uint8_t)constrain(x, 1, 255);
+        else if (!strcmp(key, "maxma")) s.maxMa = (uint16_t)constrain(x, 0, 60000);
+        else if (!strcmp(key, "ledma")) s.ledMa = (uint8_t)constrain(x, 1, 255);
         else if (!strcmp(key, "id"))    { identify = x != 0; changed = false; }
         else changed = false;
     });
@@ -3650,15 +3653,31 @@ static void watchPatternChange() {
     seen = true;
 }
 
+// The output cap: the battery saver's and the current limiter's, whichever is lower.
+static void applyBrightnessCap() {
+    const uint8_t cap = Power::g_cap < Power::g_ablCap ? Power::g_cap : Power::g_ablCap;
+    if (ledMgr.getBrightnessCap() != cap) ledMgr.setBrightnessCap(cap);
+}
+
+// Renderer hook, right before each frame goes out: the current limiter.
+static void onFrameBeforeShow(uint32_t rgbSum, uint32_t leds) {
+    const uint8_t b = (uint8_t)(((uint16_t)ledMgr.getGlobalBrightness() * Power::g_cap + 254) / 255);
+    Power::g_ablCap = Power::limitFor(rgbSum, leds, b);
+    applyBrightnessCap();
+}
+
 // Battery: read, apply the saver's brightness cap, note changes.
 static void processPower() {
     Power::update();
-    if (ledMgr.getBrightnessCap() != Power::g_cap) {
-        Serial.printf("[Power] %s: brightness cap %u -> %u (%.2f V, %.0f%%)\n", Power::stateText(),
-                      ledMgr.getBrightnessCap(), Power::g_cap, (double)Power::g_volts, (double)Power::g_pct);
+    static uint8_t lastBatCap = 255;
+    if (Power::g_cap != lastBatCap) {
+        Serial.printf("[Power] %s: battery cap %u -> %u (%.2f V, %.0f%%)\n", Power::stateText(),
+                      lastBatCap, Power::g_cap, (double)Power::g_volts, (double)Power::g_pct);
         DiagLog::note("bat cap %u %.2fV", Power::g_cap, (double)Power::g_volts);
-        ledMgr.setBrightnessCap(Power::g_cap);
+        lastBatCap = Power::g_cap;
     }
+    if (Power::g.maxMa == 0) Power::g_ablCap = 255;
+    applyBrightnessCap();
     static int8_t lastUsb = -2;
     if (Power::g_usb != lastUsb) {
         if (lastUsb != -2) DiagLog::note("usb %s", Power::g_usb == 1 ? "in" : "out");
@@ -4362,6 +4381,7 @@ void setup() {
     detectBoard();
     gPowerSaved = Power::load(powerDefaults());
     startPower(gPowerSaved);
+    if (patternRenderer) patternRenderer->onBeforeShow = onFrameBeforeShow;
     Power::event(Power::EV_BOOT);
 
     // Power-on test: Red, Green, Blue for 0.5s each before the saved pattern

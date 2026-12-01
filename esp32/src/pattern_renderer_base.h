@@ -157,6 +157,10 @@ protected:
     uint32_t getTotalPixels() const;
     
 public:
+    // Called with each frame's total R+G+B (as rendered, before brightness) and LED count just
+    // before it is sent, so the current limiter can set a brightness cap for it.
+    void (*onBeforeShow)(uint32_t rgbSum, uint32_t leds) = nullptr;
+
     PatternRendererBase(LedConfig::LedManager* ledMgr);
     virtual ~PatternRendererBase();
     
