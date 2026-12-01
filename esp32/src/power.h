@@ -255,10 +255,13 @@ inline void update() {
     if (!g_saverOff && g_emptyReads >= 6) { g_saverOff = true; g_offAtMs = now; }
     if (g_saverOff) return;   // the cap fades to 0 (fadeCap), then the relay drops
     if (g_pct < (float)g.lowPct && g.lowPct > g.offPct) {
-        // Linear from full at lowPct down to a quarter at offPct + 1, then, in the last percent,
-        // almost nothing: the LEDs are about to go out, and that should be obvious.
-        if (g_pct <= (float)g.offPct + 1.0f) { g_dimFrac = 0.06f; return; }
-        const float t = (g_pct - (float)g.offPct - 1.0f) / (float)(g.lowPct - g.offPct - 1);
+        // Linear from full at lowPct down to a quarter at offPct + 2, then, in the last two
+        // percent, almost nothing: the LEDs are about to go out, and that should be obvious.
+        // (Two, because the cell's knee makes the last few percent go quickly: on a bench run
+        // 5% -> 3% took about two and a half minutes.)
+        if (g_pct <= (float)g.offPct + 2.0f) { g_dimFrac = 0.06f; return; }
+        if (g.lowPct <= g.offPct + 2) { g_dimFrac = 1.0f; return; }
+        const float t = (g_pct - (float)g.offPct - 2.0f) / (float)(g.lowPct - g.offPct - 2);
         g_dimFrac = 0.25f + 0.75f * (t < 0 ? 0 : (t > 1 ? 1 : t));
     } else {
         g_dimFrac = 1.0f;
