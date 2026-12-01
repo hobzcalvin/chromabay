@@ -3188,7 +3188,11 @@ static void startAudio(const AudioInput::Settings& a) {
         SentryReporting::logWarn("audio: %s", msg);
         return;
     }
-    if (gAudioStarting == AUDIO_STARTING_MAGIC && esp_reset_reason() != ESP_RST_POWERON && esp_reset_reason() != ESP_RST_SW) {
+    // Only a crash counts: a panic or a watchdog. A reset pin, USB reset, OTA reboot or power cycle
+    // in those first seconds is not the mic's fault (an external reset used to turn it off).
+    const esp_reset_reason_t why = esp_reset_reason();
+    const bool crashed = why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_WDT;
+    if (gAudioStarting == AUDIO_STARTING_MAGIC && crashed) {
         gAudioStarting = 0;
         // Turned off and saved, so it stays off until someone changes the settings; the
         // status says why.
@@ -3355,10 +3359,19 @@ static void detectBoard() {
     for (int p : { BOARD_SDA, BOARD_SCL }) if (p == buttonPin || pinUsedByStrip(p)) return;
     uint8_t addr = 0;
     uint8_t who = MotionInput::probe(BOARD_SDA, BOARD_SCL, addr);
-    gBoardDetected = who != 0;
-    Serial.printf("[Board] %s\n", gBoardDetected ? "ChromaBay controller board (motion sensor on GPIO8/9)"
-                                                 : "not a ChromaBay controller board (no motion sensor on GPIO8/9)");
-    if (gBoardDetected) DiagLog::note("board: controller rev A");
+    // Once recognised, remembered: a probe that fails later (a hung bus, a damaged sensor)
+    // must not quietly turn the board's mic / battery / status light defaults off.
+    Preferences p;
+    bool remembered = false;
+    if (p.begin("cbay_bd", false)) {
+        remembered = p.getBool("ctrl", false);
+        if (who && !remembered) p.putBool("ctrl", true);
+        p.end();
+    }
+    gBoardDetected = who != 0 || remembered;
+    Serial.printf("[Board] %s%s\n", gBoardDetected ? "ChromaBay controller board" : "not a ChromaBay controller board",
+                  who ? " (motion sensor on GPIO8/9)" : gBoardDetected ? " (remembered; the motion sensor didn't answer)" : " (no motion sensor on GPIO8/9)");
+    if (gBoardDetected) DiagLog::note("board: controller rev A%s", who ? "" : " (remembered)");
 #endif
 }
 
