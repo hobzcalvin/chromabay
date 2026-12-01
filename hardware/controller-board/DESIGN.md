@@ -745,3 +745,9 @@ Fix on the next board spin:
     pull-up staying configured in sleep, and update the back-silk label ("BTN 11"). Firmware: the button default
     is 42 for rev 1, so rev 2 needs to be told apart. For example, add a board-rev strap (a resistor to GND on a
     spare pin, read at boot), or check for the pull-up on GPIO11.
+13. **Charge-current guide on the silkscreen; keep 0.45 A as the default.** The charger can't tell how big the
+    cell is, so the default (both jumpers open, 0.45 A) must suit the smallest cell anyone fits: a salvaged
+    ~650 mAh vape cell is already at ~0.7C (most cells: 0.5C standard, 1C max). Big packs are where it's slow:
+    the 1S2P 18650 brick (6–7 Ah) takes 13+ h at 0.45 A. Print a small table beside JP1/JP2 (back side if needed):
+    **"< 1 Ah: open · 1–3 Ah: JP1 (0.9 A) · > 3 Ah: JP1+JP2 (1.9 A)"** (JP2 alone = 1.45 A). Cells under ~450 mAh
+    would want less than 0.45 A; if that matters, raise the base ICHG resistor (677 / R) and let the jumpers add.
