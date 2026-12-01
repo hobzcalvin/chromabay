@@ -1,7 +1,7 @@
 {
-  "version": "1.2.12-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.12-board.zip",
-  "buildDate": "2026-12-01T09:51:32Z",
-  "commitHash": "fb5ec56e8abb5f7e46caf3c9d5650e3bc11bffc4",
-  "commitMessage": "Motion docs; emulator scenarios for the motion/power endpoints"
+  "version": "1.2.14-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.14-board.zip",
+  "buildDate": "2026-12-01T14:55:40Z",
+  "commitHash": "665259423b3c8f729d56b3401c1f930ffc86f5e1",
+  "commitMessage": "Critical battery: deep sleep until USB power returns (ESP32/S3)"
 }
