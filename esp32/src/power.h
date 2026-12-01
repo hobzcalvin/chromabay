@@ -140,12 +140,17 @@ inline uint8_t g_emptyReads = 0;   // consecutive readings at or below offPct
 inline uint8_t g_cap = 255;       // brightness cap from the saver
 inline uint32_t g_lastRead = 0;
 inline bool g_haveBattery = true; // false when the reading says nothing is connected
+// "Charged" = at the charger's 4.2 V and no longer rising (the CV phase tapering off). A plain
+// voltage threshold flips too early: under charge current the cell reads ~0.05 V above its rest.
+inline float g_chgRefV = 0.0f;    // voltage at the start of the current 3-minute window
+inline uint32_t g_chgRefT = 0;
+inline bool g_charged = false;
 
 inline const char* stateText() {
     if (g.batPin < 0) return "no battery monitor";
     if (g_volts <= 0.0f) return "measuring";
     if (!g_haveBattery) return g_usb == 1 ? "no battery (on USB)" : "no battery";
-    if (g_usb == 1) return g_volts >= 4.15f ? "on USB, charged" : "on USB, charging";
+    if (g_usb == 1) return g_charged ? "on USB, charged" : "on USB, charging";
     if (g_saverOff) return "on battery, LEDs off to save it";
     if (g_cap < 255) return "on battery, low: dimmed";
     return g_usb == 0 ? "on battery" : "battery";
@@ -169,6 +174,7 @@ inline void update() {
     if (g_lastRead && now - g_lastRead < 500) return;
     g_lastRead = now;
     if (g.pgPin >= 0) g_usb = digitalRead(g.pgPin) == LOW ? 1 : 0;
+    if (g_usb != 1) { g_charged = false; g_chgRefT = 0; }
     if (g.batPin < 0) { g_cap = 255; g_saverOff = false; return; }
     uint32_t mv = 0;
     for (int i = 0; i < 16; i++) mv += analogReadMilliVolts(g.batPin);
@@ -212,6 +218,15 @@ inline void update() {
     if (g_volts <= 0.0f) { g_volts = vc; g_vraw = v; }
     else { g_volts += (vc - g_volts) * 0.1f; g_vraw += (v - g_vraw) * 0.1f; }
     g_pct = g_haveBattery ? percentFromVolts(g_volts) : -1.0f;
+    if (g_usb == 1 && g_haveBattery) {
+        if (!g_chgRefT) { g_chgRefT = now; g_chgRefV = g_volts; }
+        else if (now - g_chgRefT >= 180000) {
+            // Near 4.2 V and up less than 5 mV in 3 minutes: done (or close enough to say so).
+            if (g_volts >= 4.18f && g_volts - g_chgRefV < 0.005f) g_charged = true;
+            g_chgRefT = now; g_chgRefV = g_volts;
+        }
+        if (g_volts < 4.10f) g_charged = false;   // drawn down on USB, or a new charge cycle
+    }
 
     // Saver: only when we KNOW we're on battery (the charger's /PG says no USB). Without that pin a
     // low reading could just as well be a USB-powered board with a misconfigured battery pin, and
