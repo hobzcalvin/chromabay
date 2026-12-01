@@ -724,3 +724,8 @@ Fix on the next board spin:
    longer guards anything (it was for boot glitches back when U7 ran from 3.3 V). Tie /OE (U7 pin 19) to GND,
    remove R24 and free GPIO36. Keep LED_EN (GPIO37) firmware-controlled: dark WS2812s draw ~0.5-1 mA each, so the
    LEDs must be cut in sleep and at low battery. It maps directly onto WLED's "relay pin" (GPIO37, active high).
+10. **WAGO wire prep on the silkscreen.** WAGO 2060-452: strip **7–9 mm** (aim for 8), 0.2–0.75 mm² (24–18 AWG),
+    solid or fine-stranded. Print "STRIP 8 mm" beside J2/J6 (back side if the top is tight), ideally with an
+    8 mm silkscreen gauge line along the board edge to hold the wire against. WAGO also makes a through-hole-reflow
+    version of the same terminal (2060-1452/998-404), but its strip length is 6–7 mm, so label for whichever is
+    fitted. Check whether its pins could share a hybrid footprint with the SMD 2060-452.
