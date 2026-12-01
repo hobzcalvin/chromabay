@@ -181,6 +181,17 @@ inline uint8_t limitFor(uint32_t rgbSum, uint32_t leds, uint8_t bright) {
     return (uint8_t)(cap >= 255.0f ? 255.0f : cap);
 }
 
+// Critically low and still on battery for a while: time to deep-sleep (main.cpp decides how).
+// Needs the "power good" pin, so plugging in can wake it.
+inline uint32_t g_criticalSince = 0;
+inline bool wantsDeepSleep() {
+    const bool critical = g.batPin >= 0 && g.pgPin >= 0 && g.saver && g_haveBattery && g_usb == 0 &&
+                          g_saverOff && g_volts > 0.0f && g_volts < 3.40f;
+    if (!critical) { g_criticalSince = 0; return false; }
+    if (!g_criticalSince) g_criticalSince = millis() | 1;
+    return millis() - g_criticalSince > 30000;
+}
+
 inline bool lowBattery() {
     const bool onBattery = g_haveBattery && g_pct >= 0 && (g_usb == 0 || (g_usb < 0 && g_volts < 4.1f));
     return g.batPin >= 0 && onBattery && g_pct < (float)g.lowPct;

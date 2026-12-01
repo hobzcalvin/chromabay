@@ -47,6 +47,8 @@
 #include "audio_input.h"     // I2S/PDM microphone → Audio::g_features (audio reactivity)
 #include "motion_input.h"    // I2C motion sensor → Motion::g_features (motion reactivity)
 #include "power.h"           // battery monitor + status LED
+#include "driver/rtc_io.h"   // rtc_gpio_is_valid_gpio (deep-sleep wake on USB power)
+#include "esp_sleep.h"
 
 // The ChromaBay controller board was recognised at boot (see detectBoard).
 static bool gBoardDetected = false;
@@ -3691,6 +3693,22 @@ static void processPower() {
     }
     if (Power::g.maxMa == 0) Power::g_ablCap = 255;
     applyBrightnessCap();
+    // Battery nearly flat (LEDs already off): deep sleep so the board itself stops draining it.
+    // Wakes when USB power returns (the charger's /PG goes low), or every 30 min to look again
+    // (the cell recovers a little at rest; if it is still critical it goes straight back).
+#if SOC_PM_SUPPORT_EXT_WAKEUP
+    if (Power::wantsDeepSleep() && rtc_gpio_is_valid_gpio((gpio_num_t)Power::g.pgPin)) {
+        Serial.printf("[Power] battery critical (%.2f V): deep sleep until USB power\n", (double)Power::g_volts);
+        DiagLog::note("deep sleep %.2fV", (double)Power::g_volts);
+        ledMgr.blank();
+        if (gRelayPin >= 0) digitalWrite(gRelayPin, gSettings.relayInv ? HIGH : LOW);
+        if (Power::g.ledPin >= 0) { analogWrite(Power::g.ledPin, 0); }
+        delay(50);
+        esp_sleep_enable_ext0_wakeup((gpio_num_t)Power::g.pgPin, 0);
+        esp_sleep_enable_timer_wakeup(30ULL * 60ULL * 1000000ULL);
+        esp_deep_sleep_start();
+    }
+#endif
     static int8_t lastUsb = -2;
     if (Power::g_usb != lastUsb) {
         if (lastUsb != -2) DiagLog::note("usb %s", Power::g_usb == 1 ? "in" : "out");
