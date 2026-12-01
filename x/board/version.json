@@ -1,7 +1,7 @@
 {
-  "version": "1.2.20-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.20-board.zip",
-  "buildDate": "2026-12-01T18:44:38Z",
-  "commitHash": "a80f5512591cf2820cff4fc9f492a4a81d4433c7",
-  "commitMessage": "Battery gauge: load compensation, with a 3.3 V raw floor"
+  "version": "1.2.21-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.21-board.zip",
+  "buildDate": "2026-12-01T18:49:45Z",
+  "commitHash": "977db8149138e2287fd9b45e0f5ad92016451822",
+  "commitMessage": "Battery resistance measured by the board, not assumed"
 }
