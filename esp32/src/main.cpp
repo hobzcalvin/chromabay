@@ -4417,8 +4417,8 @@ void setup() {
     // Button + board pins before the power-on test, so the test is visible on boards whose LED
     // power is switched by a GPIO.
     loadButtonPin();
-    applyBoardPinDefaults();
-    // Recognise the ChromaBay controller board (its motion sensor) before any input starts, so
+    // Recognise the ChromaBay controller board (its motion sensor) before any input starts (and
+    // before the LED power comes on, so an empty battery is caught first), so
     // never-saved settings can default to its wiring. Then the status LED + battery monitor.
     detectBoard();
     gPowerSaved = Power::load(powerDefaults());
@@ -4433,6 +4433,7 @@ void setup() {
         }
         enterBatteryDeepSleep("battery empty at power-on");
     }
+    applyBoardPinDefaults();
     Power::event(Power::EV_BOOT);
 
     // Power-on test: Red, Green, Blue for 0.5s each before the saved pattern
