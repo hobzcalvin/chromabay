@@ -13,8 +13,8 @@
     "title": "Controller board",
     "description": "ChromaBay controller board: PDM mic, motion sensor (sand/fluid + motion automation), battery level, status LED. Includes audio reactivity.",
     "branch": "claude/controller-board",
-    "appVersion": "1.2.16-board",
-    "commit": "10961a5800a07183e4c72e7056d9bea56678e2da",
-    "updated": "2026-12-01T18:00:49.152Z"
+    "appVersion": "1.2.17-board",
+    "commit": "27c9eb4656b62e897054b9dda82e0ade02d9ea8e",
+    "updated": "2026-12-01T18:13:31.394Z"
   }
 ]
