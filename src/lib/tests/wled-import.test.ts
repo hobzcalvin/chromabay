@@ -14,6 +14,7 @@ const cfg = {
       matrix: { mpc: 1, panels: [{ b: false, r: false, v: false, s: true, x: 0, y: 0, h: 16, w: 16 }] },
     },
     btn: { max: 4, pull: true, ins: [{ type: 2, pin: [0], macros: [0, 0, 0] }, { type: 0, pin: [-1] }] },
+    relay: { pin: 12, rev: false, odrain: false },
   },
   light: { 'scale-bri': 100, gc: { bri: 1, col: 2.8, val: 2.8 } },
   def: { ps: 0, on: true, bri: 96 },
@@ -23,6 +24,7 @@ test('maps a 16x16 serpentine WS2812 matrix', () => {
   const r = wledConfigToChromaBay(JSON.stringify(cfg));
   expect(r.name).toBe('Porch Lights');
   expect(r.buttonPin).toBe(0);
+  expect(r.relay).toEqual({ pin: 12, inverted: false });
   expect(r.config.globalBrightness).toBe(96);
   expect(r.config.strips).toHaveLength(1);
   const s = r.config.strips[0];

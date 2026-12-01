@@ -36,7 +36,9 @@
 //      0xFF retires them so the import runs once)
 //   9  device info reports content generations "gcfg"/"glay"/"glib" (config / layouts / library,
 //      bumped on every change, persisted) and live "bri", so the app can reuse what it cached
-#define FIRMWARE_FEATURES 9
+//  10 relay pin: settings carry "rly" (GPIO in effect, -1 none; write -2 = board default) and
+//     "rlyinv" (active low), driven active while brightness > 0 and not asleep
+#define FIRMWARE_FEATURES 10
 
 // --- Firmware Signature Verification ---
 // ECDSA P-256 Public Key (Raw 64-byte format: 32-byte X + 32-byte Y coordinates)

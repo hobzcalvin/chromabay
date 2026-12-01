@@ -9,10 +9,10 @@
 //     didn't survive), applied to the first factory-fresh ChromaBay device that connects soon
 //     after.
 // Applied: LED outputs (chipset, pins, counts, color order, matrix, gamma), brightness, the
-// device name, the button pin, and WLED's ledmap.json as strip 1's layout.
+// device name, the button pin, the relay pin, and WLED's ledmap.json as strip 1's layout.
 import {
   getDeviceInfo, readWledFile, retireWledFiles, setLedConfiguration, setDeviceName, setButtonPin,
-  uploadStripLayout, WLED_FILES, WLED_IMPORT_FEAT, type DeviceInfo,
+  writeDeviceSettings, uploadStripLayout, WLED_FILES, WLED_IMPORT_FEAT, type DeviceInfo,
 } from './ble';
 import { wledConfigToChromaBay, describeWledImport, loadSavedWledImport, clearSavedWledImport, type WledImport } from './wledImport';
 
@@ -66,8 +66,13 @@ export async function migrateFromWledIfNeeded(deviceId: string, info?: DeviceInf
 export async function applyWledImport(deviceId: string, imp: WledImport, opts: { rename: boolean }): Promise<void> {
   await setLedConfiguration(deviceId, imp.config);
   if (opts.rename && imp.name) await setDeviceName(deviceId, imp.name.slice(0, 31)).catch((e) => console.warn('[WLED migration] name:', e));
-  if (imp.buttonPin !== undefined && imp.buttonPin >= 0 && imp.buttonPin <= 39) {
+  if (imp.buttonPin !== undefined && imp.buttonPin >= 0 && imp.buttonPin <= 48) {
     await setButtonPin(deviceId, imp.buttonPin).catch((e) => console.warn('[WLED migration] button:', e));
+  }
+  if (imp.relay && imp.relay.pin <= 48) {
+    // Firmware before feat 10 ignores the unknown keys, so this is safe to send unconditionally.
+    await writeDeviceSettings(deviceId, { rly: imp.relay.pin, rlyinv: imp.relay.inverted })
+      .catch((e) => console.warn('[WLED migration] relay:', e));
   }
   if (imp.layout) await uploadStripLayout(deviceId, 0, imp.layout).catch((e) => console.warn('[WLED migration] layout:', e));
 }

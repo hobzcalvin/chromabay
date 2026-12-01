@@ -167,6 +167,8 @@ export interface DeviceSettings {
   tz?: number;              // device's stored UTC offset in minutes (local = UTC + tz)
   sdw?: number;             // day-of-week bitmask, bit0=Sun..bit6=Sat
   clk?: number;             // 1 = device currently knows the wall-clock time
+  rly?: number;             // relay GPIO in effect (feat>=10; -1 = none). Absent = firmware has no relay setting
+  rlyinv?: number;          // 1 = relay is active low
   mode_active?: 'ble' | 'wifi';
   ip?: string;
 }
@@ -187,7 +189,11 @@ export interface DeviceSettingsPatch {
   sof?: number;             // turn-off minute-of-day (local)
   tz?: number;              // UTC offset in minutes (local = UTC + tz); app sends its own
   sdw?: number;             // day-of-week bitmask, bit0=Sun..bit6=Sat
+  rly?: number;             // relay GPIO (feat>=10): -1 = none, RELAY_BOARD_DEFAULT = back to the board's default
+  rlyinv?: boolean;         // relay active low
 }
+/** Write as `rly` to put the relay back on the firmware's board default (GPIO37 on ESP32-S3). */
+export const RELAY_BOARD_DEFAULT = -2;
 
 export interface FirmwareRegistryEntry {
   version: string;          // e.g., "esp32-v1.0.1"

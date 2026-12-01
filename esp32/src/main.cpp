@@ -25,6 +25,10 @@
 #include "esp_ota_ops.h" // For OTA updates
 #include "esp_heap_caps.h" // largest contiguous block — the number that decides an OTA
 #include "esp_chip_info.h" // Report which ESP32 variant we're running on (device-info JSON)
+#if CONFIG_IDF_TARGET_ESP32S3
+#include "esp_efuse.h"       // octal-flash check before driving GPIO33-37 (board pin defaults)
+#include "esp_efuse_table.h"
+#endif
 #include "device_settings.h" // NVS-backed comm mode / WiFi creds / sleep timer / rgb-test
 #include "diag_log.h"
 #include "endpoints.h"      // one endpoint table, carried by BLE or Wi-Fi alike
@@ -1641,6 +1645,89 @@ void processDeviceName() {
     Serial.printf("Device renamed to: %s\n", deviceName.c_str());
 }
 
+// --- Board pin defaults + relay ---
+// ChromaBay controller board (ESP32-S3): GPIO37 = LED_EN (boost + load switch, pulled down = LED
+// power off), GPIO36 = level-shifter /OE (low = outputs on), GPIO42 = user button. So the LEDs
+// light with no per-board setup, every S3 build defaults to: relay pin 37 (active high), GPIO36
+// held low, button 42. Each default yields to an explicit setting, and to any strip or button
+// using the pin. On other S3 boards 36/37 are normally unconnected (or, on octal-flash/PSRAM
+// modules, part of the memory bus: skipped below).
+#if CONFIG_IDF_TARGET_ESP32S3
+#define CHROMABAY_DEFAULT_BUTTON_PIN 42
+#define CHROMABAY_DEFAULT_RELAY_PIN  37
+#else
+#define CHROMABAY_DEFAULT_BUTTON_PIN (-1)
+#define CHROMABAY_DEFAULT_RELAY_PIN  (-1)
+#endif
+
+static int gRelayPin = -1;    // pin currently driven as the relay (-1 = none)
+static int gRelayLevel = -1;  // last level written (-1 = not yet)
+
+// The S3 board defaults touch GPIO36/37, which octal flash/PSRAM modules use for memory.
+static bool boardDefaultPinsSafe() {
+#if CONFIG_IDF_TARGET_ESP32S3 && !CONFIG_SPIRAM_MODE_OCT
+    static int octal = -1;
+    if (octal < 0) {
+        octal = esp_efuse_read_field_bit(ESP_EFUSE_FLASH_TYPE) ? 1 : 0;
+        if (octal) Serial.println("[Board] octal flash: leaving GPIO36/37 alone");
+    }
+    return !octal;
+#else
+    return false;
+#endif
+}
+
+static bool pinUsedByStrip(int pin) {
+    for (size_t i = 0; i < ledMgr.getNumStrips(); i++) {
+        const LedConfig::LedBus* b = ledMgr.getStrip(i);
+        if (!b) continue;
+        const LedConfig::LedStripConfig& c = b->getConfig();
+        if ((int)c.pin == pin) return true;
+        if (LedConfig::isFourWire(c.chipset) && (int)c.clockPin == pin) return true;
+    }
+    return false;
+}
+
+// The relay pin in effect: the setting, or the board default when it was never set.
+static int resolveRelayPin() {
+    int p = gSettings.relayPin;
+    if (p == DeviceSettings::RELAY_DEFAULT) p = boardDefaultPinsSafe() ? CHROMABAY_DEFAULT_RELAY_PIN : -1;
+    if (p < 0 || !GPIO_IS_VALID_OUTPUT_GPIO(p) || p == buttonPin || pinUsedByStrip(p)) return -1;
+    return p;
+}
+
+// Relay active while the LEDs are on: brightness above 0 and not asleep (blink/calibration also
+// need the LEDs powered). Cheap, so the loop calls it every pass instead of hooking each
+// place brightness changes.
+static void updateRelay(bool force = false) {
+    if (gRelayPin < 0) return;
+    bool on = (ledMgr.getGlobalBrightness() > 0 && !gAsleep) || gBlinking || calibrating;
+    int level = (on != gSettings.relayInv) ? HIGH : LOW;
+    if (!force && level == gRelayLevel) return;
+    digitalWrite(gRelayPin, level);
+    gRelayLevel = level;
+    Serial.printf("[Relay] GPIO%d %s (%s)\n", gRelayPin, level ? "HIGH" : "LOW", on ? "on" : "off");
+}
+
+// Call after anything that changes the strips, the button pin or the relay setting.
+static void applyBoardPinDefaults() {
+    int relay = resolveRelayPin();
+    if (relay != gRelayPin) {
+        // Hand the old pin back unless a strip or the button has taken it over.
+        if (gRelayPin >= 0 && gRelayPin != buttonPin && !pinUsedByStrip(gRelayPin)) pinMode(gRelayPin, INPUT);
+        gRelayPin = relay;
+        gRelayLevel = -1;
+        if (gRelayPin >= 0) pinMode(gRelayPin, OUTPUT);
+    }
+    updateRelay(true);
+
+    // GPIO36 (the board's shifter /OE) is enable-only, so it is simply held low.
+    if (boardDefaultPinsSafe() && 36 != buttonPin && 36 != gRelayPin && !pinUsedByStrip(36)) {
+        pinMode(36, OUTPUT);
+        digitalWrite(36, LOW);
+    }
+}
+
 // --- Physical button (first pass: single click steps brightness) ---
 
 static void configureButtonPin() {
@@ -1653,7 +1740,11 @@ static void configureButtonPin() {
 
 static void loadButtonPin() {
     buttonPin = -1;
-    if (LittleFS.exists(BUTTON_PIN_FILE)) {
+    if (!LittleFS.exists(BUTTON_PIN_FILE)) {
+        // Never configured: use the board default (an explicit "-1" in the file still means none).
+        if (CHROMABAY_DEFAULT_BUTTON_PIN >= 0 && !pinUsedByStrip(CHROMABAY_DEFAULT_BUTTON_PIN))
+            buttonPin = CHROMABAY_DEFAULT_BUTTON_PIN;
+    } else {
         File f = LittleFS.open(BUTTON_PIN_FILE, FILE_READ);
         if (f) {
             String s = f.readString();
@@ -1661,7 +1752,7 @@ static void loadButtonPin() {
             s.trim();
             if (s.length() > 0) {
                 int p = s.toInt();
-                if (p >= 0 && p <= 39) buttonPin = p;
+                if (p >= 0 && GPIO_IS_VALID_GPIO(p)) buttonPin = p;
             }
         }
     }
@@ -1767,7 +1858,7 @@ static void onButtonPinWrite(const uint8_t* data, size_t len, Endpoints::Link& l
         String s = String(value.c_str());
         s.trim();
         int p = s.length() > 0 ? s.toInt() : -1;
-        pendingButtonPin = (p >= 0 && p <= 39) ? p : -1;
+        pendingButtonPin = (p >= 0 && GPIO_IS_VALID_GPIO(p)) ? p : -1;
         buttonPinPending = true;
     }
 
@@ -1778,6 +1869,7 @@ void processButtonPinUpdate() {
     buttonPin = pendingButtonPin;
     saveButtonPin(buttonPin);
     configureButtonPin();
+    applyBoardPinDefaults();
 }
 
 // --- On-device pattern library ---
@@ -2351,6 +2443,7 @@ void processReceivedLedConfig() {
             // outside update()/render(), so nothing else touches the renderer buffers
             // or LED strips while we reallocate/recreate them.
             configMgr.applyConfiguration(newConfig);
+            applyBoardPinDefaults();
             DiagLog::note("ledcfg %u strips bri %u", (unsigned)newConfig.strips.size(), (unsigned)newConfig.globalBrightness);
 
             // Update pattern renderer matrix config
@@ -2693,6 +2786,7 @@ static void endBlink() {
     for (uint8_t p : blinkPins) digitalWrite(p, LOW);
     blinkSaved.globalBrightness = ledMgr.getGlobalBrightness();
     configMgr.applyConfiguration(blinkSaved);
+    applyBoardPinDefaults();
     blinkSaved.strips.clear();
     blinkPins.clear();
     Serial.println("[Blink] END, LED output restored");
@@ -2852,6 +2946,11 @@ static String commSettingsJson() {
     j += "\"tz\":" + String(gSettings.tzOffsetMin) + ",";
     j += "\"sdw\":" + String(gSettings.schedDays) + ",";
     j += "\"clk\":" + String(gClockValid ? 1 : 0) + ",";  // 1 = device knows the wall-clock time
+    // Relay: the pin actually driven (board default included; -1 = none, also when a strip or
+    // the button has the configured pin) + whether it is active low. gRelayPin, not
+    // resolveRelayPin(): this runs on the BLE task and must not walk the strips.
+    j += "\"rly\":" + String(gRelayPin) + ",";
+    j += "\"rlyinv\":" + String(gSettings.relayInv ? 1 : 0) + ",";
     j += "\"mode_active\":\"" + String(gWifiMode ? "wifi" : "ble") + "\"";
 #if CHROMABAY_WIFI
     if (gWifiMode) j += ",\"ip\":\"" + WiFi.localIP().toString() + "\"";
@@ -2934,6 +3033,13 @@ void processCommConfig() {
                 gSettings.tzOffsetMin = (int16_t)mpack_node_i16(v);
             } else if (strcmp(key, "sdw") == 0) {
                 gSettings.schedDays = (uint8_t)mpack_node_u8(v);
+            } else if (strcmp(key, "rly") == 0) {
+                // -1 = none, -2 = back to the board default, else an output-capable GPIO.
+                int p = (int)mpack_node_i32(v);
+                if (p == -1 || p == DeviceSettings::RELAY_DEFAULT || (p >= 0 && GPIO_IS_VALID_OUTPUT_GPIO(p)))
+                    gSettings.relayPin = (int8_t)p;
+            } else if (strcmp(key, "rlyinv") == 0) {
+                gSettings.relayInv = mpack_node_bool(v);
             }
         }
     } else {
@@ -2945,6 +3051,7 @@ void processCommConfig() {
 
     DeviceSettings::save(gSettings);
     noteActivity(); // settings change wakes/refreshes the sleep timer too
+    applyBoardPinDefaults(); // relay pin / polarity take effect now
 
     bool transportChanged = (gSettings.commMode != oldMode) ||
                             (gSettings.commMode == DeviceSettings::COMM_WIFI &&
@@ -3651,6 +3758,11 @@ void setup() {
         }
     }
     
+    // Button + board pins before the power-on test, so the test is visible on boards whose LED
+    // power is switched by a GPIO.
+    loadButtonPin();
+    applyBoardPinDefaults();
+
     // Power-on test: Red, Green, Blue for 0.5s each before the saved pattern
     // starts (verifies the LEDs work AND that color order is correct — if these
     // don't show as R/G/B in order, the strip's colorOrder config is wrong).
@@ -3691,7 +3803,6 @@ void setup() {
     // Load identity + button regardless of transport (used by both BLE and WiFi/mDNS).
     loadDeviceName();
     Serial.printf("Device name: %s\n", deviceName.c_str());
-    loadButtonPin(); // configure the physical button GPIO (if any)
 
     // The endpoint table is the protocol, so it is installed before either transport starts —
     // not inside the BLE branch, which on a Wi-Fi boot would leave the dispatcher empty.
@@ -3816,6 +3927,7 @@ const unsigned long heapUpdateInterval = 5000; // Update heap in device info eve
 
 void loop() {
     unsigned long currentTime = millis();
+    updateRelay();
 
     // Keep the wall clock current for the Clock node + on/off schedule (Unix seconds).
     // Prefer the free-running system clock (seeded by app TIMESTAMP_SYNC via settimeofday,

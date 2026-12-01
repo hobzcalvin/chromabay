@@ -52,7 +52,13 @@ struct Settings {
     // auto-on, or a power toggle) so on never means brightness 0. Updated when the live
     // brightness holds a non-zero value for a while (see the loop tracker). Not app-settable.
     uint8_t  lastNonZeroBright = 128;
+    // Relay pin (WLED's "Relay GPIO" + "Invert"): driven active while the LEDs are on
+    // (brightness > 0, not asleep), inactive when off, e.g. an LED power switch.
+    // RELAY_DEFAULT = never set, so the board default applies (GPIO37 on ESP32-S3, else none).
+    int8_t   relayPin     = -2;     // -1 = none
+    bool     relayInv     = false;  // true = active LOW
 };
+static const int8_t RELAY_DEFAULT = -2;
 
 static const char* NS = "cbay";
 
@@ -81,6 +87,8 @@ inline Settings load() {
     s.tzOffsetMin  = p.getShort("tz", s.tzOffsetMin);
     s.schedDays    = p.getUChar("sdw", s.schedDays);
     s.lastNonZeroBright = p.getUChar("lnzb", s.lastNonZeroBright);
+    s.relayPin     = p.getChar("rly", s.relayPin);
+    s.relayInv     = p.getBool("rlyinv", s.relayInv);
     p.end();
     return s;
 }
@@ -104,6 +112,8 @@ inline void save(const Settings& s) {
     p.putShort("tz", s.tzOffsetMin);
     p.putUChar("sdw", s.schedDays);
     p.putUChar("lnzb", s.lastNonZeroBright);
+    p.putChar("rly", s.relayPin);
+    p.putBool("rlyinv", s.relayInv);
     p.end();
     Serial.printf("[Settings] saved: mode=%u ssid='%s' fb=%u sleep=%u rgbtest=%u\n",
                   s.commMode, s.wifiSsid.c_str(), s.wifiFallback, s.sleepMinutes, s.rgbTest);

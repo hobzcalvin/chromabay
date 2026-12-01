@@ -13,6 +13,8 @@ export interface WledImport {
   config: LedConfiguration;
   /** WLED's first button's GPIO, if it had one configured. */
   buttonPin?: number;
+  /** WLED's relay GPIO (hw.relay.pin) and whether it was inverted (hw.relay.rev), if set. */
+  relay?: { pin: number; inverted: boolean };
   /** WLED's ledmap.json as a ChromaBay layout for strip 1, when one came with the config. */
   layout?: WledLayout;
   /** Things that didn't carry over, in words a person can act on. */
@@ -137,6 +139,7 @@ export function wledConfigToChromaBay(input: unknown, ledmap?: unknown): WledImp
 
   const bri = num(cfg?.def?.bri);
   const btn = Array.isArray(cfg?.hw?.btn?.ins) ? cfg.hw.btn.ins.find((x: any) => num(x?.type) && Array.isArray(x?.pin) && x.pin[0] >= 0) : undefined;
+  const rlyPin = num(cfg?.hw?.relay?.pin);
   const name = typeof cfg?.id?.name === 'string' && cfg.id.name.trim() ? cfg.id.name.trim() : undefined;
   let layout: WledLayout | undefined;
   if (ledmap !== undefined && ledmap !== null) {
@@ -150,6 +153,7 @@ export function wledConfigToChromaBay(input: unknown, ledmap?: unknown): WledImp
     name,
     config: { globalBrightness: bri !== undefined ? Math.max(1, Math.min(255, Math.round(bri))) : 128, strips },
     buttonPin: btn ? btn.pin[0] : undefined,
+    relay: rlyPin !== undefined && rlyPin >= 0 ? { pin: rlyPin, inverted: !!cfg?.hw?.relay?.rev } : undefined,
     layout,
     warnings,
   };

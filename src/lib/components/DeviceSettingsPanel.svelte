@@ -37,6 +37,10 @@
   let fallback = $state(0);
   let sleepMin = $state(0);
   let rgbTest = $state(true);
+  // Relay pin (WLED's "Relay GPIO"): null = none. Only shown when the firmware reports one.
+  let relayPin = $state<number | null>(null);
+  let relayInv = $state(false);
+  const hasRelay = $derived(settings?.rly !== undefined);
   let rtProto = $state(0); // bitmask of RT_PROTO bits
   let rtUni = $state(0);
   let rtTimeout = $state(10);
@@ -90,6 +94,8 @@
     fallback = s.fallback ?? 0;
     sleepMin = s.sleep ?? 0;
     rgbTest = (s.rgbtest ?? 1) === 1;
+    relayPin = s.rly != null && s.rly >= 0 ? s.rly : null;
+    relayInv = (s.rlyinv ?? 0) === 1;
     rtProto = s.rtproto ?? 0;
     rtUni = s.rtuni ?? 0;
     rtTimeout = s.rtto ?? 10;
@@ -145,6 +151,17 @@
       rtto: Math.max(1, Math.floor(rtTimeout)), rtlayout: rtLayout,
     };
     if (pass) patch.pass = pass; // password left blank = unchanged
+    if (hasRelay) {
+      // A cleared number input binds null (or '' in some browsers): both mean none.
+      const p = relayPin == null || (relayPin as unknown) === '' ? -1 : Number(relayPin);
+      if (!Number.isInteger(p) || p < -1 || p > 48) {
+        tab = 'advanced';
+        setMsg('Relay pin must be a GPIO number from 0 to 48, or blank for none.', 'err');
+        return;
+      }
+      patch.rly = p;
+      patch.rlyinv = relayInv;
+    }
 
     const switching = transport !== activeMode;
     const dest = transport === 'wifi' ? 'Wi-Fi' : 'Bluetooth';
@@ -257,6 +274,17 @@
           <input type="checkbox" bind:checked={rgbTest} />
           <span>Startup R/G/B test flash</span>
         </label>
+        {#if hasRelay}
+          <label class="field row">
+            <span>Relay pin (blank = none)</span>
+            <input type="number" min="0" max="48" placeholder="none" bind:value={relayPin} />
+          </label>
+          <label class="field check">
+            <input type="checkbox" bind:checked={relayInv} />
+            <span>Invert relay (active low)</span>
+          </label>
+          <p class="hint">Switched on while the LEDs are on and off when they're off or asleep, like WLED's relay. Use it for an LED power switch or a relay on the supply.</p>
+        {/if}
 
         <div class="field row"><span class="lbl">Realtime streaming</span></div>
         {#if transport === 'ble'}

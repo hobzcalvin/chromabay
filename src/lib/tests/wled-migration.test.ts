@@ -12,7 +12,7 @@ vi.mock('$lib/ble', () => ({
   getDeviceInfo: vi.fn(async () => info),
   readWledFile: vi.fn(async (_id: string, code: number) => {
     calls.push(['read', code]);
-    if (code === 0xf0) return JSON.stringify({ id: { name: 'Desk' }, hw: { led: { ins: [{ len: 64, pin: [16], type: 22, order: 0 }], matrix: { panels: [{ w: 8, h: 8, s: true }] } }, btn: { ins: [{ type: 2, pin: [0] }] } }, def: { bri: 77 } });
+    if (code === 0xf0) return JSON.stringify({ id: { name: 'Desk' }, hw: { led: { ins: [{ len: 64, pin: [16], type: 22, order: 0 }], matrix: { panels: [{ w: 8, h: 8, s: true }] } }, btn: { ins: [{ type: 2, pin: [0] }] }, relay: { pin: 12, rev: true } }, def: { bri: 77 } });
     if (code === 0xf1) return JSON.stringify({ map: Array.from({ length: 64 }, (_, i) => 63 - i) });
     return null;
   }),
@@ -20,6 +20,7 @@ vi.mock('$lib/ble', () => ({
   setLedConfiguration: vi.fn(async (_id: string, c: any) => { calls.push(['config', c.strips[0].numLeds, c.strips[0].pin, c.globalBrightness]); }),
   setDeviceName: vi.fn(async (_id: string, n: string) => { calls.push(['name', n]); }),
   setButtonPin: vi.fn(async (_id: string, p: number) => { calls.push(['button', p]); }),
+  writeDeviceSettings: vi.fn(async (_id: string, p: any) => { calls.push(['settings', p]); }),
   uploadStripLayout: vi.fn(async (_id: string, i: number, l: any) => { calls.push(['layout', i, l.width, l.height, l.map[0]]); }),
 }));
 
@@ -33,7 +34,7 @@ test('applies the settings WLED left on the device, once, then retires them', as
   expect(r?.source).toBe('device');
   expect(calls).toEqual([
     ['read', 0xf0], ['read', 0xf1],
-    ['config', 64, 16, 77], ['name', 'Desk'], ['button', 0], ['layout', 0, 8, 8, 63],
+    ['config', 64, 16, 77], ['name', 'Desk'], ['button', 0], ['settings', { rly: 12, rlyinv: true }], ['layout', 0, 8, 8, 63],
     ['retire'],
   ]);
   calls.length = 0;
