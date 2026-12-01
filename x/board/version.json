@@ -1,7 +1,7 @@
 {
-  "version": "1.2.18-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.18-board.zip",
-  "buildDate": "2026-12-01T18:32:38Z",
-  "commitHash": "5eeaac00a62ba9fb3f146324b535d5c7f6c5b9f0",
-  "commitMessage": "Battery cutoff debounced; diagnostics say how the board last started and slept"
+  "version": "1.2.19-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.19-board.zip",
+  "buildDate": "2026-12-01T18:38:30Z",
+  "commitHash": "3ca3fd5a4103909b46349cd0e0f2264960dc3026",
+  "commitMessage": "Empty battery at power-on: checked first thing (no 2 s wait), five 'charge me' blinks"
 }
