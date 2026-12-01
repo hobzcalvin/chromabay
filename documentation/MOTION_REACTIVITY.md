@@ -93,7 +93,7 @@ Under **Devices → (device) → Power**.
   means much on battery; "charged" vs "charging" is guessed from the voltage (the red charge LED
   is the hardware's own).
 - **Battery saver** (on battery only): below **Start dimming below** (15%) the saver lowers the
-  brightness *setting* itself, gradually to a quarter of yours, and to almost nothing in the last
+  brightness *setting* itself, gradually to a quarter of yours, and to almost nothing in the last two
   percent so it's obvious the LEDs are about to go out. The app's slider shows it, with "Battery
   low: dimmed from N … Back to N" under it. Any brightness change while dimmed (slider, button,
   schedule) is the user taking over: no more dimming until USB returns. USB returning restores the
