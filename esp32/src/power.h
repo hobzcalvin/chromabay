@@ -101,6 +101,7 @@ inline float g_volts = 0.0f;      // smoothed battery voltage (0 = not measured)
 inline float g_pct = -1.0f;       // -1 = unknown
 inline int8_t g_usb = -1;         // 1 = USB power present, 0 = on battery, -1 = unknown (no /PG pin)
 inline bool g_saverOff = false;   // the saver has turned the LEDs off
+inline uint8_t g_emptyReads = 0;   // consecutive readings at or below offPct
 inline uint8_t g_cap = 255;       // brightness cap from the saver
 inline uint32_t g_lastRead = 0;
 inline bool g_haveBattery = true; // false when the reading says nothing is connected
@@ -117,7 +118,7 @@ inline const char* stateText() {
 
 inline void begin(const Settings& s) {
     g = s;
-    g_volts = 0.0f; g_pct = -1.0f; g_usb = -1; g_saverOff = false; g_cap = 255; g_lastRead = 0;
+    g_volts = 0.0f; g_pct = -1.0f; g_usb = -1; g_saverOff = false; g_emptyReads = 0; g_cap = 255; g_lastRead = 0;
     if (g.batPin >= 0) {
         analogSetPinAttenuation(g.batPin, ADC_11db);
         pinMode(g.batPin, INPUT);
@@ -137,8 +138,10 @@ inline void update() {
     const float v = (float)mv / 16.0f * (float)g.divMilli / 1000.0f / 1000.0f + (float)g.calMv / 1000.0f;
     // A cell is 2.5-4.4 V. Much below that is no cell (the divider reads ~0 with nothing on BAT).
     g_haveBattery = v > 2.5f;
-    if (g_volts <= 0.0f || fabsf(v - g_volts) > 0.5f) g_volts = v;   // first reading / plugged in
-    else g_volts += (v - g_volts) * 0.1f;                            // ~5 s smoothing
+    // First reading as-is; after that always smoothed (~5 s). No jumping to a reading that differs
+    // a lot: one glitch would otherwise read as an empty battery, and the saver latches off.
+    if (g_volts <= 0.0f) g_volts = v;
+    else g_volts += (v - g_volts) * 0.1f;
     g_pct = g_haveBattery ? percentFromVolts(g_volts) : -1.0f;
 
     // Saver: only when we KNOW we're on battery (the charger's /PG says no USB). Without that pin a
@@ -148,7 +151,9 @@ inline void update() {
     if (!g.saver || !onBattery) { g_cap = 255; g_saverOff = false; return; }
     // Once the LEDs are cut, they stay cut until USB power returns: with the load gone the cell
     // bounces back up 0.1 V or more, and coming back on would only flatten it further.
-    if (!g_saverOff && g_pct <= (float)g.offPct) g_saverOff = true;
+    // ...and only after it has read empty continuously for ~3 s (6 readings), never on one.
+    g_emptyReads = g_pct <= (float)g.offPct ? g_emptyReads + 1 : 0;
+    if (!g_saverOff && g_emptyReads >= 6) g_saverOff = true;
     if (g_saverOff) { g_cap = 0; return; }
     if (g_pct < (float)g.lowPct && g.lowPct > g.offPct) {
         // Linear from full at lowPct down to 25% just above offPct.
