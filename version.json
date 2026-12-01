@@ -1,7 +1,7 @@
 {
-  "version": "1.2.383",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.383.zip",
-  "buildDate": "2026-11-18T21:38:30Z",
-  "commitHash": "ab0ab3e337de8cb90c9c55f4400348789a888012",
-  "commitMessage": "SK9822: per-pixel 5-bit current level, hardware SPI, measured dither rate"
+  "version": "1.2.384",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.384.zip",
+  "buildDate": "2026-12-01T07:13:11Z",
+  "commitHash": "9c1f42b83cd3b3e9f36d7b41617977ce2494dd4c",
+  "commitMessage": "Save Configuration: show Saving… / Saved ✓ / the error beside the button"
 }
