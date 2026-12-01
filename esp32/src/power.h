@@ -141,8 +141,10 @@ inline void update() {
     else g_volts += (v - g_volts) * 0.1f;                            // ~5 s smoothing
     g_pct = g_haveBattery ? percentFromVolts(g_volts) : -1.0f;
 
-    // Saver (on battery only; on USB or with no /PG pin knowledge, assume powered when > 4.1 V).
-    const bool onBattery = g_haveBattery && (g_usb == 0 || (g_usb < 0 && g_volts < 4.1f));
+    // Saver: only when we KNOW we're on battery (the charger's /PG says no USB). Without that pin a
+    // low reading could just as well be a USB-powered board with a misconfigured battery pin, and
+    // turning its LEDs off "to save the battery" would be exactly wrong.
+    const bool onBattery = g_haveBattery && g_usb == 0;
     if (!g.saver || !onBattery) { g_cap = 255; g_saverOff = false; return; }
     // Once the LEDs are cut, they stay cut until USB power returns: with the load gone the cell
     // bounces back up 0.1 V or more, and coming back on would only flatten it further.
@@ -196,7 +198,7 @@ inline bool emptyAtBoot() {
 }
 
 inline bool lowBattery() {
-    const bool onBattery = g_haveBattery && g_pct >= 0 && (g_usb == 0 || (g_usb < 0 && g_volts < 4.1f));
+    const bool onBattery = g_haveBattery && g_pct >= 0 && g_usb == 0;
     return g.batPin >= 0 && onBattery && g_pct < (float)g.lowPct;
 }
 

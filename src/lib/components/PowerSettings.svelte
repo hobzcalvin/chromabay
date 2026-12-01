@@ -116,7 +116,8 @@
           <input type="range" min="0" max="20" step="1" value={boff}
             oninput={(e) => { boff = +e.currentTarget.value; send({ boff }); }} />
         </div>
-        <p class="help">On battery, brightness is scaled down gradually below the first level (to a quarter), and the LEDs (and their power) are switched off at the second, so the cell isn't run flat. Plugging in, or charging a few percent, brings them back.</p>
+        <p class="help">On battery, brightness is scaled down gradually below the first level (to a quarter), and the LEDs (and their power) are switched off at the second, so the cell isn't run flat. The board then sleeps, using about what it does switched off.</p>
+        <p class="help"><b>To get the LEDs back:</b> plug in USB (they come straight back, and it charges), or switch the power off and on: if the battery has recovered a little it runs again until the saver steps in; if it's truly empty the status light blinks twice and it stays asleep. Turning the saver off here removes all of this.</p>
       {/if}
     {:else}
       <p class="hint">No battery monitor set up. Choose the pin wired to the battery divider under Advanced below.</p>
