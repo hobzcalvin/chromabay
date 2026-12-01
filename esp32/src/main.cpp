@@ -50,6 +50,12 @@
 #include "driver/rtc_io.h"   // rtc_gpio_is_valid_gpio (deep-sleep wake on USB power)
 #include "esp_sleep.h"
 
+// Survives deep sleep (not a power cut): why and at what reading the board last put itself to
+// sleep, so DIAGNOSTICS can say so after it wakes.
+static RTC_DATA_ATTR float gSleptAtVolts = 0.0f;
+static RTC_DATA_ATTR float gSleptAtPct = -1.0f;
+static RTC_DATA_ATTR uint32_t gSleepCount = 0;
+
 // The ChromaBay controller board was recognised at boot (see detectBoard).
 static bool gBoardDetected = false;
 
@@ -834,6 +840,10 @@ static void onDiagnosticsRead(Endpoints::Link& link) {
     j += "\"id\":\"" + deviceIdHex() + "\",";
     j += "\"fw\":\"" + String(FIRMWARE_VERSION) + "\",";
     j += "\"up\":" + String(now) + ",";
+    // How this boot started (esp_reset_reason / esp_sleep_get_wakeup_cause numbers), and, after a
+    // battery deep sleep, the reading it went to sleep at.
+    j += "\"rst\":" + String((int)esp_reset_reason()) + ",\"wake\":" + String((int)esp_sleep_get_wakeup_cause()) + ",";
+    if (gSleepCount) j += "\"slept\":[" + String(gSleepCount) + "," + String(gSleptAtVolts, 3) + "," + String(gSleptAtPct, 1) + "],";
     j += "\"heap\":" + String(ESP.getFreeHeap()) + ",";
     j += "\"minheap\":" + String(ESP.getMinFreeHeap()) + ",";
     j += "\"maxblock\":" + String((uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)) + ",";
@@ -3675,6 +3685,7 @@ static void watchPatternChange() {
 // wakes: each one would boot the board and spend more than an hour of sleep's worth of charge.
 static void enterBatteryDeepSleep(const char* why) {
 #if SOC_PM_SUPPORT_EXT_WAKEUP
+    gSleptAtVolts = Power::g_volts; gSleptAtPct = Power::g_pct; gSleepCount++;
     if (Power::g.pgPin < 0 || !rtc_gpio_is_valid_gpio((gpio_num_t)Power::g.pgPin)) return;
     Serial.printf("[Power] %s (%.2f V): deep sleep until USB power\n", why, (double)Power::g_volts);
     DiagLog::note("deep sleep %.2fV", (double)Power::g_volts);
