@@ -38,6 +38,8 @@ struct Settings {
     uint16_t maxMa = 0;          // current limiter (WLED's ABL): LED supply budget in mA; 0 = off
     uint8_t  ledMa = 55;         // one LED's draw at full white, mA (WLED's default for WS2812)
     uint16_t resMilli = 0;       // battery internal resistance + wiring, mOhm; 0 = measure it (auto)
+    int8_t   statPin = -1;       // charger status (open drain, low = charging, blinking = fault:
+                                 // BQ2560x STAT, TP4056 CHRG, ...); -1 = none (guess from voltage)
 };
 
 static const char* NS = "cbay_pw";
@@ -59,6 +61,7 @@ inline Settings load(const Settings& defaults) {
     s.divMilli = p.getUShort("bdiv", s.divMilli);
     s.calMv = p.getShort("bcal", s.calMv);
     s.pgPin = p.getChar("pg", s.pgPin);
+    s.statPin = p.getChar("stpin", s.statPin);
     s.lowPct = p.getUChar("blow", s.lowPct);
     s.offPct = p.getUChar("boff", s.offPct);
     s.saver = p.getBool("bsave", s.saver);
@@ -91,7 +94,7 @@ inline void save(const Settings& s) {
     Preferences p;
     if (!p.begin(NS, false)) return;
     p.putChar("bpin", s.batPin); p.putUShort("bdiv", s.divMilli); p.putShort("bcal", s.calMv);
-    p.putChar("pg", s.pgPin); p.putUChar("blow", s.lowPct); p.putUChar("boff", s.offPct);
+    p.putChar("pg", s.pgPin); p.putChar("stpin", s.statPin); p.putUChar("blow", s.lowPct); p.putUChar("boff", s.offPct);
     p.putBool("bsave", s.saver);
     p.putChar("sled", s.ledPin); p.putUChar("sledm", s.ledMask); p.putUChar("sledb", s.ledBright);
     p.putUShort("maxma", s.maxMa); p.putUChar("ledma", s.ledMa); p.putUShort("bres", s.resMilli);
@@ -145,6 +148,9 @@ inline uint8_t g_cap = 255;       // output cap from the saver: only the fade-ou
 inline float g_dimFrac = 1.0f;
 inline uint8_t g_dimFrom = 0;
 inline bool g_dimOverride = false;
+// Charger status from its pin: -1 = no pin, 0 = not charging (done, or no input), 1 = charging,
+// 2 = fault.
+inline int8_t g_chg = -1;
 inline uint32_t g_offAtMs = 0;    // when the saver cut the LEDs (for the fade-out)
 static constexpr uint32_t FADE_OUT_MS = 2500;
 inline uint32_t g_lastRead = 0;
@@ -159,7 +165,10 @@ inline const char* stateText() {
     if (g.batPin < 0) return "no battery monitor";
     if (g_volts <= 0.0f) return "measuring";
     if (!g_haveBattery) return g_usb == 1 ? "no battery (on USB)" : "no battery";
+    if (g_usb == 1 && g_chg == 2) return "on USB, charger fault";
+    if (g_usb == 1 && g_chg >= 0) return g_chg == 1 ? "on USB, charging" : "on USB, charged";
     if (g_usb == 1) return g_charged ? "on USB, charged" : "on USB, charging";
+    if (g_usb != 0 && g_chg == 1) return "charging";
     if (g_saverOff) return "on battery, LEDs off to save it";
     if (g_dimFrom) return "on battery, low: dimmed";
     if (g_dimOverride) return "on battery, low (dimming overridden)";
@@ -177,6 +186,24 @@ inline void begin(const Settings& s) {
         pinMode(g.batPin, INPUT);
     }
     if (g.pgPin >= 0) pinMode(g.pgPin, INPUT); // the board pulls it up; the charger pulls it low
+    if (g.statPin >= 0) pinMode(g.statPin, INPUT_PULLUP); // open drain; the LED's own path may pull it too
+}
+
+// Charger status pin: sampled every loop and judged over 3 s: chargers report a fault by
+// blinking it (~1 Hz).
+inline void statSample() {
+    if (g.statPin < 0) { g_chg = -1; return; }
+    static uint32_t winStart = 0; static uint8_t edges = 0, lowSeen = 0, highSeen = 0; static int last = -1;
+    const uint32_t now = millis();
+    const int lv = digitalRead(g.statPin);
+    if (last >= 0 && lv != last) edges++;
+    last = lv;
+    if (lv == LOW) lowSeen = 1; else highSeen = 1;
+    if (!winStart) winStart = now;
+    if (now - winStart >= 3000) {
+        g_chg = edges >= 3 ? 2 : (lowSeen && !highSeen ? 1 : (highSeen && !lowSeen ? 0 : g_chg));
+        winStart = now; edges = 0; lowSeen = highSeen = 0;
+    }
 }
 
 // Read and update the brightness cap. Call from the loop; it reads at most every 500 ms.
@@ -414,7 +441,7 @@ inline void ledUpdate() {
 }
 
 inline bool usesPin(int pin) {
-    return pin >= 0 && (pin == g.batPin || pin == g.pgPin || pin == g.ledPin);
+    return pin >= 0 && (pin == g.batPin || pin == g.pgPin || pin == g.ledPin || pin == g.statPin);
 }
 
 } // namespace Power

@@ -198,6 +198,7 @@ export interface PowerSettings {
   maxma: number;              // current limit for the LEDs, mA (0 = off)
   ledma: number;              // one LED at full white, mA
   bres: number;               // battery internal resistance, mOhm (load compensation); 0 = measure it
+  stpin: number;              // charger status pin (low = charging, blinking = fault); -1 = none
 }
 export interface PowerStatus extends PowerSettings {
   board: number; v: number; pct: number; usb: number; cap: number; bri: number;
@@ -208,6 +209,7 @@ export interface PowerStatus extends PowerSettings {
   bresn: number;              // load steps measured this boot
   dimfrom: number;            // low battery: brightness was lowered from this level (0 = not dimming)
   dimovr: number;             // 1 = the user turned brightness back up while dimmed (no more dimming until USB)
+  chg: number;                // from the status pin: -1 no pin, 0 not charging, 1 charging, 2 fault
   state: string; note: string;
 }
 export type PowerSettingsPatch = Partial<PowerSettings> & { id?: number };

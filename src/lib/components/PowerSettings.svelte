@@ -14,7 +14,7 @@
   let note = $state('');
   let noteErr = $state(false);
 
-  let bpin = $state(-1), bdiv = $state(2000), bcal = $state(0), pg = $state(-1);
+  let bpin = $state(-1), bdiv = $state(2000), bcal = $state(0), pg = $state(-1), stpin = $state(-1);
   let blow = $state(15), boff = $state(3), bsave = $state(true);
   let sled = $state(-1), sledm = $state(31), sledb = $state(255);
   let maxma = $state(0), ledma = $state(55), bres = $state(0);
@@ -22,7 +22,7 @@
   const gpios = $derived(gpioChoices(chip));
 
   function apply(s: PowerStatus) {
-    bpin = s.bpin; bdiv = s.bdiv; bcal = s.bcal; pg = s.pg;
+    bpin = s.bpin; bdiv = s.bdiv; bcal = s.bcal; pg = s.pg; stpin = s.stpin ?? -1;
     blow = s.blow; boff = s.boff; bsave = s.bsave === 1;
     sled = s.sled; sledm = s.sledm; sledb = s.sledb;
     maxma = s.maxma ?? 0; ledma = s.ledma ?? 55; bres = s.bres ?? 0;
@@ -191,6 +191,11 @@
       <label class="pin"><span class="lbl">USB-power pin <i>charger “power good”, low = USB</i></span>
         <select value={pg} onchange={(e) => { pg = +e.currentTarget.value; send({ pg }); }}>
           <option value={-1}>none</option>
+          {#each gpios as g}<option value={g}>GPIO {g}</option>{/each}
+        </select></label>
+      <label class="pin"><span class="lbl">Charge status pin <i>charger STAT / CHRG, low = charging</i></span>
+        <select value={stpin} onchange={(e) => { stpin = +e.currentTarget.value; send({ stpin }); }}>
+          <option value={-1}>none (guess from the voltage)</option>
           {#each gpios as g}<option value={g}>GPIO {g}</option>{/each}
         </select></label>
       <label class="pin"><span class="lbl">Status light pin <i>active high</i></span>
