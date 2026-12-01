@@ -225,11 +225,26 @@
 
   // Save: a strip switched away from Custom layout drops the layout on the device too, or the
   // device would keep using it over the strip/matrix settings.
+  // Same feedback as the device settings panel's Save: Saving… on the button, then
+  // Saved ✓ or the error beside it.
+  let saving = $state(false);
+  let saveMsg = $state('');
+  let saveKind = $state<'ok' | 'err' | 'info'>('info');
   async function save() {
-    for (const [i, strip] of (settings.ledConfig?.strips ?? []).entries()) {
-      if (onDevice[i] && modeOf(i, strip) !== 'custom') await clearLayout(i);
+    if (saving) return;
+    saving = true;
+    saveMsg = 'Saving…'; saveKind = 'info';
+    try {
+      for (const [i, strip] of (settings.ledConfig?.strips ?? []).entries()) {
+        if (onDevice[i] && modeOf(i, strip) !== 'custom') await clearLayout(i);
+      }
+      await onSaveConfig(deviceId);
+      saveMsg = 'Saved ✓'; saveKind = 'ok';
+    } catch (e: any) {
+      saveMsg = 'Couldn’t save: ' + (e?.message ?? e); saveKind = 'err';
+    } finally {
+      saving = false;
     }
-    await onSaveConfig(deviceId);
   }
 
   // Props. `settings` is the parent's deeply-reactive $state, so binding the strip
@@ -537,9 +552,12 @@
         {#each wledWarnings as w}<p class="wled-note warn">⚠ {w}</p>{/each}
       </details>
 
-      <button class="btn primary" onclick={save} disabled={settings.ledConfigLoading}>
-        Save Configuration
-      </button>
+      <div class="save-bar">
+        <button class="btn primary" onclick={save} disabled={saving || settings.ledConfigLoading}>
+          {saving ? 'Saving…' : 'Save Configuration'}
+        </button>
+        {#if saveMsg && !saving}<span class="msg {saveKind}">{saveMsg}</span>{/if}
+      </div>
     </div>
   {:else}
     <p>Loading LED configuration automatically...</p>
@@ -577,6 +595,10 @@
   .shape-choice button + button { border-left: 1px solid rgba(255, 255, 255, 0.3); }
   .shape-choice button.selected { background: rgba(59, 130, 246, 0.6); font-weight: 600; }
   .custom-layout { margin-bottom: 0.75rem; }
+  .save-bar { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+  .save-bar .msg { font-size: 0.82rem; }
+  .save-bar .msg.ok { color: #86efac; }
+  .save-bar .msg.err { color: #fca5a5; }
   .wled-note { font-size: 0.85rem; margin: 0.4rem 0; opacity: 0.9; }
   .wled-note.msg { font-weight: 600; }
   .wled-note.warn { color: #fbbf24; }

@@ -600,23 +600,22 @@
   // Single "Save Configuration" action. Name, button pin, and LED config are three
   // separate BLE writes, but the user sets them all in one place — so one button pushes
   // whatever's in the form. Everything is validated up front so we never half-apply a
-  // bad value, then the writes go out in sequence.
+  // bad value, then the writes go out in sequence. Throws on a bad value or a failed write;
+  // the caller (LedConfiguration's Save bar) shows Saving… / Saved ✓ / the error.
   async function saveConfiguration(deviceId: string) {
     const settings = getDeviceSettings(deviceId);
 
     // --- Validate ---
     const rawPin = (buttonPinValue[deviceId] ?? settings.buttonPin ?? '').toString().trim();
     const pin = rawPin === '' ? null : parseInt(rawPin, 10);
-    if (pin != null && (isNaN(pin) || pin < 0 || pin > 39)) {
-      statusMessage = 'Button pin must be 0–39 (or blank for none)';
-      return;
+    if (pin != null && (isNaN(pin) || pin < 0 || pin > 48)) {
+      throw new Error('Button pin must be 0–48 (or blank for none).');
     }
     const name = (renameValue[deviceId] ?? settings.deviceInfo?.name ?? '').trim();
     if (settings.ledConfig) {
       for (const strip of settings.ledConfig.strips) {
         if (!strip.numLeds || strip.numLeds < 1) {
-          statusMessage = 'Each strip needs a LED count before saving.';
-          return;
+          throw new Error('Each strip needs a LED count before saving.');
         }
         if (!strip.width || strip.width < 1 || !strip.height || strip.height < 1) {
           strip.width = Math.ceil(Math.sqrt(strip.numLeds));
@@ -626,7 +625,7 @@
     }
 
     // --- Apply ---
-    settings.ledConfigLoading = true;
+    // (Not ledConfigLoading: that swaps the whole form for "Loading..." mid-save.)
     try {
       // Name (skip if blank — never clear the device's name).
       if (name) {
@@ -646,12 +645,9 @@
         await setLedConfiguration(deviceId, settings.ledConfig);
         recordDeviceConfig(deviceId, name || undefined, settings.ledConfig.strips);
       }
-      statusMessage = 'Configuration saved';
     } catch (error: any) {
-      statusMessage = `Save failed: ${error.message ?? error}`;
       console.error('Save configuration error:', error);
-    } finally {
-      settings.ledConfigLoading = false;
+      throw error;
     }
   }
   // Device info + LED config, through deviceSync: read once per connection, and on firmware
