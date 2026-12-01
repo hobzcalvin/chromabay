@@ -13,6 +13,7 @@
   import { base } from '$app/paths';
   import { exitCycle } from '$lib/stores/cycleStore';
   import { previewAudioSource, previewAudioError, togglePreviewMic, usesAudio } from '$lib/audioPreview';
+  import { previewMotionSource, previewMotionError, togglePhoneMotion, usesMotion } from '$lib/motionPreview';
   import { modulators } from '$lib/stores/modulatorStore';
   // Hidden for now: import PatternSerializationPanel from '$lib/components/PatternSerializationPanel.svelte';
 
@@ -111,10 +112,11 @@
   
   // Add Pattern Node dropdown state
   // Only offer the preview-audio button when the pattern reacts to audio at all.
-  let patternUsesAudio = $derived(usesAudio(
-    $flowNodes.map((n) => String(n.data?.type ?? '')),
-    [...$modulators.values()].flatMap((m) => [...m.values()].map((c) => c.shape))
-  ));
+  let liveTypes = $derived($flowNodes.map((n) => String(n.data?.type ?? '')));
+  let liveShapes = $derived([...$modulators.values()].flatMap((m) => [...m.values()].map((c) => c.shape)));
+  let patternUsesAudio = $derived(usesAudio(liveTypes, liveShapes));
+  // Likewise the preview-motion button (simulated rocking, or this phone's own sensor).
+  let patternUsesMotion = $derived(usesMotion(liveTypes, liveShapes));
 
   let showAddNodeDropdown = $state(false);
   let addNodeDropdownRef = $state<HTMLDivElement>();
@@ -514,6 +516,14 @@
           : 'Preview is using a simulated beat. Click to listen to this microphone instead (the device always uses its own mic).'}
         aria-label="Preview audio source" onclick={togglePreviewMic}>{$previewAudioSource === 'mic' ? '🎤' : '🎵'}</button>
       {#if $previewAudioError}<span class="audio-err">{$previewAudioError}</span>{/if}
+    {/if}
+    {#if patternUsesMotion}
+      <button class="interact-btn audio-btn" style:right={patternUsesAudio ? '46px' : '0'} class:live={$previewMotionSource === 'phone'}
+        title={$previewMotionSource === 'phone'
+          ? "Preview follows this phone's motion sensor. Click to go back to the simulated rocking display."
+          : "Preview is rocking a simulated display. Click to use this phone's motion sensor instead (the device always uses its own)."}
+        aria-label="Preview motion source" onclick={togglePhoneMotion}>{$previewMotionSource === 'phone' ? '📱' : '📳'}</button>
+      {#if $previewMotionError}<span class="audio-err" style:top="72px">{$previewMotionError}</span>{/if}
     {/if}
 
     <PatternActions

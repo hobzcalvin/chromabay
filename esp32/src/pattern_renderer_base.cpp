@@ -693,6 +693,7 @@ void PatternRendererBase::render() {
     // Two 40×40 curtains then cost one graph render per frame instead of two. The buffers aren't
     // touched between a strip's output mapping and the next strip, so reuse is safe.
     uint16_t lastRenderW = 0, lastRenderH = 0; bool haveRender = false;
+    uint32_t frameRgbSum = 0, frameLeds = 0; // for onBeforeShow (the current limiter)
     const CRGB* composite = nullptr; // while fading: where this canvas size's dissolve landed
 
     for (size_t s = 0; s < ledManager->getNumStrips(); s++) {
@@ -718,6 +719,14 @@ void PatternRendererBase::render() {
         // While fading, the composite IS the frame, wherever it was assembled.
         const CRGB* patternBuffer = fading ? composite : getBuffer(currentPattern.outputBuffer);
         if (!patternBuffer) continue;
+        if (onBeforeShow) {
+            // Current estimate: the frame's average pixel, times this strip's LED count.
+            const uint32_t cells = (uint32_t)w * (uint32_t)h;
+            uint32_t sum = 0;
+            for (uint32_t c = 0; c < cells; c++) sum += (uint32_t)patternBuffer[c].r + patternBuffer[c].g + patternBuffer[c].b;
+            frameRgbSum += cells ? (uint32_t)((uint64_t)sum * config.numLeds / cells) : 0;
+            frameLeds += config.numLeds;
+        }
 
         if (strip->hasLayout()) {
             // Arbitrary layout (WLED ledmap): walk the W×H grid; each cell lights the LED it
@@ -747,6 +756,7 @@ void PatternRendererBase::render() {
         }
     }
 
+    if (onBeforeShow) onBeforeShow(frameRgbSum, frameLeds);
     ledManager->show();
 }
 

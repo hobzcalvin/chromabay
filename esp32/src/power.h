@@ -35,6 +35,8 @@ struct Settings {
     int8_t   ledPin = -1;        // status LED (active high); -1 = none
     uint8_t  ledMask = EV_DEFAULT;
     uint8_t  ledBright = 255;    // PWM level for a full blink
+    uint16_t maxMa = 0;          // current limiter (WLED's ABL): LED supply budget in mA; 0 = off
+    uint8_t  ledMa = 55;         // one LED's draw at full white, mA (WLED's default for WS2812)
 };
 
 static const char* NS = "cbay_pw";
@@ -62,6 +64,8 @@ inline Settings load(const Settings& defaults) {
     s.ledPin = p.getChar("sled", s.ledPin);
     s.ledMask = p.getUChar("sledm", s.ledMask);
     s.ledBright = p.getUChar("sledb", s.ledBright);
+    s.maxMa = p.getUShort("maxma", s.maxMa);
+    s.ledMa = p.getUChar("ledma", s.ledMa);
     p.end();
     return s;
 }
@@ -73,6 +77,7 @@ inline void save(const Settings& s) {
     p.putChar("pg", s.pgPin); p.putUChar("blow", s.lowPct); p.putUChar("boff", s.offPct);
     p.putBool("bsave", s.saver);
     p.putChar("sled", s.ledPin); p.putUChar("sledm", s.ledMask); p.putUChar("sledb", s.ledBright);
+    p.putUShort("maxma", s.maxMa); p.putUChar("ledma", s.ledMa);
     p.end();
 }
 
@@ -152,6 +157,28 @@ inline void update() {
     } else {
         g_cap = 255;
     }
+}
+
+// ---- current limiter ------------------------------------------------------------------------
+inline uint8_t g_ablCap = 255;    // brightness cap from the current limiter (this frame)
+inline uint16_t g_estMa = 0;      // estimated LED current after limiting, mA
+
+/**
+ * The cap that keeps the estimated current under maxMa for a frame whose pixels add up to
+ * `rgbSum` (R+G+B, before brightness) over `leds` LEDs at brightness `bright`. Dark LEDs still
+ * draw ~1 mA each (WS2812), which is counted but can't be limited.
+ */
+inline uint8_t limitFor(uint32_t rgbSum, uint32_t leds, uint8_t bright) {
+    if (g.maxMa == 0 || leds == 0) { g_estMa = 0; return 255; }
+    const float idle = (float)leds;
+    const float atFull = (float)g.ledMa * (float)rgbSum / 765.0f;   // mA at brightness 255
+    const float est = idle + atFull * (float)bright / 255.0f;
+    if (est <= (float)g.maxMa || atFull <= 0.0f || bright == 0) { g_estMa = (uint16_t)fminf(est, 65535.0f); return 255; }
+    float allowed = ((float)g.maxMa - idle) / atFull * 255.0f;        // brightness that fits
+    if (allowed < 1.0f) allowed = 1.0f;
+    g_estMa = g.maxMa;
+    float cap = allowed * 255.0f / (float)bright;
+    return (uint8_t)(cap >= 255.0f ? 255.0f : cap);
 }
 
 inline bool lowBattery() {

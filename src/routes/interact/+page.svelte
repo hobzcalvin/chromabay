@@ -10,7 +10,7 @@ import { interactiveParameters } from '$lib/stores/interactiveStore';
 import { findColorGroups, hexToHueSat, hueSatToHex } from '$lib/color';
 import { modulators, getModulator, setModulator, SHAPES, type ModField } from '$lib/stores/modulatorStore';
 import { exitCycle } from '$lib/stores/cycleStore';
-import { displayPatternName, liveUsesAudio, withAudioMark } from '$lib/patternAudio';
+import { displayPatternName, liveUsesAudio, liveUsesMotion, withAudioMark } from '$lib/patternAudio';
 import { connectedDevices } from '$lib/stores/deviceStore';
 import { deviceLayouts, syncDeviceLayout, shapeSize, type DeviceLayoutRecord } from '$lib/stores/deviceLayoutStore';
 import { previewChoice } from '$lib/stores/interactiveStore';
@@ -332,9 +332,9 @@ import { get } from 'svelte/store';
   // the knobs above regenerate reactively for the new pattern.
   $: currentPatternName = $currentPattern?.meta?.name ?? '';
   // Shown with 🎤 when the pattern reacts to sound, judged on what is loaded right now.
-  $: currentShownName = withAudioMark(currentPatternName, liveUsesAudio(
-    $flowNodes.map((n) => String(n.data?.type ?? '')),
-    [...$modulators.values()].flatMap((m) => [...m.values()].map((c) => c.shape))));
+  $: liveTypes = $flowNodes.map((n) => String(n.data?.type ?? ''));
+  $: liveShapes = [...$modulators.values()].flatMap((m) => [...m.values()].map((c) => c.shape));
+  $: currentShownName = withAudioMark(currentPatternName, liveUsesAudio(liveTypes, liveShapes), liveUsesMotion(liveTypes, liveShapes));
   let switching = false;
   async function switchPattern(dir: number) {
     if (switching) return;

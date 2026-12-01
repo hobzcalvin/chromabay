@@ -2,7 +2,7 @@
   import { onMount, onDestroy, tick } from 'svelte';
   import { getNodeDefinition, setNodeParameter, getNodeParameter, deleteNode, nodeParameters, type Parameter } from '../flowStore';
   import { getParameterInteractive, setParameterInteractive, MAX_INTERACTIVE_PARAMS, interactiveParameters } from '../stores/interactiveStore';
-  import { modulators, getModulator, setModulator, clearModulator, modulatorSeedFor, SHAPES, CLOCK_SHAPES, isAudioShape, isAudioLevelShape, isBeatLockedShape, periodLabel, periodSuffix, type ModulatorConfig, type ModField } from '../stores/modulatorStore';
+  import { modulators, getModulator, setModulator, clearModulator, modulatorSeedFor, SHAPES, CLOCK_SHAPES, FIRST_MOTION_SHAPE, isAudioShape, isAudioLevelShape, isBeatLockedShape, isMotionShape, periodLabel, periodSuffix, type ModulatorConfig, type ModField } from '../stores/modulatorStore';
   import { flattenSvgPath, encodedToPath, PRESETS } from '../svgFlatten';
   import ColorWheel from './ColorWheel.svelte';
   import { findColorGroups, colorGroupOwned, hexToHueSat, hueSatToHex, type ColorGroup } from '../color';
@@ -360,8 +360,8 @@
     // seconds / beats per cycle), so moving between families picks a sensible default
     // instead of carrying a 5 s period over as a 5 s release.
     if (patch.shape !== undefined && patch.period === undefined) {
-      const fam = (s: number) => (isBeatLockedShape(s) ? 2 : isAudioLevelShape(s) ? 1 : 0);
-      if (fam(patch.shape) !== fam(cur.shape)) patch = { ...patch, period: [5, 0.3, 4][fam(patch.shape)] };
+      const fam = (s: number) => (isMotionShape(s) ? 3 : isBeatLockedShape(s) ? 2 : isAudioLevelShape(s) ? 1 : 0);
+      if (fam(patch.shape) !== fam(cur.shape)) patch = { ...patch, period: [5, 0.3, 4, 0.2][fam(patch.shape)] };
     }
     setModulator(node.id, param.name, { ...cur, ...patch });
   }
@@ -393,6 +393,12 @@
       case 10: return 'M0 13 L2 1 Q4 12 9 13 L10 1 Q12 12 17 13 L18 1 Q20 12 25 13 L26 1 Q28 12 32 13'; // beat pulse
       case 11: return 'M0 1 Q4 13 8 13 T16 1 Q20 13 24 13 T32 1';        // beat wave
       case 12: return 'M0 13 L8 1 L8 13 L16 1 L16 13 L24 1 L24 13 L32 1';// beat ramp
+      case 13: return 'M2 10 L30 4 M16 7 L16 13 M12 13 L20 13';            // tilt left/right (a see-saw)
+      case 14: return 'M16 1 L16 13 M12 4 L16 1 L20 4 M12 10 L16 13 L20 10'; // tilt up/down
+      case 15: return 'M0 7 L3 2 L6 12 L9 3 L12 11 L15 4 L18 10 L21 6 L24 8 L28 7 L32 7'; // shake
+      case 16: return 'M24 7 A8 6 0 1 1 20 2.5 M20 2.5 L22 0.5 M20 2.5 L23 4';     // spin
+      case 17: return 'M0 13 L4 13 L5 1 Q7 12 12 13 L18 13 L19 1 Q21 12 26 13 L32 13'; // tap pulses
+      case 18: return 'M16 7 L16 1 M16 7 A6 6 0 0 1 22 7 M10 13 L22 1';           // turn (an angle)
       default: return 'M0 7 L32 7';
     }
   }
@@ -480,8 +486,20 @@
                simulated groove or this computer's mic (Audio button on the preview). -->
           <div class="mod-label audio-heading">🎵 Audio</div>
           <div class="shape-grid">
-            {#each SHAPES.slice(CLOCK_SHAPES) as name, k}
+            {#each SHAPES.slice(CLOCK_SHAPES, FIRST_MOTION_SHAPE) as name, k}
               {@const si = k + CLOCK_SHAPES}
+              <button type="button" class="shape-btn" class:sel={cfg.shape === si} title={name} onclick={() => updateMod(p, { shape: si })}>
+                <svg viewBox="0 0 32 14" width="36" height="16" aria-hidden="true"><path d={shapePath(si)} fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+                <span>{name}</span>
+              </button>
+            {/each}
+          </div>
+          <!-- Motion-driven: on a device they follow its motion sensor; in the preview, a simulated
+               rocking display, or this phone's own sensor (Motion button on the preview). -->
+          <div class="mod-label audio-heading">📳 Motion</div>
+          <div class="shape-grid">
+            {#each SHAPES.slice(FIRST_MOTION_SHAPE) as name, k}
+              {@const si = k + FIRST_MOTION_SHAPE}
               <button type="button" class="shape-btn" class:sel={cfg.shape === si} title={name} onclick={() => updateMod(p, { shape: si })}>
                 <svg viewBox="0 0 32 14" width="36" height="16" aria-hidden="true"><path d={shapePath(si)} fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
                 <span>{name}</span>
@@ -503,13 +521,16 @@
             <span class="mod-val">{(+cfg.max).toFixed(2)}</span></div>
           {#if isBeatLockedShape(cfg.shape)}
             <div class="mod-field"><span class="mod-label">{periodLabel(cfg.shape)} {@render handBtn('period')}</span> <input type="number" min="1" max="64" step="1" value={Math.max(1, Math.round(cfg.period))} oninput={(e) => updateMod(p, { period: Math.max(1, Math.round(parseFloat(e.currentTarget.value) || 1)) })} /></div>
-          {:else if isAudioLevelShape(cfg.shape)}
+          {:else if isAudioLevelShape(cfg.shape) || isMotionShape(cfg.shape)}
             <div class="mod-field"><span class="mod-label">{periodLabel(cfg.shape)} {@render handBtn('period')}</span> <input type="number" min="0" step="0.05" value={cfg.period} oninput={(e) => updateMod(p, { period: Math.max(0, parseFloat(e.currentTarget.value) || 0) })} /></div>
           {:else}
             <div class="mod-field"><span class="mod-label">Period (s) {@render handBtn('period')}</span> <input type="number" min="0.1" step="0.1" value={cfg.period} oninput={(e) => updateMod(p, { period: Math.max(0.1, parseFloat(e.currentTarget.value) || 0.1) })} /></div>
           {/if}
           {#if isAudioShape(cfg.shape)}
             <p class="audio-hint">Follows the device's microphone (set it up under the device's Audio input settings). The preview uses a simulated beat unless you turn on the mic.</p>
+          {/if}
+          {#if isMotionShape(cfg.shape)}
+            <p class="audio-hint">Follows the device's motion sensor (set which way is up under the device's Motion settings). The preview rocks a simulated display unless you turn on this phone's sensor.</p>
           {/if}
           <button type="button" class="stop-btn" onclick={() => stopAutomation(p)}>Stop automating</button>
         {/if}
@@ -547,7 +568,7 @@
               onclick={() => openAutomation(param)} onkeydown={(e) => { if (e.key === 'Enter') openAutomation(param); }}>
               <input type="range" min={param.min ?? 0} max={param.max ?? (param.type === 'hue' ? 255 : 1)} step="any"
                 value={liveValues[param.name] ?? cfg.min} disabled />
-              <span class="auto-tag">{isAudioShape(cfg.shape) ? '🎵' : '🔄'} {SHAPES[cfg.shape] ?? '?'} · {(+cfg.min).toFixed(1)}–{(+cfg.max).toFixed(1)} · {periodSuffix(cfg.shape, cfg.period)}</span>
+              <span class="auto-tag">{isAudioShape(cfg.shape) ? '🎵' : isMotionShape(cfg.shape) ? '📳' : '🔄'} {SHAPES[cfg.shape] ?? '?'} · {(+cfg.min).toFixed(1)}–{(+cfg.max).toFixed(1)} · {periodSuffix(cfg.shape, cfg.period)}</span>
             </div>
           {:else if param.type === 'float'}
             <div class="float-control">

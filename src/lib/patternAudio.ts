@@ -8,9 +8,12 @@
  * (the 🎵 shapes in native/Modulation.h: Volume … Beat ramp).
  */
 import type { SerializedPattern } from './patternSerializer';
-import { isAudioShape } from './stores/modulatorStore';
+import { isAudioShape, isMotionShape } from './stores/modulatorStore';
 
 export const AUDIO_MARK = '🎤';
+/** Patterns that react to the motion sensor (Motion / Sand / Fluid nodes, or motion automation). */
+export const MOTION_MARK = '📳';
+const MOTION_NODES = ['motion', 'sand', 'fluid'];
 
 /** Does a saved pattern (library, device, gallery) use audio input? */
 export function patternUsesAudio(p: SerializedPattern | null | undefined): boolean {
@@ -24,12 +27,25 @@ export function liveUsesAudio(nodeTypes: string[], modShapes: number[]): boolean
   return nodeTypes.includes('audio') || modShapes.some((s) => isAudioShape(s));
 }
 
-/** A name as displayed: "🎤 Name" for a pattern that uses audio, else the name. */
-export function withAudioMark(name: string, usesAudio: boolean): string {
-  return usesAudio ? `${AUDIO_MARK} ${name}` : name;
+/** Does a saved pattern react to motion? */
+export function patternUsesMotion(p: SerializedPattern | null | undefined): boolean {
+  if (!p || !Array.isArray(p.nodes)) return false;
+  return p.nodes.some((n) =>
+    MOTION_NODES.includes(n?.t) || (n?.m != null && Object.values(n.m).some((c) => c && isMotionShape(Number(c.s)))));
+}
+
+/** The same test on the editor's live state. */
+export function liveUsesMotion(nodeTypes: string[], modShapes: number[]): boolean {
+  return nodeTypes.some((t) => MOTION_NODES.includes(t)) || modShapes.some((s) => isMotionShape(s));
+}
+
+/** A name as displayed: "🎤 Name" for a pattern that uses audio, "📳 Name" for motion, else the name. */
+export function withAudioMark(name: string, usesAudio: boolean, usesMotion = false): string {
+  const marks = (usesAudio ? AUDIO_MARK : '') + (usesMotion ? MOTION_MARK : '');
+  return marks ? `${marks} ${name}` : name;
 }
 
 /** A saved pattern's display name. */
 export function displayPatternName(p: SerializedPattern | null | undefined, fallback = 'Unnamed'): string {
-  return withAudioMark(p?.meta?.name || fallback, patternUsesAudio(p));
+  return withAudioMark(p?.meta?.name || fallback, patternUsesAudio(p), patternUsesMotion(p));
 }

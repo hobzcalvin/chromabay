@@ -30,6 +30,8 @@ std::vector<std::vector<OpModulator>> operatorModulators;
 int nextOperatorId = 1;
 // The preview starts on the simulated groove (see setAudioSource).
 static const bool g_audioDefaultSource = (Audio::g_source = Audio::SOURCE_SIMULATED, true);
+// Likewise motion: a simulated rocking display until the app feeds a real sensor.
+static const bool g_motionDefaultSource = (Motion::g_source = Motion::SOURCE_SIMULATED, true);
 
 extern "C" {
     // ========================================
@@ -101,6 +103,49 @@ extern "C" {
             case 3: return f.mid; case 4: return f.treble; case 5: return f.beat;
             case 6: return f.beatPhase; case 7: return f.bpm; case 8: return f.peakHz;
             default: return (index >= 16 && index < 16 + Audio::kBands) ? f.bands[index - 16] : 0.0f;
+        }
+    }
+
+    // ========================================
+    // MOTION INPUT (native/MotionInput.h)
+    // ========================================
+    // Source: 0 none (at rest, hanging upright), 1 live (the app pushes a phone's motion
+    // sensor below), 2 simulated (a rocking display with taps and shakes; the default).
+
+    EMSCRIPTEN_KEEPALIVE
+    void setMotionSource(int source) {
+        Motion::g_source = (uint8_t)source;
+        if (source != Motion::SOURCE_SIMULATED) Motion::set(Motion::Features{});
+    }
+
+    static Motion::Processor& wasmMotion() {
+        static Motion::Processor* p = new Motion::Processor();
+        return *p;
+    }
+
+    // One sample, already in the pattern frame (x right, y DOWN, z toward the viewer):
+    // accelerometer in g (reads +1 g UP at rest), rotation rate in deg/s, dt in ms.
+    EMSCRIPTEN_KEEPALIVE
+    void pushMotionSample(float ax, float ay, float az, float rx, float ry, float rz, float dtMs) {
+        const float a[3] = { ax, ay, az }, g[3] = { rx, ry, rz };
+        Motion::Processor& p = wasmMotion();
+        p.push(a, g, dtMs * 0.001f);
+        if (Motion::g_source == Motion::SOURCE_LIVE) Motion::set(p.features());
+    }
+
+    // Read one feature for UI: 0 ax, 1 ay, 2 az, 3 dx, 4 dy, 5 dz, 6 angle, 7 motion, 8 spin,
+    // 9 tap, 10 rz, 11 taps, 12 shakes. Evaluates the simulation at tMs first.
+    EMSCRIPTEN_KEEPALIVE
+    float getMotionFeature(int index, uint32_t tMs) {
+        Motion::tick(tMs);
+        const Motion::Features& f = Motion::get();
+        switch (index) {
+            case 0: return f.ax; case 1: return f.ay; case 2: return f.az;
+            case 3: return f.dx; case 4: return f.dy; case 5: return f.dz;
+            case 6: return f.angle; case 7: return f.motion; case 8: return f.spin;
+            case 9: return f.tap; case 10: return f.rz;
+            case 11: return (float)f.taps; case 12: return (float)f.shakes;
+            default: return 0.0f;
         }
     }
 
@@ -372,6 +417,7 @@ extern "C" {
     ) {
         if (operatorId >= 0 && operatorId < (int)activeOperators.size() && activeOperators[operatorId]) {
             Audio::tick(timestampMs); // simulated audio follows the render clock
+            Motion::tick(timestampMs); // and so does simulated motion
             static std::vector<ParameterValue> emptyParams;
             auto& parameters = (operatorId < (int)operatorParameters.size()) ?
                 operatorParameters[operatorId] :

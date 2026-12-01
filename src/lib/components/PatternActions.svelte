@@ -19,7 +19,7 @@
   import AddNodeModal from './AddNodeModal.svelte';
   import { flowNodes } from '$lib/flowStore';
   import { modulators } from '$lib/stores/modulatorStore';
-  import { liveUsesAudio, withAudioMark } from '$lib/patternAudio';
+  import { liveUsesAudio, liveUsesMotion, withAudioMark } from '$lib/patternAudio';
   
   // Props for Add Node functionality (NODE_TYPES removed - using store instead)
   let { showAddNodeDropdown = $bindable(false), addNodeDropdownRef = $bindable(), handleAddNode } = $props();
@@ -72,9 +72,9 @@
     patternName = name;
   });
   // Shown with 🎤 while the pattern reacts to sound; follows edits as they happen.
-  const shownName = $derived(withAudioMark(patternName, liveUsesAudio(
-    $flowNodes.map((n) => String(n.data?.type ?? '')),
-    [...$modulators.values()].flatMap((m) => [...m.values()].map((c) => c.shape)))));
+  const liveTypes = $derived($flowNodes.map((n) => String(n.data?.type ?? '')));
+  const liveShapes = $derived([...$modulators.values()].flatMap((m) => [...m.values()].map((c) => c.shape)));
+  const shownName = $derived(withAudioMark(patternName, liveUsesAudio(liveTypes, liveShapes), liveUsesMotion(liveTypes, liveShapes)));
   
   // Close dropdown when clicking outside
   function handleOutsideClick(event: MouseEvent) {

@@ -80,6 +80,8 @@ const CHARACTERISTIC_UUID_DEVICE_INFO = "a0be83e7-8dc9-47f0-ab40-b19721d20ed1";
 const CHARACTERISTIC_UUID_DIAGNOSTICS = "a0be83ff-8dc9-47f0-ab40-b19721d20ed1"; // state + recent device events (feat>=7)
 const CHARACTERISTIC_UUID_COMM_CONFIG = "a0be83fa-8dc9-47f0-ab40-b19721d20ed1"; // device settings (feat>=2)
 const CHARACTERISTIC_UUID_AUDIO_CONFIG = "a0be83e3-8dc9-47f0-ab40-b19721d20ed1"; // mic settings + live levels (device info "audio":1)
+const CHARACTERISTIC_UUID_MOTION_CONFIG = "a0be83e2-8dc9-47f0-ab40-b19721d20ed1"; // motion sensor settings + live values (device info "motion":1)
+const CHARACTERISTIC_UUID_POWER_CONFIG = "a0be83e1-8dc9-47f0-ab40-b19721d20ed1"; // battery + status light (device info "power":1)
 const CHARACTERISTIC_UUID_OTA_CONTROL = "a0be83e8-8dc9-47f0-ab40-b19721d20ed1";
 const CHARACTERISTIC_UUID_OTA_DATA    = "a0be83e9-8dc9-47f0-ab40-b19721d20ed1";
 const CHARACTERISTIC_UUID_OTA_STATUS  = "a0be83ea-8dc9-47f0-ab40-b19721d20ed1";
@@ -133,6 +135,90 @@ export interface DeviceInfo {
   wled?: number;            // 1 = WLED's cfg.json is still on the device's filesystem (feat>=8; see wledMigration.ts)
   id?: string;              // factory eFuse MAC, 12 hex: the device_id its own Sentry events carry (feat>=7)
   audio?: number;           // 1 = audio reactivity: the AUDIO_CONFIG endpoint, audio automation and the Audio node
+  motion?: number;          // 1 = motion reactivity: MOTION_CONFIG, motion automation, Motion/Sand/Fluid nodes
+  power?: number;           // 1 = POWER_CONFIG: battery monitor + status light settings
+  board?: string;           // "cb-ctrl-a" = recognised as the ChromaBay controller board (rev A)
+  bat?: number;             // battery percent, when a battery monitor is set up
+  usb?: number;             // 1 = USB power present, 0 = on battery (boards that can tell)
+}
+
+// --- Motion sensor -------------------------------------------------------------------------
+// The sensor's six signed axes, as the firmware numbers them (native/MotionInput.h Axis).
+export const MOTION_AXES = ['+X', '−X', '+Y', '−Y', '+Z', '−Z'] as const;
+export interface MotionSettings {
+  en: number; sda: number; scl: number; addr: number;
+  ri: number; up: number;     // sensor axis pointing to the pattern's right / up
+  tap: number;                // tap sensitivity 0..100
+  tapbtn: number;             // 1 = taps act like button clicks
+  sim: number;                // 1 = simulated (no sensor)
+}
+/** A read: settings, status and the live values (pattern frame: x right, y down, z toward you). */
+export interface MotionStatus extends MotionSettings {
+  status: string; run: number; board: number; n: number; err: number; temp: number;
+  raw: [number, number, number];   // accelerometer in the SENSOR's frame (g)
+  ax: number; ay: number; az: number; // apparent gravity incl. shakes (g)
+  dx: number; dy: number; dz: number; // steady "down"
+  rx: number; ry: number; rz: number; // rotation rate (deg/s)
+  ang: number; mot: number; spin: number; tapv: number;
+  taps: number; dtaps: number; shakes: number; ff: number;
+}
+export type MotionSettingsPatch = Partial<MotionSettings>;
+
+export async function readMotionStatus(deviceId: string): Promise<MotionStatus | null> {
+  try {
+    const json = await readCharacteristic(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_MOTION_CONFIG);
+    return JSON.parse(json) as MotionStatus;
+  } catch (e) {
+    console.warn('[motion] MOTION_CONFIG unavailable:', e);
+    return null;
+  }
+}
+
+export async function writeMotionSettings(deviceId: string, patch: MotionSettingsPatch): Promise<void> {
+  const bytes = msgpackEncode(patch) as Uint8Array;
+  await writeCharacteristicBinary(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_MOTION_CONFIG,
+    new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+}
+
+// --- Battery + status light ----------------------------------------------------------------
+// Status light events (bitmask, firmware power.h LedEvent).
+export const STATUS_LED_EVENTS: { bit: number; label: string; help: string }[] = [
+  { bit: 1, label: 'Button presses', help: 'one blink per click, two for a double click' },
+  { bit: 2, label: 'Pattern changes', help: 'a soft pulse' },
+  { bit: 4, label: 'Commands from the app', help: 'a short, dim flicker' },
+  { bit: 8, label: 'Low battery', help: 'a double blink every 5 s' },
+  { bit: 16, label: 'Power on', help: 'one flash at startup' },
+  { bit: 32, label: 'Taps', help: 'a blink per tap on the device (motion sensor)' },
+];
+export interface PowerSettings {
+  bpin: number; bdiv: number; bcal: number; pg: number;
+  blow: number; boff: number; bsave: number;
+  sled: number; sledm: number; sledb: number;
+  maxma: number;              // current limit for the LEDs, mA (0 = off)
+  ledma: number;              // one LED at full white, mA
+}
+export interface PowerStatus extends PowerSettings {
+  board: number; v: number; pct: number; usb: number; cap: number; bri: number;
+  ma: number;                 // estimated LED current now (after limiting), mA
+  abl: number;                // the limiter's brightness cap (255 = not limiting)
+  state: string; note: string;
+}
+export type PowerSettingsPatch = Partial<PowerSettings> & { id?: number };
+
+export async function readPowerStatus(deviceId: string): Promise<PowerStatus | null> {
+  try {
+    const json = await readCharacteristic(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_POWER_CONFIG);
+    return JSON.parse(json) as PowerStatus;
+  } catch (e) {
+    console.warn('[power] POWER_CONFIG unavailable:', e);
+    return null;
+  }
+}
+
+export async function writePowerSettings(deviceId: string, patch: PowerSettingsPatch): Promise<void> {
+  const bytes = msgpackEncode(patch) as Uint8Array;
+  await writeCharacteristicBinary(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_POWER_CONFIG,
+    new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength));
 }
 
 // --- Audio input (microphone) ---------------------------------------------------------------
