@@ -15,6 +15,9 @@ too, but only so you can see what a pattern does while you edit it.
 | Analog, ES7243, ES8388 | | Not supported yet. Imported WLED settings for them are kept, with the mic off. |
 | No mic | **Simulated** | The same synthesized track the app's preview plays (below), for trying audio patterns on real LEDs without a mic. |
 
+On the ChromaBay controller board the built-in PDM mic (clock 38, data 39) is set up by itself
+until you change it ([MOTION_REACTIVITY.md](MOTION_REACTIVITY.md)).
+
 Set it up under **Devices → (device) → Audio**. Everything applies as you change it; there is
 no Save button (the device writes to flash once the changes stop, so dragging a slider doesn't
 wear it). The tab shows the input level with the noise floor marked, the volume, a beat light

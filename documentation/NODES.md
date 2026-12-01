@@ -20,6 +20,9 @@ a 1-row strip shows a slice through the middle.
 | **Pinwheel** (`pinwheel`) | N spinning arms, optional twist into a spiral | Spirals, radar sweeps, a rotating mask |
 | **Particles** (`particles`) | Fountain, fireworks, snow, or sparks, with gravity, life and trails | Motion that isn't a field |
 | **Audio** (`audio`) | The sound as an image: Level, Bass/Mid/Treble → R/G/B, Spectrum, Bars, Beat ([AUDIO_REACTIVITY.md](AUDIO_REACTIVITY.md)) | Blend → Multiply to drive any pattern from the music |
+| **Motion** (`motion`) | The motion sensor as an image: a rolling Ball, a Horizon gradient that stays level, Tilt → R/G/B, Shake, Tap ([MOTION_REACTIVITY.md](MOTION_REACTIVITY.md)) | Gradient Map the Horizon; Blend → Add the Ball onto anything |
+| **Sand** (`sand`) | Grains that pour the way the display is tipped, pile up, and fly when shaken | Rainbow layers, one color, confetti, glow-when-moving |
+| **Fluid** (`fluid`) | A liquid (FLIP simulation) that sloshes with the tilt and splashes when shaken | Water (foam where fast), rainbow, one color |
 
 ## Modifiers (one input)
 
@@ -47,6 +50,8 @@ a 1-row strip shows a slice through the middle.
 - **Mandala**: Perlin Noise → Kaleidoscope (8 segments, spin 0.05) → Color Adjust (contrast 1.6).
 - **Shape mask**: any pattern → Blend input 1, Shape → Blend input 2, mode Multiply.
 - **Color by band**: any pattern → Blend input 1, Audio (Bass/Mid/Treble → R/G/B) → input 2, mode Multiply.
+- **Sky that stays level**: Motion (Horizon) → Gradient Map (navy, orange, gold).
+- **Marble**: Plasma → Blend input 1, Motion (Ball) → input 2, mode Add.
 
 `src/lib/tests/operators.test.ts` renders every operator in the WASM engine at its defaults
 and checks that the editor's input count for it matches what it reads.

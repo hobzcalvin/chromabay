@@ -271,7 +271,7 @@ export const scenarios = [
       const h = await handles(S3);
       const run = h.run;
       const table = endpointTable();
-      check(table.length === 28, `ENDPOINTS has ${table.length} rows; this test (and the notes) expect 28 — update both if that changed on purpose`, run);
+      check(table.length === 30, `ENDPOINTS has ${table.length} rows; this test (and the notes) expect 30 — update both if that changed on purpose`, run);
       const ours = [...h.found.values()].filter((c) => c.service === SERVICE_UUID);
       const problems = [];
       for (const e of table) {
@@ -626,6 +626,56 @@ export const scenarios = [
   },
 
   {
+    name: 'motion-input',
+    what: 'MOTION_CONFIG / POWER_CONFIG on a board without the sensor: nothing assumed, a pin clash refused with a reason, the simulated sensor drives a Sand node (the pile slides back and forth along the strip), the current limiter engages; settings survive a reboot',
+    async run() {
+      const h = await handles(S3);
+      const M = need(h, 'MOTION_CONFIG').handle, W = need(h, 'POWER_CONFIG').handle, I = need(h, 'DEVICE_INFO').handle;
+      const B = need(h, 'BRIGHTNESS').handle, P = need(h, 'BUTTON_PIN').handle;
+      const T_SAND = 4.0, REBOOT = 8.6, RECONNECT = 12.5;
+      const sc = new Script().connect(CONNECT).mtu(3.05, 517)
+        .readLong(3.1, M).readLong(3.12, W).readLong(3.14, I)
+        .write(3.2, B, [200]).write(3.25, P, '17')
+        .write(3.4, M, msgpackEncode({ en: 1, sda: 17, scl: 18 })).readLong(3.7, M)
+        .write(3.8, M, msgpackEncode({ sim: 1, tap: 70 })).readLong(3.95, M);
+      pushPattern(sc, T_SAND, h, onePattern('EmuSand', 'sand', { amount: 0.5, colors: 1 }), false);
+      sc.write(7.6, W, msgpackEncode({ maxma: 100 })).readLong(8.2, W);
+      sc.reboot(REBOOT).connect(RECONNECT).mtu(RECONNECT + 0.05, 517).readLong(RECONNECT + 0.3, M).readLong(RECONNECT + 0.35, W);
+      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: RECONNECT + 0.8 });
+      checkHealthy(run, { expectedResets: 1 });
+
+      const m0 = json(run, oneRead(run, M, 3.1), 'motion config (fresh)');
+      check(m0.en === 0 && m0.board === 0 && m0.run === 0, () => `no sensor here, so motion should be off and the board not recognised: ${JSON.stringify(m0)}`, run);
+      const w0 = json(run, oneRead(run, W, 3.12), 'power config (fresh)');
+      check(w0.bpin === -1 && w0.sled === -1 && w0.maxma === 0, () => `no battery / status light / limit assumed off the board: ${JSON.stringify(w0)}`, run);
+      const info = json(run, oneRead(run, I, 3.14), 'device info');
+      check(info.motion === 1 && info.power === 1 && info.board === undefined, () => `device info: ${JSON.stringify(info)}`, run);
+
+      const clash = json(run, oneRead(run, M, 3.7), 'motion config (pin clash)');
+      check(clash.run === 0 && /GPIO 17 is used/.test(clash.status), () => `a sensor on the button's GPIO should be refused: ${JSON.stringify(clash)}`, run);
+      const sim = json(run, oneRead(run, M, 3.95), 'motion config (simulated)');
+      check(sim.run === 1 && sim.sim === 1 && sim.status === 'simulated' && sim.tap === 70, () => `simulated sensor: ${JSON.stringify(sim)}`, run);
+
+      // Sand on the 64-pixel strip: 32 grains (half of it), sliding with the simulated rocking.
+      // The emulated board shows the first 12 LEDs, so those fill up when the pile slides to
+      // that end and empty when it slides away.
+      const fr = framesIn(run, T_SAND + 0.6, 7.5);
+      check(fr.length >= 30, `only ${fr.length} LED frames while Sand ran`, run);
+      const lit = fr.map((f) => f.leds.filter((c) => c[0] + c[1] + c[2] > 0).length);
+      const ring = fr[0]?.leds.length ?? 0;
+      check(ring > 0 && Math.max(...lit) === ring && Math.min(...lit) <= 1,
+        () => `the pile should slide in and out of view with the rocking: lit counts ${lit.filter((_, i) => i % 40 === 0).join(' ')}`, run);
+      const lim = json(run, oneRead(run, W, 8.2), 'power config (100 mA limit)');
+      check(lim.maxma === 100 && lim.abl < 255 && lim.ma <= 100, () => `the current limiter should cap a 100 mA budget: ${JSON.stringify(lim)}`, run);
+
+      const m1 = json(run, oneRead(run, M, RECONNECT + 0.3), 'motion config after reboot');
+      check(m1.en === 1 && m1.sim === 1 && m1.run === 1 && m1.tap === 70, () => `motion settings after reboot: ${JSON.stringify(m1)}`, run);
+      const w1 = json(run, oneRead(run, W, RECONNECT + 0.35), 'power config after reboot');
+      check(w1.maxma === 100, () => `power settings after reboot: ${JSON.stringify(w1)}`, run);
+    },
+  },
+
+  {
     name: 'diagnostics',
     what: 'DIAGNOSTICS (for problem reports) returns the device\'s state and a timestamped ring of what it just did: connect, brightness received and applied, pattern received and shown; its id matches device info',
     async run() {
@@ -953,6 +1003,36 @@ export const scenarios = [
       fs.writeFileSync(path.join(OUT_DIR, 'audio.log'), r.stdout + r.stderr);
       const fails = r.stdout.split('\n').filter((l) => l.startsWith('FAIL'));
       check(r.status === 0, `audio_test failed (${fails.length} checks):\n${fails.join('\n') || r.stdout.slice(-2000)}`);
+    },
+  },
+
+  {
+    name: 'motion',
+    what: 'host unit test of motion reactivity: mount, processor, simulation, motion shapes, Sand / Fluid / Motion nodes (esp32/test/motion_test.cpp)',
+    async run() {
+      fs.mkdirSync(OUT_DIR, { recursive: true });
+      const exe = path.join(OUT_DIR, 'motion_test');
+      const cc = spawnSync(process.env.CXX || 'c++', ['-std=c++17', '-O1', '-Wall', '-DESP32_BUILD', '-I' + path.join(ROOT, 'esp32/test/host'),
+        path.join(ROOT, 'esp32/test/motion_test.cpp'), '-o', exe], { encoding: 'utf8' });
+      check(cc.status === 0, `motion_test.cpp did not compile:\n${cc.stderr}`);
+      const r = spawnSync(exe, { encoding: 'utf8' });
+      fs.writeFileSync(path.join(OUT_DIR, 'motion.log'), r.stdout + r.stderr);
+      const fails = r.stdout.split('\n').filter((l) => l.startsWith('FAIL'));
+      check(r.status === 0, `motion_test failed (${fails.length} checks):\n${fails.join('\n') || r.stdout.slice(-2000)}`);
+    },
+  },
+  {
+    name: 'sk9822-hd',
+    what: 'host unit test of the SK9822 per-pixel 5-bit current level split (esp32/test/sk9822_hd_test.cpp)',
+    async run() {
+      fs.mkdirSync(OUT_DIR, { recursive: true });
+      const exe = path.join(OUT_DIR, 'sk9822_hd_test');
+      const cc = spawnSync(process.env.CXX || 'c++', ['-std=c++17', '-O1', '-Wall', path.join(ROOT, 'esp32/test/sk9822_hd_test.cpp'), '-o', exe], { encoding: 'utf8' });
+      check(cc.status === 0, `sk9822_hd_test.cpp did not compile:\n${cc.stderr}`);
+      const r = spawnSync(exe, { encoding: 'utf8' });
+      fs.writeFileSync(path.join(OUT_DIR, 'sk9822-hd.log'), r.stdout + r.stderr);
+      const fails = r.stdout.split('\n').filter((l) => l.startsWith('FAIL'));
+      check(r.status === 0, `sk9822_hd_test failed (${fails.length} checks):\n${fails.join('\n') || r.stdout.slice(-2000)}`);
     },
   },
 ];
