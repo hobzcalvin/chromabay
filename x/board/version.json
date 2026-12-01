@@ -1,7 +1,7 @@
 {
-  "version": "1.2.19-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.19-board.zip",
-  "buildDate": "2026-12-01T18:38:30Z",
-  "commitHash": "3ca3fd5a4103909b46349cd0e0f2264960dc3026",
-  "commitMessage": "Empty battery at power-on: checked first thing (no 2 s wait), five 'charge me' blinks"
+  "version": "1.2.20-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.20-board.zip",
+  "buildDate": "2026-12-01T18:44:38Z",
+  "commitHash": "a80f5512591cf2820cff4fc9f492a4a81d4433c7",
+  "commitMessage": "Battery gauge: load compensation, with a 3.3 V raw floor"
 }
