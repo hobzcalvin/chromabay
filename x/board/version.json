@@ -1,7 +1,7 @@
 {
-  "version": "1.2.23-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.23-board.zip",
-  "buildDate": "2026-12-01T21:48:01Z",
-  "commitHash": "e168429cf3f1420b9cf1e273fcde8cb5aa09ca6b",
-  "commitMessage": "Low battery lowers the brightness setting itself, with a notice and Back to N in the app"
+  "version": "1.2.24-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.24-board.zip",
+  "buildDate": "2026-12-01T22:21:34Z",
+  "commitHash": "233d4f7ce88a1dab33ba3a5451abf5d480712fa6",
+  "commitMessage": "Battery saver: near-dark warning over the last two percent (the cell's knee makes them go fast)"
 }
