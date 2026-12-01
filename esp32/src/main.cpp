@@ -1654,7 +1654,7 @@ static void loadButtonPin() {
             s.trim();
             if (s.length() > 0) {
                 int p = s.toInt();
-                if (p >= 0 && p <= 39) buttonPin = p;
+                if (p >= 0 && GPIO_IS_VALID_GPIO(p)) buttonPin = p;
             }
         }
     }
@@ -1760,7 +1760,7 @@ static void onButtonPinWrite(const uint8_t* data, size_t len, Endpoints::Link& l
         String s = String(value.c_str());
         s.trim();
         int p = s.length() > 0 ? s.toInt() : -1;
-        pendingButtonPin = (p >= 0 && p <= 39) ? p : -1;
+        pendingButtonPin = (p >= 0 && GPIO_IS_VALID_GPIO(p)) ? p : -1;
         buttonPinPending = true;
     }
 

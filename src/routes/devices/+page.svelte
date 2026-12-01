@@ -557,7 +557,7 @@
   // button pin; put them in the form fields so the one Save Configuration writes them too.
   function applyWledExtras(deviceId: string, r: { name?: string; buttonPin?: number }) {
     if (r.name) renameValue[deviceId] = r.name.slice(0, 31);
-    if (r.buttonPin !== undefined && r.buttonPin >= 0 && r.buttonPin <= 39) buttonPinValue[deviceId] = String(r.buttonPin);
+    if (r.buttonPin !== undefined && r.buttonPin >= 0 && r.buttonPin <= 48) buttonPinValue[deviceId] = String(r.buttonPin);
   }
 
   // (Pattern advancement on a device's button double-click is handled on the device
@@ -574,8 +574,8 @@
     // --- Validate ---
     const rawPin = (buttonPinValue[deviceId] ?? settings.buttonPin ?? '').toString().trim();
     const pin = rawPin === '' ? null : parseInt(rawPin, 10);
-    if (pin != null && (isNaN(pin) || pin < 0 || pin > 39)) {
-      statusMessage = 'Button pin must be 0–39 (or blank for none)';
+    if (pin != null && (isNaN(pin) || pin < 0 || pin > 48)) {
+      statusMessage = 'Button pin must be 0–48 (or blank for none)';
       return;
     }
     const name = (renameValue[deviceId] ?? settings.deviceInfo?.name ?? '').trim();

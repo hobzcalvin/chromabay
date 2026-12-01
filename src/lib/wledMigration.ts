@@ -66,7 +66,7 @@ export async function migrateFromWledIfNeeded(deviceId: string, info?: DeviceInf
 export async function applyWledImport(deviceId: string, imp: WledImport, opts: { rename: boolean }): Promise<void> {
   await setLedConfiguration(deviceId, imp.config);
   if (opts.rename && imp.name) await setDeviceName(deviceId, imp.name.slice(0, 31)).catch((e) => console.warn('[WLED migration] name:', e));
-  if (imp.buttonPin !== undefined && imp.buttonPin >= 0 && imp.buttonPin <= 39) {
+  if (imp.buttonPin !== undefined && imp.buttonPin >= 0 && imp.buttonPin <= 48) {
     await setButtonPin(deviceId, imp.buttonPin).catch((e) => console.warn('[WLED migration] button:', e));
   }
   if (imp.layout) await uploadStripLayout(deviceId, 0, imp.layout).catch((e) => console.warn('[WLED migration] layout:', e));

@@ -729,3 +729,10 @@ Fix on the next board spin:
     8 mm silkscreen gauge line along the board edge to hold the wire against. WAGO also makes a through-hole-reflow
     version of the same terminal (2060-1452/998-404), but its strip length is 6–7 mm, so label for whichever is
     fitted. Check whether its pins could share a hybrid footprint with the SMD 2060-452.
+11. **No-battery behaviour.** With no cell the BQ25606 cycles charge / terminate / recharge into the empty BAT
+    node, so the red charge LED flickers or blinks (harmless, but looks like a fault). U2 pin 9 (/CE) is hard-tied
+    to GND. Rev 2: put /CE on the freed GPIO36 (item 9) with a 100k pull-down to GND (charging stays enabled with
+    the switch off or the ESP asleep), so firmware can disable charging for USB-only installs (app setting, or
+    detect no cell from BAT_SENSE); with charging disabled STAT stays off and SYS still runs from VBUS. Add a
+    cuttable solder jumper in series with R34 ("CHG LED") for builds that never want the red LED. Rev 1 boards:
+    remove R34 to silence the red LED. Never short BAT to GND.
