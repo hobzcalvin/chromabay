@@ -1,7 +1,7 @@
 {
-  "version": "1.2.17-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.17-board.zip",
-  "buildDate": "2026-12-01T18:12:24Z",
-  "commitHash": "27c9eb4656b62e897054b9dda82e0ade02d9ea8e",
-  "commitMessage": "Battery saver never darkens a board it isn't sure is on battery; check the battery before LED power"
+  "version": "1.2.18-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.18-board.zip",
+  "buildDate": "2026-12-01T18:32:38Z",
+  "commitHash": "5eeaac00a62ba9fb3f146324b535d5c7f6c5b9f0",
+  "commitMessage": "Battery cutoff debounced; diagnostics say how the board last started and slept"
 }
