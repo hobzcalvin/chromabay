@@ -3601,14 +3601,15 @@ static Power::Settings gPowerSaved; // as saved (pins may be -1 at runtime when 
 
 static String powerJson() {
     const Power::Settings& s = gPowerSaved;
-    char b[220];
+    char b[320];
     String j = "{";
     snprintf(b, sizeof(b), "\"bpin\":%d,\"bdiv\":%u,\"bcal\":%d,\"pg\":%d,\"blow\":%u,\"boff\":%u,\"bsave\":%d,\"sled\":%d,\"sledm\":%u,\"sledb\":%u,",
              s.batPin, s.divMilli, s.calMv, s.pgPin, s.lowPct, s.offPct, s.saver ? 1 : 0, s.ledPin, s.ledMask, s.ledBright);
     j += b;
-    snprintf(b, sizeof(b), "\"board\":%d,\"v\":%.3f,\"pct\":%.1f,\"usb\":%d,\"cap\":%u,\"bri\":%u,\"maxma\":%u,\"ledma\":%u,\"ma\":%u,\"abl\":%u,\"vraw\":%.3f,\"bres\":%u,",
+    snprintf(b, sizeof(b), "\"board\":%d,\"v\":%.3f,\"pct\":%.1f,\"usb\":%d,\"cap\":%u,\"bri\":%u,\"maxma\":%u,\"ledma\":%u,\"ma\":%u,\"abl\":%u,\"vraw\":%.3f,\"bres\":%u,\"bresm\":%u,\"bresn\":%u,",
              gBoardDetected ? 1 : 0, (double)Power::g_volts, (double)Power::g_pct, Power::g_usb, Power::g_cap,
-             ledMgr.getOutputBrightness(), s.maxMa, s.ledMa, Power::g_estMa, Power::g_ablCap, (double)Power::g_vraw, s.resMilli);
+             ledMgr.getOutputBrightness(), s.maxMa, s.ledMa, Power::g_estMa, Power::g_ablCap, (double)Power::g_vraw, s.resMilli,
+             (unsigned)lroundf(Power::resistance() * 1000.0f), (unsigned)Power::g_resSamples);
     j += b;
     j += "\"state\":\"" + String(Power::stateText()) + "\",";
     j += "\"note\":\"" + String(gPowerNote) + "\"}";
