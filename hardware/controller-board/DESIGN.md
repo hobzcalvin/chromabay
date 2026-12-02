@@ -736,3 +736,35 @@ Fix on the next board spin:
     off, and SYS still runs from VBUS. Pure hardware, so it holds with the power switch off (the ESP32 is
     unpowered then, so firmware can't do this). Silkscreen: "NO BATT: cut". Re-bridge it before fitting a battery,
     or the cell never charges. Rev 1 boards: remove R34 to silence the red LED. Never short BAT to GND.
+
+---
+
+## Printing the cases
+
+`python3 case/case.py` writes `case/print/<variant>.3mf` (bottom floor-down and lid roof-down, already laid out).
+Open one in PrusaSlicer, pick your printer profile, slice. No supports.
+
+- **Material:** PETG for real use (it sits on a Li-ion cell and a 5 V boost that gets warm; PLA softens around 55 °C).
+  PLA is fine for fit tests.
+- **Settings:** 0.2 mm layers (0.15 mm for a nicer roof logo), 3 perimeters, 15–20 % infill, no supports, no brim.
+- **Screws:** 2 × M2 per case, through the lid into the bottom bosses (1.6 mm pilot, self-tapping or machine screws
+  both bite in PETG/PLA): external M2×8, slim M2×12, thick M2×16, 18650 / brick M2×25.
+- **Board:** snap off the JLC break-off rail; the case is sized for the bare 36 × 66 mm board plus the antenna overhang.
+- **Print `external` first** as a fit check (fastest): USB-C, button, switch, LED slot, WAGO window and release slot.
+- **Pouch builds (slim / thick):** the pouch sits 0.4 mm under the board. Trim every through-hole lead and solder
+  joint on the underside flush and put a layer of Kapton tape over the underside before fitting the cell.
+
+**Batteries** (all 1S Li-ion / LiPo with a built-in protection board (PCM) and a JST-PH 2.0 2-pin plug; check
+polarity: + toward the antenna end):
+
+| Case | Cell to order | Max size incl. PCM | Typical capacity |
+|---|---|---|---|
+| external | any 1S pack | — | any |
+| slim | 603450 LiPo pouch | 6.2 × 35 × 55 mm | 1000–1200 mAh |
+| thick | 103450 LiPo pouch | 10.2 × 35 × 55 mm | 1800–2000 mAh |
+| 18650 | 1S1P 18650 pack with leads | Ø 18.6, 70 mm long | 3000–3500 mAh |
+| brick | 1S2P 18650 pack (2 cells in parallel, side by side) | 18.8 × 37.4 × 70 mm | 6000–7000 mAh |
+
+Current: at full LED power the boost pulls up to ~5 A from the cell. Pouch PCMs usually trip at 2–3 A, so cap LED
+power in firmware for the pouch builds (about 5 W for slim, 8 W for thick). For the 18650 builds use high-drain cells
+(e.g. Molicel P28A, Samsung 30Q, LG HG2) with a PCM rated 6 A or more.

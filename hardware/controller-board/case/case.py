@@ -12,7 +12,9 @@ Every variant has the OUT1 push-in window (wires go in from outside) and the but
 mic openings on the business end. The board's end tab is flush with the case face, so the button
 and switch stick out past it with no extra parts.
 
-Writes case/out/<variant>-bottom.stl, <variant>-lid.stl and <variant>-cell.stl (placeholder cell).
+Writes case/out/<variant>-bottom.stl, <variant>-lid.stl and <variant>-cell.stl (assembled position, for
+viewing), and case/print/<variant>.3mf: bottom floor-down and lid roof-down, ready to slice. Each run
+also checks that the battery placeholder clears the case and picks the M2 screw length.
 Built in board coordinates (x across, y along with 0 = business end, z up from the board's
 underside) and mirrored to a right-handed frame on export (y_model = -y_board).
 """
@@ -26,6 +28,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
 import outline  # noqa: E402
 
 OUT = os.path.join(HERE, "out")
+PRINT = os.path.join(HERE, "print")      # print-ready 3MF per variant (bottom floor-down, lid roof-down)
 
 # ---------------------------------------------------------------- general
 PCB_T = 1.6
@@ -39,14 +42,16 @@ TOP = PCB_T
 CYL_D, CYL_L, PCM_T = 18.6, 65.0, 3.0   # 18650 cell, and the protection board at its nose end
 VARIANTS = {
     "external": dict(bay=1.0, cell=None),
-    "slim": dict(bay=6.6, cell=(34.0, 46.0, 6.0)),     # 603450-class pouch, ~1.1 Ah
-    "thick": dict(bay=10.6, cell=(34.0, 46.0, 10.0)),  # 103450-class pouch, ~2 Ah
+    "slim": dict(bay=6.6, cell=(34.0, 50.0, 6.0)),     # 603450 pouch: 6 x 34 x 50 mm, ~1.1 Ah
+    "thick": dict(bay=10.6, cell=(34.0, 50.0, 10.0)),  # 103450 pouch: 10 x 34 x 50 mm, ~2 Ah
     # 18650 cells lie lengthwise, centred, under the board, with the same outline as every other
     # variant. Two side by side would need ~68 mm of full 37 mm width, but the tapered nose leaves
     # only ~58 mm, so the 2-cell pack is stacked instead.
     "18650": dict(bay=CYL_D + 2.2, cell=None, cyl=1),          # 1 cell, ~3.4 Ah
     "brick": dict(bay=2 * CYL_D + 2.4, cell=None, cyl=2),      # 2 cells stacked (1S2P), ~6.8 Ah
 }
+BOSS_R = 2.6            # screw boss radius (M2 pilot 1.6 mm in the bottom, 2.4 clearance + head counterbore in the lid)
+LIP_H = 1.6             # depth of the board lip
 CELL_Y0 = 11.0          # the strip under the nose stays solid (mic channel)
 
 # ---------------------------------------------------------------- features (match gen_pcb.py)
@@ -67,6 +72,37 @@ WAGO_WINDOW = (14.1, 55.5, 4.8)   # y0, y1, height above the PCB top
 WAGO_SLOT = (26.6, 14.5, 30.0, 30.0)  # lid slot over the WAGO release buttons (x 27.2..29.4 on the board)
 
 
+def write_3mf(path, parts):
+    """Minimal 3MF: one mesh object per part, placed on the bed (z min = 0), each part separate in the slicer."""
+    import zipfile
+    objs, items = [], []
+    x_off = 0.0
+    for i, (pname, wp) in enumerate(parts, 1):
+        shape = wp.val() if hasattr(wp, "val") else wp
+        verts, tris = shape.tessellate(0.03, 0.2)
+        bb = shape.BoundingBox()
+        dx, dy, dz = -bb.xmin + x_off, -bb.ymin, -bb.zmin
+        x_off += bb.xlen + 8
+        v = "".join(f'<vertex x="{p.x + dx:.4f}" y="{p.y + dy:.4f}" z="{p.z + dz:.4f}"/>' for p in verts)
+        t = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in tris)
+        objs.append(f'<object id="{i}" name="{pname}" type="model"><mesh><vertices>{v}</vertices>'
+                    f'<triangles>{t}</triangles></mesh></object>')
+        items.append(f'<item objectid="{i}"/>')
+    model = ('<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" '
+             'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+             f'<resources>{"".join(objs)}</resources><build>{"".join(items)}</build></model>')
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.'
+                   'openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/'
+                   'vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/'
+                   'vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>')
+        z.writestr("_rels/.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.'
+                   'openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" '
+                   'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')
+        z.writestr("3D/3dmodel.model", model)
+
+
 def prism(pts, z0, z1, offset=0.0):
     wp = cq.Workplane("XY").workplane(offset=z0).polyline(pts).close()
     if offset:
@@ -80,9 +116,24 @@ def build(name, bay, cell, cyl=0):
     case_pts = outline.points(notch=False, far_extend=ANT_OVERHANG, tab=False)
     body = prism(case_pts, z0, z1, GAP + WALL)
     body = body.cut(prism(case_pts, z0 + FLOOR, z1 - ROOF, GAP))
-    # 1.2 mm ledge the board rests on, open under the battery notch so the lead can drop through
+    # 1.2 mm lip the board rests on, open under the battery notch so the lead can drop through.
+    # Only LIP_H deep, with a 45 deg underside so it prints without supports; below it the bay is the
+    # full inner width (a full-depth ring here narrowed the bay to 33.6 mm, too tight for 34 mm pouches).
     board_pts = outline.points(notch=False, tab=False)
-    ledge = prism(board_pts, -bay, 0, GAP).cut(prism(board_pts, -bay - 1, 1, -1.2))
+    lip_h = min(LIP_H, bay)
+    ledge = prism(board_pts, -lip_h, 0, GAP).cut(prism(board_pts, -lip_h - 1, 1, -1.2))
+    if bay > LIP_H + 0.1:
+        ch = min(1.5, bay - LIP_H)
+        cone = (cq.Workplane("XY").workplane(offset=-LIP_H - ch).polyline(board_pts).close()
+                .offset2D(GAP, "arc").extrude(ch, taper=45))
+        ledge = ledge.union(prism(board_pts, -LIP_H - ch, -LIP_H, GAP).cut(cone))
+    if cyl:    # the cells run past the board's far edge, under the far lip: no chamfer over them there
+        ledge = ledge.cut(cq.Workplane("XY").box(CYL_D + 1.0, 12, bay + 1, centered=False)
+                          .translate((outline.W / 2 - (CYL_D + 1.0) / 2, outline.H - 6, -bay - 1 - LIP_H)))
+    if cell:   # pouch builds: the 34 mm pouch runs within 1 mm of the board edge, so no side lip along it;
+        #        the board rests on the nose block and the far-end lip instead
+        ledge = ledge.cut(cq.Workplane("XY").box(80, cell[1] + 1.0, bay + 2, centered=False)
+                          .translate((-20, CELL_Y0 - 0.5, -bay - 1)))
     nx0, ny0, nx1, ny1 = outline.NOTCH
     ledge = ledge.cut(cq.Workplane("XY").box(nx1 + GAP + 1, ny1 - ny0, bay + 2, centered=False)
                       .translate((-GAP - 1, ny0, -bay - 1)))
@@ -119,7 +170,7 @@ def build(name, bay, cell, cyl=0):
     # two M2 screw bosses past the antenna end
     for bx in (2.6, outline.W - 2.6):
         by = outline.H + ANT_OVERHANG - 2.4
-        body = body.union(cq.Workplane("XY").circle(1.9).extrude(z1 - ROOF - z0 - FLOOR)
+        body = body.union(cq.Workplane("XY").circle(BOSS_R).extrude(z1 - ROOF - z0 - FLOOR)
                           .translate((bx, by, z0 + FLOOR)))
         body = body.cut(cq.Workplane("XY").circle(0.8).extrude(z1 - z0 + 2).translate((bx, by, z0 - 1)))
 
@@ -129,9 +180,14 @@ def build(name, bay, cell, cyl=0):
     lid = body.intersect(cq.Workplane("XY").box(big, big, big, centered=(True, True, False))
                          .translate((0, 0, TOP)))
     bottom, lid = bottom.mirror("XZ"), lid.mirror("XZ")
-    lid = lid.union(cq.Workplane("XY").workplane(offset=z1).center(outline.W / 2 - 3, -outline.H * 0.62)
-                    .transformed(rotate=(0, 0, 180))
-                    .text("ChromaBay", 4.0, 0.4, combine=False, halign="center", valign="center"))
+    # logo engraved (not raised): the lid prints roof-down, so the roof must be flat
+    lid = lid.cut(cq.Workplane("XY").workplane(offset=z1 - 0.4).center(outline.W / 2 - 3, -outline.H * 0.62)
+                  .transformed(rotate=(0, 0, 180))
+                  .text("ChromaBay", 4.0, 1.0, combine=False, halign="center", valign="center"))
+    for bx in (2.6, outline.W - 2.6):
+        by = -(outline.H + ANT_OVERHANG - 2.4)          # mirrored frame
+        lid = lid.cut(cq.Workplane("XY").circle(1.2).extrude(z1 - TOP + 2).translate((bx, by, TOP - 1)))
+        lid = lid.cut(cq.Workplane("XY").circle(2.1).extrude(2).translate((bx, by, z1 - 1.4)))
     os.makedirs(OUT, exist_ok=True)
     cq.exporters.export(bottom, os.path.join(OUT, f"{name}-bottom.stl"), tolerance=0.05)
     cq.exporters.export(lid, os.path.join(OUT, f"{name}-lid.stl"), tolerance=0.05)
@@ -154,7 +210,20 @@ def build(name, bay, cell, cyl=0):
              .translate(((outline.W - cw) / 2, -CELL_Y0 - cl, -0.4 - ch)).edges("|Y").fillet(1.0))
         cq.exporters.export(c, os.path.join(OUT, f"{name}-cell.stl"), tolerance=0.05)
     bb = body.val().BoundingBox()
-    print(f"{name:10} outer {bb.xlen:.1f} x {bb.ylen:.1f} x {bb.zlen:.1f} mm")
+    # screw: through the lid under the counterbore, into the bottom boss, tip short of the floor
+    reach = (z1 - 1.4 - TOP) + (TOP - z0) - 0.4
+    screw = max(L for L in (6, 8, 10, 12, 16, 20, 25) if L <= reach)
+    write_3mf(os.path.join(PRINT, f"{name}.3mf"), [
+        ("bottom", bottom),
+        ("lid", lid.rotate((0, 0, 0), (1, 0, 0), 180).translate((outline.W + 2 * (GAP + WALL) + 6, 0, 0))),
+    ])
+    if cell or cyl:
+        cav = bottom.intersect(cells.mirror("XZ") if cyl else c)
+        hit = cav.val().Volume() if cav.vals() else 0.0
+        fit = "cell fits" if hit < 0.01 else f"CELL COLLIDES ({hit:.1f} mm3)"
+    else:
+        fit = ""
+    print(f"{name:10} outer {bb.xlen:.1f} x {bb.ylen:.1f} x {bb.zlen:.1f} mm, 2 x M2x{screw}  {fit}")
 
 
 if __name__ == "__main__":
