@@ -736,6 +736,38 @@ Fix on the next board spin:
     off, and SYS still runs from VBUS. Pure hardware, so it holds with the power switch off (the ESP32 is
     unpowered then, so firmware can't do this). Silkscreen: "NO BATT: cut". Re-bridge it before fitting a battery,
     or the cell never charges. Rev 1 boards: remove R34 to silence the red LED. Never short BAT to GND.
+12. **Move the user button to a GPIO that can wake the chip.** GPIO42 is not an RTC GPIO (on the S3 only
+    GPIO0–21 are), so the button can't wake the board from deep sleep. The firmware already deep-sleeps at a
+    critically low battery, waking only on USB power (/PG, GPIO12). A button on an RTC pin could
+    also wake it, and would allow a real "off" (deep sleep) from a long press without the slide switch. Use
+    **GPIO11** (unused on rev 1, RTC-capable, not a strapping pin; it's on the user header, so relabel that hole). Avoid
+    GPIO0/3/45/46 (strapping). Add an external 10k pull-up to 3V3 so the wake level doesn't depend on the RTC
+    pull-up staying configured in sleep, and update the back-silk label ("BTN 11"). Firmware: the button default
+    is 42 for rev 1, so rev 2 needs to be told apart. For example, add a board-rev strap (a resistor to GND on a
+    spare pin, read at boot), or check for the pull-up on GPIO11.
+13. **Charge-current guide on the silkscreen; keep 0.45 A as the default.** The charger can't tell how big the
+    cell is, so the default (both jumpers open, 0.45 A) must suit the smallest cell anyone fits: a salvaged
+    ~650 mAh vape cell is already at ~0.7C (most cells: 0.5C standard, 1C max). Big packs are where it's slow:
+    the 1S2P 18650 brick (6–7 Ah) takes 13+ h at 0.45 A. Print a small table beside JP1/JP2 (back side if needed):
+    **"< 1 Ah: open · 1–3 Ah: JP1 (0.9 A) · > 3 Ah: JP1+JP2 (1.9 A)"** (JP2 alone = 1.45 A). Cells under ~450 mAh
+    would want less than 0.45 A; if that matters, raise the base ICHG resistor (677 / R) and let the jumpers add.
+14. **Charger STAT to a GPIO, and keep the power switch a hard cut.** Rev A only drives the red LED from STAT,
+    so the firmware has to guess "charging / charged" from the voltage, and can't see a charge fault. Route STAT
+    to a GPIO as well: **GPIO1** (RTC-capable, not a strapping pin, and free now that USB-C CC sensing is dropped:
+    remove R3/R4 and the CC1/CC2_SENSE nets; R1/R2 5.1k stay). Connect it through a small Schottky, cathode at
+    STAT, with the GPIO's own pull-up: the LED's pull-up side can sit above 3.3 V, and the diode keeps that off
+    the pin. Firmware: "Charge status pin" (Power → Advanced) is already there, generic and off by default (low =
+    charging, ~1 Hz blinking = fault); the board defaults will set GPIO1 once rev 2 can be told apart (see 12).
+    Keep the slide switch cutting the ESP32 (LDO EN): ESP32 deep sleep would save nothing measurable over a hard
+    off (tens of µA either way, years on a small cell), and a hard off can't be undone by a firmware bug and is
+    the reset of last resort. Not an I2C-programmed charger for now: with the switch off nothing configures it,
+    and its built-in default (often 1–2 A) would overcharge-rate a small cell; the jumpers are safe unattended.
+15. **Check USB-C power sources beyond chargers.** Rev A charged from a MacBook's USB-C port and a USB-C power
+    adapter, but got no power at all from a Dell monitor's USB-C (laptop) cable, in either case with R1/R2 5.1k
+    on CC1/CC2 as the spec asks. Try a few monitors, docks and PD chargers in both plug orientations on rev 2. If
+    sources like that matter, a small PD sink controller (requesting 5 V) is the fix; otherwise note it in the
+    user guide. Also note there: the red charge LED can stay on while the LEDs run from a weak USB port (the
+    charger is held at the port's limit and never terminates); on a proper adapter it finishes.
 
 ---
 
