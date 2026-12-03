@@ -134,6 +134,12 @@ export interface DeviceInfo {
   heap?: number;
   wled?: number;            // 1 = WLED's cfg.json is still on the device's filesystem (feat>=8; see wledMigration.ts)
   id?: string;              // factory eFuse MAC, 12 hex: the device_id its own Sentry events carry (feat>=7)
+  // Content generations (feat>=9): bumped on every change to the LED config, the custom
+  // layouts and the pattern library, so a cached copy can be reused (deviceCache.ts).
+  gcfg?: number;
+  glay?: number;
+  glib?: number;
+  bri?: number;             // live global brightness (feat>=9) — not part of "config changed"
   audio?: number;           // 1 = audio reactivity: the AUDIO_CONFIG endpoint, audio automation and the Audio node
   motion?: number;          // 1 = motion reactivity: MOTION_CONFIG, motion automation, Motion/Sand/Fluid nodes
   power?: number;           // 1 = POWER_CONFIG: battery monitor + status light settings
