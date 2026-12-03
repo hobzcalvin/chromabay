@@ -22,6 +22,7 @@ a 1-row strip shows a slice through the middle.
 | **Audio** (`audio`) | The sound as an image: Level, Bass/Mid/Treble → R/G/B, Spectrum, Bars, Beat ([AUDIO_REACTIVITY.md](AUDIO_REACTIVITY.md)) | Blend → Multiply to drive any pattern from the music |
 | **Motion** (`motion`) | The motion sensor as an image: a rolling Ball, a Horizon gradient that stays level, Tilt → R/G/B, Shake, Tap ([MOTION_REACTIVITY.md](MOTION_REACTIVITY.md)) | Gradient Map the Horizon; Blend → Add the Ball onto anything |
 | **Sand** (`sand`) | Grains that pour the way the display is tipped, pile up, and fly when shaken | Rainbow layers, one color, confetti, glow-when-moving |
+| **G-Force** (`gforce`) | A g-meter: a dot pushed off center by acceleration (gravity removed), green → red with strength, optional trail and grid. In a car: speeding up → down, braking → up, turns → sideways | A car / bike dash display; Blend → Add over a dim background |
 | **Fluid** (`fluid`) | A liquid (FLIP simulation) that sloshes with the tilt and splashes when shaken | Water (foam where fast), rainbow, one color |
 
 ## Modifiers (one input)
@@ -52,6 +53,7 @@ a 1-row strip shows a slice through the middle.
 - **Color by band**: any pattern → Blend input 1, Audio (Bass/Mid/Treble → R/G/B) → input 2, mode Multiply.
 - **Sky that stays level**: Motion (Horizon) → Gradient Map (navy, orange, gold).
 - **Marble**: Plasma → Blend input 1, Motion (Ball) → input 2, mode Add.
+- **Car g-meter**: G-Force on its own (the G-Meter example), Full scale 0.5 g for everyday driving, 1 g for a track.
 
 `src/lib/tests/operators.test.ts` renders every operator in the WASM engine at its defaults
 and checks that the editor's input count for it matches what it reads.

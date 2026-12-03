@@ -60,8 +60,25 @@ Set up under **Devices → (device) → Motion**. It applies as you change it.
     32 × 32 cells keeps it incompressible), the technique behind the well-known LED fluid pendants.
     Water (foam where it's fast), rainbow, or one color.
   - **Motion**: the sensor as an image (Ball, Horizon, Tilt → R/G/B, Shake, Tap), like the Audio node.
+  - **G-Force**: a g-meter, made for a car. A dot sits in the middle and is pushed off it by
+    acceleration, like a ball in a shallow bowl: speeding up throws it **down** (toward you),
+    braking **up**, a turn to the **outside** of the curve. Distance from the middle is strength,
+    reaching the edge at **Full scale** (0.5 g: everyday hard braking is ~0.3–0.5 g; use 1 g for a
+    track). Green → yellow → red with strength, or one color; **Trail** leaves a fading tail,
+    **Grid** draws a dim center cross and the full-scale ring, **Smoothing** takes the road
+    buzz off.
+    - *Gravity is removed* by keeping a slow average of the reading as "level" (**Settle**, 20 s;
+      the first 2 s lock on quickly), so a held brake still reads as braking, while a hill or the
+      mount's own tilt fades out over the settle time.
+    - *Any mount angle*: the push is turned as if the display were laid flat on its back, top edge
+      forward. Standing up on the dash facing you, tipped back, or lying flat all read the same.
+      **Turn** (degrees, clockwise) rotates the picture for a display facing another way (90 / 270
+      for one facing sideways); **Mirror** swaps left and right. A strip shows forward / back along
+      its length.
+    - The Motion tab's mount (which way is up / right) must be right, so "toward you" is the
+      display's front.
 - **Examples**: **Add motion example patterns** on the Motion tab adds Sand Pour, Rainbow Water,
-  Ocean in a Box, Level Horizon, Marble, Shake the Rainbow and Tap Flash. 📳 before a name marks a
+  Ocean in a Box, Level Horizon, Marble, Shake the Rainbow, G-Meter and Tap Flash. 📳 before a name marks a
   pattern that reacts to motion (as 🎤 does for audio).
 - **Preview**: the editor shows a 📳 button for motion patterns. The preview starts on the
   simulated display (rocking up to ~45°, a tap every 4 s, a shake every 12 s, deterministic so
@@ -140,7 +157,7 @@ bresm bresn dimfrom dimovr chg state note`. Device info reports `"power":1` and,
 
 - `esp32/test/motion_test.cpp` (the `motion` scenario of `esp32/test/emu/run.mjs`): the mount's
   24 rotations, the processor (upright / turned / flat, shakes, taps, spin, free fall), the
-  simulation, the motion shapes, and Sand / Fluid / Motion physics on 16 × 16, strips and large
+  simulation, the motion shapes, Sand / Fluid / Motion physics, and G-Force (upright, flat and tipped mounts, held braking, settling, Turn, strips) on 16 × 16, strips and large
   canvases.
 - Verified on a rev A board (ChromaBay_DA90): board recognised, sensor at 100 Hz with |a| = 1.008 g
   at rest, gyro offset learned to 0.0 °/s, mic capturing (PDM, slot A), battery 4.22 V on USB, all

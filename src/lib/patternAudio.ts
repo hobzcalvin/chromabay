@@ -13,7 +13,7 @@ import { isAudioShape, isMotionShape } from './stores/modulatorStore';
 export const AUDIO_MARK = '🎤';
 /** Patterns that react to the motion sensor (Motion / Sand / Fluid nodes, or motion automation). */
 export const MOTION_MARK = '📳';
-const MOTION_NODES = ['motion', 'sand', 'fluid'];
+const MOTION_NODES = ['motion', 'sand', 'fluid', 'gforce'];
 
 /** Does a saved pattern (library, device, gallery) use audio input? */
 export function patternUsesAudio(p: SerializedPattern | null | undefined): boolean {
