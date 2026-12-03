@@ -755,6 +755,78 @@ export const scenarios = [
   },
 
   {
+    name: 'apa102-spi',
+    what: 'APA102 strips use hardware SPI on the pins they are wired to, at the configured clock, with valid frames; a second 4-wire strip and one on pins that cannot drive an output fall back to bit-bang; the SPI clock setting survives a reboot',
+    async run() {
+      const h = await handles(S3);
+      const SET = need(h, 'LED_CONFIG_SET').handle, GET = need(h, 'LED_CONFIG_GET').handle;
+      const N = 40, DATA = 15, CLOCK = 16, KHZ = 4000;
+      const strip = (o) => ({ cs: 25, co: 0, rmt: 0, ort: 0, gm: 100, wp: 0xffffff, de: false, h: 1, ...o });
+      // Order matters: the unusable-pin strip (clock and data on one pin) comes first and must
+      // not take the SPI peripheral.
+      const cfg = { gb: 255, strips: [
+        strip({ pin: 21, clk: 21, num: 4, w: 4 }),                     // clock and data on one pin
+        strip({ pin: DATA, clk: CLOCK, num: N, w: N, khz: KHZ }),      // gets hardware SPI
+        strip({ pin: 17, clk: 18, num: 8, w: 8 }),                     // SPI already taken
+      ] };
+      const T_CFG = 3.6, REBOOT = 6.0, RECONNECT = 9.5;
+      const sc = new Script().connect(CONNECT).mtu(CONNECT + 0.05, 517).write(3.1, need(h, 'BRIGHTNESS').handle, [255]);
+      pushPattern(sc, 3.2, h, solid('EmuRed', 0), false);
+      sc.write(T_CFG, SET, msgpackEncode(cfg)).readLong(4.6, GET)
+        .reboot(REBOOT).connect(RECONNECT).mtu(RECONNECT + 0.05, 517).readLong(RECONNECT + 0.2, GET);
+      const run = await runEmu({ name: this.name, images: build(S3), ble: true, script: sc, seconds: RECONNECT + 0.8,
+                                 env: { ESP32SIM_SPI_LOG: '1' } });
+      checkHealthy(run, { expectedResets: 1 });
+
+      // What the device says about each strip, before and after the reboot.
+      for (const [t0, when] of [[4.6, 'after the save'], [RECONNECT, 'after the reboot']]) {
+        const got = msgpackDecode(oneRead(run, GET, t0, `LED config ${when}`));
+        const s = got.strips || [];
+        check(s.length === 3, () => `${when}: ${s.length} strips read back: ${JSON.stringify(got)}`, run);
+        check(s[0].drv === 'bitbang' && s[1].drv === 'spi' && s[2].drv === 'bitbang',
+          () => `${when}: drivers ${s.map((x) => x.drv).join(', ')}; expected bitbang (bad pins), spi, bitbang (SPI taken)`, run);
+        check(s[1].khz === KHZ && s[0].khz === 0, () => `${when}: khz ${s.map((x) => x.khz).join(', ')}; expected 0, ${KHZ}, 0`, run);
+      }
+      check(run.has(`LED strip (data ${DATA}, clock ${CLOCK}): hardware SPI at ${KHZ} kHz`), 'no "hardware SPI" line for the SPI strip', run);
+      check(run.has('LED strip (data 21, clock 21): these pins can\'t carry hardware SPI; using bit-bang'), 'no fallback line for the unusable pins', run);
+      check(run.has('LED strip (data 17, clock 18): hardware SPI is taken by another 4-wire strip; using bit-bang'), 'no fallback line for the second strip', run);
+
+      // Every SPI transaction after the save went out on the strip's own pins, at its clock.
+      const tx = run.spi.filter((x) => x.t > T_CFG && x.t < REBOOT);
+      check(tx.length > 0, 'no SPI transactions after the LED config was saved', run);
+      const wrongPins = tx.filter((x) => x.sclk !== 1n << BigInt(CLOCK) || x.mosi !== 1n << BigInt(DATA));
+      check(!wrongPins.length, () => `SPI routed to sclk=0x${wrongPins[0].sclk.toString(16)} mosi=0x${wrongPins[0].mosi.toString(16)}; expected GPIO ${CLOCK}/${DATA}`, run);
+      const hz = (c) => (c >>> 31) ? 80e6 : 80e6 / ((((c >>> 18) & 0xf) + 1) * (((c >>> 12) & 0x3f) + 1));
+      const rates = [...new Set(tx.map((x) => hz(x.clock)))];
+      check(rates.length === 1 && Math.abs(rates[0] - KHZ * 1000) <= KHZ * 1000 * 0.05,
+        () => `SPI clock ${rates.map((r) => (r / 1e6).toFixed(3) + ' MHz').join(', ')}; expected ${KHZ / 1000} MHz`, run);
+
+      // Decode the APA102 stream: start frame (4 x 0x00), N pixels of [0xE0|level, B, G, R],
+      // then reset + end frames of zeros: at least N/2 more clock edges so the last pixel latches.
+      const stream = Buffer.concat(tx.map((x) => x.bytes));
+      const frames = [];
+      for (let i = 0; i + 4 + N * 4 <= stream.length; i++) {
+        if (stream.readUInt32BE(i) !== 0 || (stream[i + 4] & 0xe0) !== 0xe0) continue;
+        const px = [];
+        for (let k = 0; k < N; k++) {
+          const o = i + 4 + k * 4;
+          if ((stream[o] & 0xe0) !== 0xe0) break;
+          px.push({ level: stream[o] & 0x1f, rgb: [stream[o + 3], stream[o + 2], stream[o + 1]] });
+        }
+        if (px.length !== N) continue;
+        const tail = stream.subarray(i + 4 + N * 4, i + 4 + N * 4 + 4 + Math.ceil(N / 16));
+        frames.push({ px, tailOk: tail.length === 4 + Math.ceil(N / 16) && tail.every((b) => b === 0) });
+        i += 3 + N * 4;
+      }
+      check(frames.length >= 10, `only ${frames.length} whole APA102 frames of ${N} pixels on the wire (${stream.length} bytes)`, run);
+      check(frames.every((f) => f.tailOk), 'an APA102 frame was not followed by its reset + end frame', run);
+      const last = frames.at(-1).px;
+      const bad = last.findIndex((p) => p.level !== 31 || !(p.rgb[0] >= 200 && p.rgb[1] <= 8 && p.rgb[2] <= 8));
+      check(bad < 0, () => `pixel ${bad} of the last frame is level ${last[bad].level} rgb ${fmt(last[bad].rgb)}; expected full-level red (the pattern)`, run);
+    },
+  },
+
+  {
     name: 'esp32-boot',
     what: 'classic ESP32 boots through LittleFS, config, LEDs and the renderer to the NimBLE init (esp32sim has no classic BLE controller)',
     async run() {

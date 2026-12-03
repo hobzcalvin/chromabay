@@ -19,6 +19,7 @@ struct LedStripConfig {
     LedChipset chipset = LedChipset::NONE;
     uint8_t pin = 0;         // data pin (all chipsets)
     uint8_t clockPin = 0;    // clock pin — only used by 4-wire SPI chipsets (APA102/SK9822)
+    uint16_t spiKhz = 0;     // 4-wire hardware-SPI clock in kHz; 0 = the chipset's default
     uint16_t numLeds = 0;
     ColorOrderValue colorOrder = ColorOrderValue::CO_GRB; // Default to GRB
     uint8_t rmtChannel = 0; // ESP32 RMT channel (0-7 for NeoPixelBus default RMT method)
@@ -110,13 +111,31 @@ public:
         buildLut();
         _internalType = mapChipsetToInternalType(_config.chipset);
         if (_internalType != ITYPE_NONE && _config.numLeds > 0) {
-            // SK9822 prefers hardware SPI, but only one strip can own the SPI peripheral; a
-            // second SK9822 strip gets the same HD output over bit-bang instead.
-            // Unset pins (255) also stay on bit-bang: SPI.begin() would read 255 as -1 and pick
-            // the board's default SPI pins, driving a pin nobody configured.
-            if (_internalType == ITYPE_ESP32_SK9822_HD_SPI &&
-                (_config.clockPin == 255 || _config.pin == 255 || !LedWrapper::claimSpi()))
-                _internalType = ITYPE_ESP32_SK9822_HD_BITBANG;
+            // 4-wire strips (APA102, SK9822) use hardware SPI, routed by the GPIO matrix to
+            // whatever pins they're wired to. Only one strip can own the SPI peripheral, so a
+            // second 4-wire strip gets the same output over bit-bang instead. Pins that can't
+            // drive an output also stay on bit-bang (which won't light anything either, but
+            // keeps them away from SPI.begin(), which reads 255 as -1 and would pick the
+            // board's default SPI pins, driving a pin nobody configured).
+            if (_internalType == ITYPE_ESP32_APA102_SPI || _internalType == ITYPE_ESP32_SK9822_HD_SPI) {
+                const InternalLedType fallback = (_internalType == ITYPE_ESP32_APA102_SPI)
+                    ? ITYPE_ESP32_APA102_BGR : ITYPE_ESP32_SK9822_HD_BITBANG;
+                // (< GPIO_NUM_MAX first: the macro shifts 1ULL by the pin, and 255 is "unset".)
+                auto outPin = [](uint8_t p) { return p < GPIO_NUM_MAX && GPIO_IS_VALID_OUTPUT_GPIO(p); };
+                const bool pinsOk = _config.clockPin != _config.pin && outPin(_config.clockPin) && outPin(_config.pin);
+                if (!pinsOk) {
+                    _internalType = fallback;
+                    Serial.printf("LED strip (data %u, clock %u): these pins can't carry hardware SPI; using bit-bang\n",
+                                  (unsigned)_config.pin, (unsigned)_config.clockPin);
+                } else if (!LedWrapper::claimSpi()) {
+                    _internalType = fallback;
+                    Serial.printf("LED strip (data %u, clock %u): hardware SPI is taken by another 4-wire strip; using bit-bang\n",
+                                  (unsigned)_config.pin, (unsigned)_config.clockPin);
+                } else {
+                    Serial.printf("LED strip (data %u, clock %u): hardware SPI at %u kHz\n",
+                                  (unsigned)_config.pin, (unsigned)_config.clockPin, (unsigned)(spiHz() / 1000));
+                }
+            }
             // Note: RMT channel is passed to LedWrapper::create; clockPin is used only by
             // 4-wire SPI buses (APA102/SK9822) and ignored by the RMT ones.
             _busPtr = LedWrapper::create(_internalType, _config.pin, _config.numLeds, _config.rmtChannel, _config.clockPin);
@@ -161,7 +180,7 @@ public:
 
     void begin() {
         if (_busPtr && _internalType != ITYPE_NONE) {
-            LedWrapper::begin(_busPtr, _internalType, _config.pin, _config.clockPin);
+            LedWrapper::begin(_busPtr, _internalType, _config.pin, _config.clockPin, spiHz());
             // Apply initial brightness
             LedWrapper::setBrightness(_busPtr, _internalType, _brightness);
         }
@@ -268,6 +287,25 @@ public:
 
     const LedStripConfig& getConfig() const {
         return _config;
+    }
+
+    // The hardware-SPI clock this strip runs at (or would, on SPI): its "khz" setting, else the
+    // chipset's default.
+    uint32_t spiHz() const {
+        return spiClockHz(_config.spiKhz, _config.chipset == LedChipset::SK9822_SPI ? kSk9822SpiHz : kApa102SpiHz);
+    }
+
+    // How the strip is driven, for the app: "spi" (hardware SPI), "bitbang" (a 4-wire strip
+    // that couldn't get SPI), "rmt" (one-wire chipsets), "" (no bus).
+    const char* driverName() const {
+        switch (_internalType) {
+            case ITYPE_NONE: return "";
+            case ITYPE_ESP32_APA102_SPI:
+            case ITYPE_ESP32_SK9822_HD_SPI: return "spi";
+            case ITYPE_ESP32_APA102_BGR:
+            case ITYPE_ESP32_SK9822_HD_BITBANG: return "bitbang";
+            default: return "rmt";
+        }
     }
 
     bool isValid() const {
@@ -538,7 +576,7 @@ private:
             float tUs = (float)_measuredShowUs;
             if (tUs <= 0.0f) {
                 const float bits = (float)_config.numLeds * 32.0f + 64.0f + ((_config.numLeds + 15) / 16) * 8.0f;
-                const float bps = (_internalType == ITYPE_ESP32_SK9822_HD_SPI) ? (float)kSk9822SpiHz : 1000000.0f;
+                const float bps = (_internalType == ITYPE_ESP32_SK9822_HD_SPI) ? (float)spiHz() : 1000000.0f;
                 tUs = bits * 1000000.0f / bps;
             }
             uint32_t hw = (uint32_t)(1000000.0f / (tUs < 1.0f ? 1.0f : tUs));
@@ -595,7 +633,7 @@ private:
             case LedChipset::WS2805_RGBCW:   return ITYPE_ESP32_RMT_WS2805_RGBCW;
             case LedChipset::TM1914_RGB:     return ITYPE_ESP32_RMT_TM1914_RGB;
             case LedChipset::SM16825_RGBCW:  return ITYPE_ESP32_RMT_SM16825_RGBCW;
-            case LedChipset::APA102_SPI:     return ITYPE_ESP32_APA102_BGR;
+            case LedChipset::APA102_SPI:     return ITYPE_ESP32_APA102_SPI;    // falls back to bit-bang
             case LedChipset::SK9822_SPI:     return ITYPE_ESP32_SK9822_HD_SPI; // HD; falls back to bit-bang
             case LedChipset::NONE:
             default:                    return ITYPE_NONE;
@@ -728,6 +766,11 @@ public:
         if (stripIndex < _strips.size() && _strips[stripIndex]) {
             _strips[stripIndex]->setBrightness(brightness);
         }
+    }
+
+    // See LedBus::driverName(); "" for a strip index with no bus.
+    const char* stripDriver(size_t stripIndex) const {
+        return (stripIndex < _strips.size() && _strips[stripIndex]) ? _strips[stripIndex]->driverName() : "";
     }
 
     uint8_t getStripBrightness(uint8_t stripIndex) const {

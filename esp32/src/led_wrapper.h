@@ -49,18 +49,36 @@ using Esp32RmtTm1914RgbBus = NeoPixelBusLg<NeoRgbTm1914Feature, NeoEsp32RmtNTm19
 // NeoRgbwcSm16825eFeature expects Rgbww80Color(R,G,B,Ww,Cw) and outputs R,G,B,Ww,Cw
 using Esp32RmtSm16825RgbcwBus = NeoPixelBusLg<NeoRgbwcSm16825eFeature, NeoEsp32RmtNWs2812xMethod, NeoGammaNullMethod>;
 
-// 4-wire SPI APA102 / SK9822 (DotStar). Bit-bang two-wire method → works on any clock+data
-// GPIOs on esp32/s3/c3. Constructed with (count, clockPin, dataPin), not (count, pin, channel).
+// 4-wire APA102 / DotStar. Constructed with (count, clockPin, dataPin), not (count, pin, channel).
+// Hardware SPI first: the GPIO matrix routes the SPI peripheral to any two output pins, and it
+// clocks with an even duty cycle. The digitalWrite bit-bang (Esp32Apa102Bus) holds the clock
+// high for only ~100-200 ns per bit; every APA102 re-times the clock it passes on, so a pulse
+// that short shrinks along the chain until the far end of a long strip stops seeing data.
+// Bit-bang stays as the fallback for a second 4-wire strip (one SPI owner at a time).
 using Esp32Apa102Bus = NeoPixelBusLg<DotStarBgrFeature, DotStarMethod, NeoGammaNullMethod>;
+using Esp32Apa102SpiBus = NeoPixelBusLg<DotStarBgrFeature, DotStarSpiHzMethod, NeoGammaNullMethod>;
 
 // SK9822 with its per-pixel 5-bit current level (W of RgbwColor carries the level, 0..31; see
 // sk9822_hd.h). Plain NeoPixelBus, not Lg: brightness is folded into the level + PWM values by
-// LedBus, so there is no luminance stage here. Hardware SPI at 10 MHz (the SK9822 is rated to
-// 15 MHz), routed by the GPIO matrix to whatever pins the strip uses; Begin() takes the pins.
-// The bit-bang variant is the fallback for a second SK9822 strip (one SPI owner at a time).
-using Esp32Sk9822HdSpiBus = NeoPixelBus<DotStarLbgrFeature, DotStarSpi10MhzMethod>;
+// LedBus, so there is no luminance stage here. Hardware SPI, 10 MHz by default (the SK9822 is
+// rated to 15 MHz), routed by the GPIO matrix to whatever pins the strip uses; Begin() takes the
+// pins. The bit-bang variant is the fallback for a second 4-wire strip (one SPI owner at a time).
+using Esp32Sk9822HdSpiBus = NeoPixelBus<DotStarLbgrFeature, DotStarSpiHzMethod>;
 using Esp32Sk9822HdBitBangBus = NeoPixelBus<DotStarLbgrFeature, DotStarMethod>;
+
+// Hardware-SPI clock when the strip doesn't set one ("khz" = 0). APA102 gets 2 MHz: about what
+// the old bit-bang managed (so frame time is unchanged), but with a clean clock; long APA102
+// chains are known to lose the far end at high rates, and "khz" raises it where the strip copes.
 constexpr uint32_t kSk9822SpiHz = 10000000;
+constexpr uint32_t kApa102SpiHz = 2000000;
+// The range "khz" is clamped to. The GPIO matrix carries SPI to ~26 MHz; no LED needs more.
+constexpr uint32_t kSpiMinHz = 100000;
+constexpr uint32_t kSpiMaxHz = 20000000;
+inline uint32_t spiClockHz(uint16_t khz, uint32_t dflt) {
+    if (khz == 0) return dflt;
+    const uint32_t hz = (uint32_t)khz * 1000u;
+    return hz < kSpiMinHz ? kSpiMinHz : (hz > kSpiMaxHz ? kSpiMaxHz : hz);
+}
 
 
 // Helper for 16-bit color conversion
@@ -74,7 +92,7 @@ class LedWrapper {
 public:
     // The Arduino SPI peripheral is a single global: two strips sharing it would fight over
     // its pins, and destroying one (SPI.end()) would stop the other. So at most one strip owns
-    // it; LedBus asks before choosing ITYPE_ESP32_SK9822_HD_SPI and cleanup() hands it back.
+    // it; LedBus asks before choosing a hardware-SPI type and cleanup() hands it back.
     static bool claimSpi() {
         if (spiOwned()) return false;
         spiOwned() = true;
@@ -88,6 +106,7 @@ public:
 
         switch (busType) {
             case ITYPE_ESP32_APA102_BGR:        busPtr = new Esp32Apa102Bus(len, clockPin, pin); break; // (count, clock, data)
+            case ITYPE_ESP32_APA102_SPI:        busPtr = new Esp32Apa102SpiBus(len, clockPin, pin); break; // pins ignored; given to Begin()
             case ITYPE_ESP32_SK9822_HD_SPI:     busPtr = new Esp32Sk9822HdSpiBus(len, clockPin, pin); break; // pins ignored; given to Begin()
             case ITYPE_ESP32_SK9822_HD_BITBANG: busPtr = new Esp32Sk9822HdBitBangBus(len, clockPin, pin); break;
             case ITYPE_ESP32_RMT_WS2812_RGB:    busPtr = new Esp32RmtWs2812RgbBus(len, pin, busChannel); break;
@@ -109,12 +128,23 @@ public:
         return busPtr;
     }
 
-    // pin / clockPin are only used by the hardware-SPI bus, which takes its pins at Begin().
-    static void begin(void* busPtr, InternalLedType busType, uint8_t pin = 255, uint8_t clockPin = 255) {
+    // pin / clockPin / spiHz are only used by the hardware-SPI buses, which take their pins at Begin().
+    static void begin(void* busPtr, InternalLedType busType, uint8_t pin = 255, uint8_t clockPin = 255, uint32_t spiHz = 0) {
         if (!busPtr) return;
         switch (busType) {
             case ITYPE_ESP32_APA102_BGR:        static_cast<Esp32Apa102Bus*>(busPtr)->Begin(); break;
-            case ITYPE_ESP32_SK9822_HD_SPI:     static_cast<Esp32Sk9822HdSpiBus*>(busPtr)->Begin(clockPin, -1, pin, -1); break; // (sck, miso, mosi, ss)
+            case ITYPE_ESP32_APA102_SPI: {
+                auto* bus = static_cast<Esp32Apa102SpiBus*>(busPtr);
+                bus->SetMethodSettings(NeoSpiSettings(spiHz ? spiHz : kApa102SpiHz));
+                bus->Begin(clockPin, -1, pin, -1); // (sck, miso, mosi, ss)
+                break;
+            }
+            case ITYPE_ESP32_SK9822_HD_SPI: {
+                auto* bus = static_cast<Esp32Sk9822HdSpiBus*>(busPtr);
+                bus->SetMethodSettings(NeoSpiSettings(spiHz ? spiHz : kSk9822SpiHz));
+                bus->Begin(clockPin, -1, pin, -1); // (sck, miso, mosi, ss)
+                break;
+            }
             case ITYPE_ESP32_SK9822_HD_BITBANG: static_cast<Esp32Sk9822HdBitBangBus*>(busPtr)->Begin(); break;
             case ITYPE_ESP32_RMT_WS2812_RGB:    static_cast<Esp32RmtWs2812RgbBus*>(busPtr)->Begin(); break;
             case ITYPE_ESP32_RMT_SK6812_RGBW:   static_cast<Esp32RmtSk6812RgbwBus*>(busPtr)->Begin(); break;
@@ -146,6 +176,7 @@ public:
         if (!busPtr) return;
         switch (busType) {
             case ITYPE_ESP32_APA102_BGR:        static_cast<Esp32Apa102Bus*>(busPtr)->Show(consistent); break;
+            case ITYPE_ESP32_APA102_SPI:        static_cast<Esp32Apa102SpiBus*>(busPtr)->Show(consistent); break;
             case ITYPE_ESP32_SK9822_HD_SPI:     static_cast<Esp32Sk9822HdSpiBus*>(busPtr)->Show(consistent); break;
             case ITYPE_ESP32_SK9822_HD_BITBANG: static_cast<Esp32Sk9822HdBitBangBus*>(busPtr)->Show(consistent); break;
             case ITYPE_ESP32_RMT_WS2812_RGB:    static_cast<Esp32RmtWs2812RgbBus*>(busPtr)->Show(consistent); break;
@@ -170,6 +201,7 @@ public:
         if (!busPtr) return true; // No bus, so it "can show" (do nothing)
         switch (busType) {
             case ITYPE_ESP32_APA102_BGR:        return static_cast<Esp32Apa102Bus*>(busPtr)->CanShow();
+            case ITYPE_ESP32_APA102_SPI:        return static_cast<Esp32Apa102SpiBus*>(busPtr)->CanShow();
             case ITYPE_ESP32_SK9822_HD_SPI:     return static_cast<Esp32Sk9822HdSpiBus*>(busPtr)->CanShow();
             case ITYPE_ESP32_SK9822_HD_BITBANG: return static_cast<Esp32Sk9822HdBitBangBus*>(busPtr)->CanShow();
             case ITYPE_ESP32_RMT_WS2812_RGB:    return static_cast<Esp32RmtWs2812RgbBus*>(busPtr)->CanShow();
@@ -194,6 +226,7 @@ public:
         if (!busPtr) return;
         switch (busType) {
             case ITYPE_ESP32_APA102_BGR:        static_cast<Esp32Apa102Bus*>(busPtr)->SetLuminance(b); break;
+            case ITYPE_ESP32_APA102_SPI:        static_cast<Esp32Apa102SpiBus*>(busPtr)->SetLuminance(b); break;
             // SK9822 HD buses have no luminance stage: LedBus folds brightness into the level.
             case ITYPE_ESP32_SK9822_HD_SPI:
             case ITYPE_ESP32_SK9822_HD_BITBANG: break;
@@ -255,6 +288,9 @@ public:
         switch (busType) {
             case ITYPE_ESP32_APA102_BGR:
                 static_cast<Esp32Apa102Bus*>(busPtr)->SetPixelColor(pix, RgbColor(ordered_r, ordered_g, ordered_b));
+                break;
+            case ITYPE_ESP32_APA102_SPI:
+                static_cast<Esp32Apa102SpiBus*>(busPtr)->SetPixelColor(pix, RgbColor(ordered_r, ordered_g, ordered_b));
                 break;
             case ITYPE_ESP32_SK9822_HD_SPI:     // no level given: full current, like a plain APA102 write
             case ITYPE_ESP32_SK9822_HD_BITBANG:
@@ -332,6 +368,7 @@ public:
 
         switch (busType) {
             case ITYPE_ESP32_APA102_BGR:        rawColor = static_cast<Esp32Apa102Bus*>(busPtr)->GetPixelColor(pix); break;
+            case ITYPE_ESP32_APA102_SPI:        rawColor = static_cast<Esp32Apa102SpiBus*>(busPtr)->GetPixelColor(pix); break;
             case ITYPE_ESP32_SK9822_HD_SPI:     rawColor = static_cast<Esp32Sk9822HdSpiBus*>(busPtr)->GetPixelColor(pix); rawColor.W = 0; break; // W is the level
             case ITYPE_ESP32_SK9822_HD_BITBANG: rawColor = static_cast<Esp32Sk9822HdBitBangBus*>(busPtr)->GetPixelColor(pix); rawColor.W = 0; break;
             case ITYPE_ESP32_RMT_WS2812_RGB:    rawColor = static_cast<Esp32RmtWs2812RgbBus*>(busPtr)->GetPixelColor(pix); break;
@@ -382,6 +419,7 @@ public:
         if (!busPtr) return;
         switch (busType) {
             case ITYPE_ESP32_APA102_BGR:        delete static_cast<Esp32Apa102Bus*>(busPtr); break;
+            case ITYPE_ESP32_APA102_SPI:        delete static_cast<Esp32Apa102SpiBus*>(busPtr); spiOwned() = false; break; // ~bus calls SPI.end()
             case ITYPE_ESP32_SK9822_HD_SPI:     delete static_cast<Esp32Sk9822HdSpiBus*>(busPtr); spiOwned() = false; break; // ~bus calls SPI.end()
             case ITYPE_ESP32_SK9822_HD_BITBANG: delete static_cast<Esp32Sk9822HdBitBangBus*>(busPtr); break;
             case ITYPE_ESP32_RMT_WS2812_RGB:    delete static_cast<Esp32RmtWs2812RgbBus*>(busPtr); break;
@@ -406,6 +444,7 @@ public:
         if (!busPtr) return 0;
         switch (busType) {
             case ITYPE_ESP32_APA102_BGR:        return static_cast<Esp32Apa102Bus*>(busPtr)->PixelsSize();
+            case ITYPE_ESP32_APA102_SPI:        return static_cast<Esp32Apa102SpiBus*>(busPtr)->PixelsSize();
             case ITYPE_ESP32_SK9822_HD_SPI:     return static_cast<Esp32Sk9822HdSpiBus*>(busPtr)->PixelsSize();
             case ITYPE_ESP32_SK9822_HD_BITBANG: return static_cast<Esp32Sk9822HdBitBangBus*>(busPtr)->PixelsSize();
             case ITYPE_ESP32_RMT_WS2812_RGB:    return static_cast<Esp32RmtWs2812RgbBus*>(busPtr)->PixelsSize();

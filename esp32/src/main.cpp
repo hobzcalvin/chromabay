@@ -914,14 +914,19 @@ uint8_t* serializeLedConfigMpack(size_t* outLen) {
     mpack_write_cstr(&writer, "gb"); mpack_write_u8(&writer, cfg.globalBrightness);
     mpack_write_cstr(&writer, "strips");
     mpack_start_array(&writer, cfg.strips.size());
+    size_t stripIdx = 0; // cfg is read back from ledMgr, so its strips are ledMgr's, in order
     for (const auto& strip : cfg.strips) {
         // Every field the config file stores, keys shared with ConfigKeys. The app reads
         // gm/wp/de back and writes them on the next save, so omitting them here reset gamma,
         // white point and dither to defaults whenever any LED setting was saved.
-        mpack_start_map(&writer, 14);
+        mpack_start_map(&writer, 16);
         mpack_write_cstr(&writer, "cs");  mpack_write_u8(&writer, static_cast<uint8_t>(strip.chipset));
         mpack_write_cstr(&writer, "pin"); mpack_write_u8(&writer, strip.pin);
         mpack_write_cstr(&writer, "clk"); mpack_write_u8(&writer, strip.clockPin);
+        mpack_write_cstr(&writer, LedConfig::ConfigKeys::SPI_KHZ); mpack_write_u16(&writer, strip.spiKhz);
+        // Read-only status, not a setting: how the strip is actually driven ("spi", "bitbang",
+        // "rmt"), so the app can say when a 4-wire strip couldn't get hardware SPI.
+        mpack_write_cstr(&writer, "drv"); mpack_write_cstr(&writer, ledMgr.stripDriver(stripIdx++));
         mpack_write_cstr(&writer, "num"); mpack_write_u16(&writer, strip.numLeds);
         mpack_write_cstr(&writer, "co");  mpack_write_u8(&writer, static_cast<uint8_t>(strip.colorOrder));
         mpack_write_cstr(&writer, "rmt"); mpack_write_u8(&writer, strip.rmtChannel);
@@ -2417,6 +2422,8 @@ void processReceivedLedConfig() {
                             stripConfig.pin = mpack_expect_u8(&reader);
                         } else if (strcmp(strip_key, "clk") == 0) {
                             stripConfig.clockPin = mpack_expect_u8(&reader);
+                        } else if (strcmp(strip_key, "khz") == 0) {
+                            stripConfig.spiKhz = mpack_expect_u16(&reader);
                         } else if (strcmp(strip_key, "num") == 0) {
                             stripConfig.numLeds = mpack_expect_u16(&reader);
                         } else if (strcmp(strip_key, "co") == 0) {

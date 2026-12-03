@@ -1659,6 +1659,12 @@ export interface LedStripConfig {
   chipset: number;
   pin: number;          // data pin (all chipsets)
   clockPin?: number;    // clock pin — only used by 4-wire SPI chipsets (APA102/SK9822)
+  // 4-wire hardware-SPI clock in kHz; 0 = the chipset's default (APA102 2 MHz, SK9822 10 MHz).
+  // Absent from older firmware, and then left out of the save too.
+  spiKhz?: number;
+  // Read-only, reported by the device: how the strip is driven. 'spi' (hardware SPI),
+  // 'bitbang' (a 4-wire strip that couldn't get SPI), 'rmt' (one-wire). Never sent back.
+  driver?: string;
   // numLeds/width/height are null while a new strip is being entered (blank fields);
   // they're filled/derived before saving. Loaded-from-device configs always have numbers.
   numLeds: number | null;
@@ -1730,6 +1736,35 @@ export const LedChipsets = {
 // led_types.h isFourWire().
 export function isFourWireChipset(chipset: number): boolean {
   return chipset === LedChipsets.APA102_SPI || chipset === LedChipsets.SK9822_SPI;
+}
+
+// The default hardware-SPI clock (kHz) the firmware uses for a 4-wire chipset when the strip's
+// spiKhz is 0 or absent.
+export function defaultSpiKhz(chipset: number): number {
+  return chipset === LedChipsets.SK9822_SPI ? 10000 : 2000;
+}
+
+// Why a GPIO can't drive an LED line on this chip, or null if it can (or the chip is unknown).
+// Any output-capable pin can carry hardware SPI: the GPIO matrix routes the SPI peripheral to it.
+export function outputPinProblem(chip: string | undefined, pin: number | null | undefined): string | null {
+  if (typeof pin !== 'number' || !Number.isInteger(pin)) return null;
+  switch (chip) {
+    case 'esp32':
+      if (pin >= 6 && pin <= 11) return 'is wired to the flash chip';
+      if (pin >= 34 && pin <= 39) return 'is input-only';
+      if (pin === 20 || pin === 24 || (pin >= 28 && pin <= 31) || pin > 39) return 'does not exist on the ESP32';
+      return null;
+    case 'esp32s3':
+      if (pin >= 26 && pin <= 32) return 'is wired to the flash / PSRAM chip';
+      if ((pin >= 22 && pin <= 25) || pin > 48) return 'does not exist on the ESP32-S3';
+      return null;
+    case 'esp32c3':
+      if (pin >= 12 && pin <= 17) return 'is wired to the flash chip';
+      if (pin > 21) return 'does not exist on the ESP32-C3';
+      return null;
+    default:
+      return null;
+  }
 }
 
 // Single-core ESP32 variants (from DeviceInfo.chip). On these the render loop shares a core
@@ -1815,6 +1850,8 @@ export async function getLedConfiguration(deviceId: string): Promise<LedConfigur
           // Absent from older firmware; then left out of the save too (firmware keeps its default).
           ...(typeof strip.aw === 'number' ? { autoWhite: strip.aw } : {}),
           ...(typeof strip.wc === 'number' ? { whiteLedColor: strip.wc } : {}),
+          ...(typeof strip.khz === 'number' ? { spiKhz: strip.khz } : {}),
+          ...(typeof strip.drv === 'string' ? { driver: strip.drv } : {}),
         };
       })
     };
@@ -1861,6 +1898,7 @@ export function encodeLedConfig(config: LedConfiguration): Uint8Array {
       de: strip.dither ?? true,
       ...(strip.autoWhite !== undefined ? { aw: strip.autoWhite } : {}),
       ...(strip.whiteLedColor !== undefined ? { wc: strip.whiteLedColor } : {}),
+      ...(strip.spiKhz !== undefined ? { khz: Math.max(0, Math.min(65535, Math.round(strip.spiKhz))) } : {}),
     }))
   };
   return msgpackEncode(esp32Config) as Uint8Array;

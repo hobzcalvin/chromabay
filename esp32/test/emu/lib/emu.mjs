@@ -23,7 +23,7 @@ const CHIPS = {
 };
 
 // Lines the emulator prints itself; everything else is the firmware's console.
-const EMU_LINE = /^\[(emu|ble|leds|script|irq|fn|stub)\]/;
+const EMU_LINE = /^\[(emu|ble|leds|spi|script|irq|fn|stub)\]/;
 
 export class TestFailure extends Error {
   constructor(message, run) { super(message); this.run = run; }
@@ -102,8 +102,9 @@ export function toBytes(v) {
  *   script      a Script
  *   seconds     emulated seconds to run
  *   extra       more CLI args
+ *   env         more environment for the emulator (e.g. { ESP32SIM_SPI_LOG: '1' })
  */
-export async function runEmu({ name, chip = 's3', images, ble = false, board, script, seconds, extra = [], flashOut }) {
+export async function runEmu({ name, chip = 's3', images, ble = false, board, script, seconds, extra = [], flashOut, env = {} }) {
   const c = CHIPS[chip];
   const exe = path.join(SIM_DIR, 'target/release', c.bin);
   const rom = path.join(SIM_DIR, 'web/wasm/fw', c.rom);
@@ -132,7 +133,7 @@ export async function runEmu({ name, chip = 's3', images, ble = false, board, sc
   fs.writeSync(fd, `# ${exe} ${args.join(' ')}\n`);
   const t0 = Date.now();
   const code = await new Promise((resolve) => {
-    const p = spawn(exe, args, { stdio: ['ignore', fd, fd], env: { ...process.env, ESP32SIM_LED_LOG: '1' } });
+    const p = spawn(exe, args, { stdio: ['ignore', fd, fd], env: { ...process.env, ESP32SIM_LED_LOG: '1', ...env } });
     // Emulated time runs well ahead of wall time; this only catches a wedged emulator.
     const wall = setTimeout(() => p.kill('SIGKILL'), Math.max(120, seconds * 20) * 1000);
     p.on('exit', (code, sig) => { clearTimeout(wall); resolve(sig ? `signal ${sig}` : code); });
@@ -153,6 +154,7 @@ export class Run {
     this.lines = text.split('\n');
     this.ble = [];      // { t, kind, ... }
     this.frames = [];   // { t, n, leds: [[r,g,b] x12] } in physical ring order
+    this.spi = [];      // { t, sclk, mosi, clock, bytes } GP-SPI2 transactions (ESP32SIM_SPI_LOG)
     this.resets = [];   // { t, cause, line }  chip resets, in order
     this.fn = [];       // { t, name } --trace-fn calls
     this.boots = [[]];  // console lines, one array per boot
@@ -162,7 +164,7 @@ export class Run {
     // may be mid-line when the emulator prints: "Butt[ble] t=3.2s notification ...on pin". Split
     // such lines at the emulator's markers so no [ble]/[leds] event is lost.
     for (const raw of this.lines) {
-      const parts = raw.split(/(?=\[(?:ble|leds)\] t=)/);
+      const parts = raw.split(/(?=\[(?:ble|leds|spi)\] t=)/);
       for (const line of parts) this.#parse(line);
     }
   }
@@ -171,6 +173,8 @@ export class Run {
     let m;
     if ((m = line.match(/^\[leds\] t=([\d.]+) n=(\d+) (\[.*\])$/))) {
       this.frames.push({ t: +m[1], n: +m[2], leds: JSON.parse(m[3]) });
+    } else if ((m = line.match(/^\[spi\] t=([\d.]+) host=\d sclk=(0x[0-9a-f]+) mosi=(0x[0-9a-f]+) clock=(0x[0-9a-f]+) ([0-9a-f]*)$/))) {
+      this.spi.push({ t: +m[1], sclk: BigInt(m[2]), mosi: BigInt(m[3]), clock: parseInt(m[4], 16), bytes: Buffer.from(m[5], 'hex') });
     } else if ((m = line.match(/^\[ble\] t=([\d.]+)s (.*)$/))) {
       this.ble.push(parseBle(+m[1], m[2]));
     } else if ((m = line.match(/^\[emu\] chip reset at t=([\d.]+)s: cause (0x[0-9a-f]+) \((\w+)\)/))) {

@@ -1,0 +1,47 @@
+diff --git a/esp32s3/src/bus.rs b/esp32s3/src/bus.rs
+index 10462f95..ac0bd21a 100644
+--- a/esp32s3/src/bus.rs
++++ b/esp32s3/src/bus.rs
+@@ -498,7 +498,7 @@ impl SocBus {
+         let old_gpio_out = self.periph.gpio.out;
+         let old_gpio_enable = self.periph.gpio.enable;
+         if a == PERIPH_BASE + 0x24_000 && v & (1 << 24) != 0 && !self.periph.spi2.has_pending_transfer() {
+-            self.spi2_pins = self.board.uses_spi_pins().then(|| self.periph.spi2_pins());
++            self.spi2_pins = (self.board.uses_spi_pins() || dma::spi_log()).then(|| self.periph.spi2_pins());
+         }
+         self.periph.write32(a, v);
+         if old_gpio_out != self.periph.gpio.out || old_gpio_enable != self.periph.gpio.enable {
+diff --git a/esp32s3/src/bus/dma.rs b/esp32s3/src/bus/dma.rs
+index 1640be48..9bd8d3d6 100644
+--- a/esp32s3/src/bus/dma.rs
++++ b/esp32s3/src/bus/dma.rs
+@@ -2,6 +2,12 @@
+ use super::*;
+ use std::collections::HashSet;
+ 
++/// `ESP32SIM_SPI_LOG=1` (environment): log every GP-SPI2 transaction (see deliver_spi2_transfer).
++pub(super) fn spi_log() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("ESP32SIM_SPI_LOG").is_some_and(|v| v != "0"))
++}
++
+ pub(super) const SPI2_DMA_DESCRIPTOR_STEP_BUDGET: usize = 1024;
+ use esp_periph::gdma::GDMA_DESCRIPTOR_STEP_BUDGET;
+ // 4096 RGB pixels plus the RMT end marker.
+@@ -179,7 +185,15 @@ impl SocBus {
+             self.board.gpio_output_at(self.cycles, changes, self.periph.gpio.enable, self.periph.gpio.out);
+             self.periph.gpio.changes.clear();
+         }
+-        let rx = if let Some(pins) = self.spi2_pins.take() {
++        let pins = self.spi2_pins.take();
++        if let (true, Some(p)) = (spi_log(), pins) {
++            // ESP32SIM_SPI_LOG=1: every GP-SPI2 transaction with the pins its clock and MOSI are
++            // routed to, at emulated time, for tests that decode SPI-driven LEDs (APA102).
++            let hex: String = transfer.tx.iter().map(|b| format!("{:02x}", b)).collect();
++            // clock = SPI_CLOCK_REG as the driver set it (divider fields; the SCLK rate is derived from it).
++            eprintln!("[spi] t={:.6} host=2 sclk={:#x} mosi={:#x} clock={:#x} {}", self.cycles as f64 / crate::periph::CPU_HZ as f64, p.sclk, p.mosi, self.periph.spi2.read(0x0c), hex);
++        }
++        let rx = if let (true, Some(pins)) = (self.board.uses_spi_pins(), pins) {
+             self.board.spi_transfer_pins(2, pins, &transfer.tx, transfer.rx_len)
+         } else {
+             self.board.spi_transfer(2, &transfer.tx, transfer.rx_len)

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { LedConfiguration, LedStripConfig } from '$lib/ble';
-  import { LedChipsets, ColorOrders, isFourWireChipset, isSingleCoreChip, uploadStripLayout, getStripLayout } from '$lib/ble';
+  import { LedChipsets, ColorOrders, isFourWireChipset, isSingleCoreChip, uploadStripLayout, getStripLayout, defaultSpiKhz, outputPinProblem } from '$lib/ble';
   import { getRotation, getFlipH, getSerpentine, setRotation, setFlipH, setSerpentine } from '$lib/ble';
   import LayoutPreview from './LayoutPreview.svelte';
   import AutoLayoutModal from './AutoLayoutModal.svelte';
@@ -326,6 +326,37 @@
     const hex = whitePoint ?? '#ffffff';
     return (parseInt(hex.slice(offset, offset + 2), 16) / 255).toFixed(2);
   }
+
+  // ---- 4-wire (APA102 / SK9822) hardware SPI -------------------------------------------------
+  // The firmware gives hardware SPI to the first 4-wire strip whose pins can carry it (any two
+  // different output pins: the GPIO matrix routes SPI anywhere). Any other 4-wire strip gets a
+  // slower software clock. These mirror that so the note is right before the config is saved.
+  const SPI_KHZ_CHOICES = [500, 1000, 2000, 4000, 8000, 10000, 15000];
+  const fmtKhz = (k: number) => (k >= 1000 ? `${k / 1000} MHz` : `${k} kHz`);
+  function spiKhzChoices(strip: LedStripConfig): number[] {
+    const cur = strip.spiKhz ?? 0;
+    return cur && !SPI_KHZ_CHOICES.includes(cur) ? [...SPI_KHZ_CHOICES, cur].sort((a, b) => a - b) : SPI_KHZ_CHOICES;
+  }
+  function spiPinsOk(strip: LedStripConfig): boolean {
+    const chip = settings.deviceInfo?.chip;
+    return strip.pin !== strip.clockPin && !outputPinProblem(chip, strip.pin) && !outputPinProblem(chip, strip.clockPin);
+  }
+  function spiNote(index: number, strip: LedStripConfig): string | null {
+    const chip = settings.deviceInfo?.chip;
+    const dataProblem = outputPinProblem(chip, strip.pin);
+    if (dataProblem) return `GPIO ${strip.pin} ${dataProblem}, so it can't send LED data. Choose another data pin.`;
+    const clockProblem = outputPinProblem(chip, strip.clockPin);
+    if (clockProblem) return `GPIO ${strip.clockPin} ${clockProblem}, so it can't send the LED clock. Choose another clock pin.`;
+    if (strip.pin === strip.clockPin) return 'Data and clock need two different pins.';
+    const owner = (settings.ledConfig?.strips ?? []).findIndex((s: LedStripConfig) => isFourWireChipset(s.chipset) && spiPinsOk(s));
+    if (owner >= 0 && owner !== index) {
+      return `Only one 4-wire strip can use hardware SPI, and Strip ${owner + 1} has it. This strip gets a slower software clock instead, which can garble the far end of a long strip.`;
+    }
+    if (strip.driver === 'bitbang') {
+      return "The device couldn't give this strip hardware SPI, so it uses a slower software clock. Check the data and clock pins.";
+    }
+    return null;
+  }
 </script>
 
 <div class="settings-section">
@@ -400,6 +431,23 @@
                   </label>
                 {/if}
               </div>
+              {#if isFourWireChipset(strip.chipset)}
+                <div class="control-row">
+                  <label class="full" title="The SPI clock rate for this strip. Lower it if the far end of a long strip shows wrong colors or nothing.">
+                    Clock Speed:
+                    <select id={buildId('spikhz', index)} name="spikhz" value={(strip.spiKhz ?? 0).toString()}
+                      onchange={(e) => { strip.spiKhz = parseInt(e.currentTarget.value); }}>
+                      <option value="0">Default ({fmtKhz(defaultSpiKhz(strip.chipset))})</option>
+                      {#each spiKhzChoices(strip) as k}
+                        <option value={k.toString()}>{fmtKhz(k)}</option>
+                      {/each}
+                    </select>
+                  </label>
+                </div>
+                {#if spiNote(index, strip)}
+                  <p class="chipset-warn">⚠ {spiNote(index, strip)}</p>
+                {/if}
+              {/if}
               <div class="shape-choice" role="radiogroup" aria-label="Strip shape">
                 {#each (layoutSupported ? ['strip', 'matrix', 'custom'] : ['strip', 'matrix']) as m}
                   <button type="button" role="radio" aria-checked={mode === m} class:selected={mode === m}

@@ -108,6 +108,13 @@ published or uploaded to Sentry.
 - `udp PORT HEX`, a script command that sends a datagram from the virtual AP's gateway to the
   station, at an exact emulated time. That is how `stream` sends Art-Net and DDP.
 
+
+`esp32/test/emu/patches/esp32sim-spi-log.patch` adds `ESP32SIM_SPI_LOG=1` (ESP32-S3 only):
+every GP-SPI2 transaction is logged as
+`[spi] t=<s> host=2 sclk=<pin mask> mosi=<pin mask> clock=<SPI_CLOCK_REG> <hex bytes>`, with
+the pins the GPIO matrix routed clock and MOSI to. The `apa102-spi` scenario uses it to decode
+APA102 frames sent over hardware SPI and to check their pins and clock rate. Its scenario runs
+`runEmu({ env: { ESP32SIM_SPI_LOG: '1' } })`; `Run.spi` holds the parsed transactions.
 ### Scripts, handles and reboots
 
 A run is driven by an esp32sim `--script` in emulated seconds (`ble connect`, `ble write
