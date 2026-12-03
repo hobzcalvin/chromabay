@@ -300,7 +300,7 @@ int main() {
             Motion::Features f; f.ax = ax; f.ay = ay; f.az = az; f.active = true; Motion::set(f);
         };
         const std::vector<ParameterValue> prm = { ParameterValue(0.5f), ParameterValue(0.12f), ParameterValue(0),
-            ParameterValue(CRGB(255, 255, 255)), ParameterValue(0.0f), ParameterValue(0.0f) };
+            ParameterValue(CRGB(255, 255, 255)), ParameterValue(0.0f) };
         std::vector<CRGB> out;
         float cx, cy;
         // Standing up facing the driver (gravity +y). Settle, then speed up: the push is toward the

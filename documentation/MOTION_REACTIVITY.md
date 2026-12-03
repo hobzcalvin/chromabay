@@ -65,8 +65,7 @@ Set up under **Devices → (device) → Motion**. It applies as you change it.
     braking **up**, a turn to the **outside** of the curve. Distance from the middle is strength,
     reaching the edge at **Full scale** (0.5 g: everyday hard braking is ~0.3–0.5 g; use 1 g for a
     track). Green → yellow → red with strength, or one color; **Trail** leaves a fading tail,
-    **Grid** draws a dim center cross and the full-scale ring, **Smoothing** takes the road
-    buzz off.
+    **Smoothing** takes the road buzz off.
     - *Gravity is removed* by keeping a slow average of the reading as "level" (**Settle**, 20 s;
       the first 2 s lock on quickly), so a held brake still reads as braking, while a hill or the
       mount's own tilt fades out over the settle time.
