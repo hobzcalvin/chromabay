@@ -35,6 +35,7 @@ Set up under **Devices → (device) → Motion**. It applies as you change it.
   - *PIXO Pixel* (idlehandsdev/pixopixel, classic ESP32): MPU-6050 on SDA 23 / SCL 22; with the
     board lying flat and the display read normally, right = sensor +Y, up = sensor −X. Its LEDs
     are a 16x16 APA102 (DotStar, BGR) matrix, data GPIO19 / clock GPIO18, rows not serpentine.
+    Driven over hardware SPI (2 MHz by default; the strip's Clock Speed setting changes it).
     MPU-6050s carry offsets of ~0.1 g per axis, so "still" (for learning the gyro's zero) is
     judged by a steady magnitude, not by it being exactly 1 g.
 - **Live view**: a square standing for the display as you face it, with a ball that rolls
