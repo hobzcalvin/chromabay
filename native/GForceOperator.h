@@ -58,11 +58,10 @@ public:
         const int colorMode = getInt(p, 2, BY_STRENGTH);
         const CRGB color = getColor(p, 3, CRGB(255, 255, 255));
         const float trail = OpUtil::clamp01(getFloat(p, 4, 0.3f));
-        const float grid = OpUtil::clamp01(getFloat(p, 5, 0.15f));
-        const float smoothing = fmaxf(0.0f, getFloat(p, 6, 0.15f));
-        const float settle = fmaxf(0.5f, getFloat(p, 7, 20.0f));
-        const float turnDeg = getFloat(p, 8, 0.0f);
-        const bool mirror = getBool(p, 9, false);
+        const float smoothing = fmaxf(0.0f, getFloat(p, 5, 0.15f));
+        const float settle = fmaxf(0.5f, getFloat(p, 6, 20.0f));
+        const float turnDeg = getFloat(p, 7, 0.0f);
+        const bool mirror = getBool(p, 8, false);
 
         float dt = (float)deltaTimeMs * 0.001f;
         if (!(dt > 0.0f) || dt > 0.5f) dt = 0.016f;
@@ -133,21 +132,7 @@ public:
                 t[0] = fmaxf(t[0], vr); t[1] = fmaxf(t[1], vg); t[2] = fmaxf(t[2], vb);
                 vr = t[0]; vg = t[1]; vb = t[2];
             }
-            // Grid: a center cross and the full-scale ring, dim, under the dot.
-            float gv = 0.0f;
-            if (grid > 0.0f) {
-                const float fx = (float)x - cx, fy = (float)y - cy;
-                if (fabsf(fx) < 0.51f || fabsf(fy) < 0.51f) gv = 0.5f;
-                if (!strip && ex > 0.5f && ey > 0.5f) {
-                    const float re = sqrtf((fx / (ex + r)) * (fx / (ex + r)) + (fy / (ey + r)) * (fy / (ey + r)));
-                    const float pxPerUnit = fminf(ex + r, ey + r);
-                    gv = fmaxf(gv, OpUtil::clamp01(1.0f - fabsf(re - 1.0f) * pxPerUnit));
-                } else if (strip && (x == 0 || y == 0 || x == width - 1 || y == height - 1)) {
-                    gv = fmaxf(gv, 0.5f);
-                }
-                gv *= grid;
-            }
-            out[i] = CRGB(OpUtil::to8(fmaxf(vr, gv)), OpUtil::to8(fmaxf(vg, gv)), OpUtil::to8(fmaxf(vb, gv)));
+            out[i] = CRGB(OpUtil::to8(vr), OpUtil::to8(vg), OpUtil::to8(vb));
         }
     }
 
@@ -161,7 +146,6 @@ public:
                 std::vector<std::string>{ "Green → red by strength", "One color" }),
             ParameterInfo("color", "Dot color", ParameterInfo::COLOR, ParameterValue(CRGB(255, 255, 255))),
             ParameterInfo("trail", "Trail", ParameterInfo::FLOAT, 0.3f, 0.0f, 1.0f),
-            ParameterInfo("grid", "Grid", ParameterInfo::FLOAT, 0.15f, 0.0f, 1.0f),
             ParameterInfo("smoothing", "Smoothing (s)", ParameterInfo::FLOAT, 0.15f, 0.0f, 2.0f),
             ParameterInfo("settle", "Settle (s)", ParameterInfo::FLOAT, 20.0f, 2.0f, 120.0f),
             ParameterInfo("turn", "Turn (°)", ParameterInfo::FLOAT, 0.0f, 0.0f, 360.0f),

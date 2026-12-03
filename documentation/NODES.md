@@ -22,7 +22,7 @@ a 1-row strip shows a slice through the middle.
 | **Audio** (`audio`) | The sound as an image: Level, Bass/Mid/Treble → R/G/B, Spectrum, Bars, Beat ([AUDIO_REACTIVITY.md](AUDIO_REACTIVITY.md)) | Blend → Multiply to drive any pattern from the music |
 | **Motion** (`motion`) | The motion sensor as an image: a rolling Ball, a Horizon gradient that stays level, Tilt → R/G/B, Shake, Tap ([MOTION_REACTIVITY.md](MOTION_REACTIVITY.md)) | Gradient Map the Horizon; Blend → Add the Ball onto anything |
 | **Sand** (`sand`) | Grains that pour the way the display is tipped, pile up, and fly when shaken | Rainbow layers, one color, confetti, glow-when-moving |
-| **G-Force** (`gforce`) | A g-meter: a dot pushed off center by acceleration (gravity removed), green → red with strength, optional trail and grid. In a car: speeding up → down, braking → up, turns → sideways | A car / bike dash display; Blend → Add over a dim background |
+| **G-Force** (`gforce`) | A g-meter: a dot pushed off center by acceleration (gravity removed), green → red with strength, optional trail. In a car: speeding up → down, braking → up, turns → sideways | A car / bike dash display; Blend → Add over a dim background |
 | **Fluid** (`fluid`) | A liquid (FLIP simulation) that sloshes with the tilt and splashes when shaken | Water (foam where fast), rainbow, one color |
 
 ## Modifiers (one input)
