@@ -1,7 +1,7 @@
 {
-  "version": "1.2.385",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.385.zip",
-  "buildDate": "2026-12-01T15:54:23Z",
-  "commitHash": "f7569732c6bdfee04fc5b863404906277d822f45",
-  "commitMessage": "LED power sequencing on the controller board: rail up before data, outputs off before power"
+  "version": "1.2.386",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.386.zip",
+  "buildDate": "2026-12-03T18:59:54Z",
+  "commitHash": "7f076fcd01d54561499375f929aff12d22add969",
+  "commitMessage": "APA102 over hardware SPI, a per-strip SPI clock, and notes when a strip can't get it"
 }
