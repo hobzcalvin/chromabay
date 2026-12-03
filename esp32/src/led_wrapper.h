@@ -201,6 +201,7 @@ public:
         if (!busPtr) return;
         switch (busType) {
             case ITYPE_ESP32_APA102_BGR:        static_cast<Esp32Apa102Bus*>(busPtr)->Dirty(); break;
+            case ITYPE_ESP32_APA102_SPI:        static_cast<Esp32Apa102SpiBus*>(busPtr)->Dirty(); break;
             case ITYPE_ESP32_SK9822_HD_SPI:     static_cast<Esp32Sk9822HdSpiBus*>(busPtr)->Dirty(); break;
             case ITYPE_ESP32_SK9822_HD_BITBANG: static_cast<Esp32Sk9822HdBitBangBus*>(busPtr)->Dirty(); break;
             case ITYPE_ESP32_RMT_WS2812_RGB:    static_cast<Esp32RmtWs2812RgbBus*>(busPtr)->Dirty(); break;
