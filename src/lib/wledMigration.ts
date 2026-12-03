@@ -9,11 +9,11 @@
 //     didn't survive), applied to the first factory-fresh ChromaBay device that connects soon
 //     after.
 // Applied: LED outputs (chipset, pins, counts, color order, matrix, gamma), brightness, the
-// device name, the button pin, WLED's ledmap.json as strip 1's layout, and the AudioReactive
-// usermod's microphone settings (on firmware with audio input).
+// device name, the button pin, the relay pin, WLED's ledmap.json as strip 1's layout, and the
+// AudioReactive usermod's microphone settings (on firmware with audio input).
 import {
   getDeviceInfo, readWledFile, retireWledFiles, setLedConfiguration, setDeviceName, setButtonPin,
-  uploadStripLayout, writeAudioSettings, WLED_FILES, WLED_IMPORT_FEAT, type DeviceInfo,
+  writeDeviceSettings, uploadStripLayout, writeAudioSettings, WLED_FILES, WLED_IMPORT_FEAT, type DeviceInfo,
 } from './ble';
 import { wledConfigToChromaBay, describeWledImport, loadSavedWledImport, clearSavedWledImport, type WledImport } from './wledImport';
 

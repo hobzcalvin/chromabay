@@ -469,7 +469,7 @@ import { get } from 'svelte/store';
       {#if menu === 'pattern'}
         {#each $patterns as p}
           <button role="option" aria-selected={p.meta?.name === currentPatternName} class:current={p.meta?.name === currentPatternName}
-            onclick={() => pickPattern(p)}>🌈 {displayPatternName(p, '')}</button>
+            onclick={() => pickPattern(p)}>{displayPatternName(p, '')}</button>
         {/each}
       {:else}
         {#each previewOptions as opt, i}

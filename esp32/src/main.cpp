@@ -1763,7 +1763,7 @@ static void writeOe(int level) {
 // need the LEDs powered). Cheap, so the loop calls it every pass instead of hooking each
 // place brightness changes.
 static void updateRelay(bool force = false) {
-    if (gRelayPin < 0) return;
+    if (gRelayPin < 0) { writeOe(LOW); return; }
     bool on = (ledMgr.getOutputBrightness() > 0 && !gAsleep) || gBlinking || calibrating;
     int level = (on != gSettings.relayInv) ? HIGH : LOW;
     if (force || level != gRelayLevel) {
@@ -4527,6 +4527,8 @@ void setup() {
     if (Power::emptyAtBoot()) { chargeMeBlinks(); enterBatteryDeepSleep("battery empty at power-on"); }
     applyBoardPinDefaults();
     Power::event(Power::EV_BOOT);
+    // Let the LED rail come up before the first frame (see RELAY_SETTLE_MS).
+    for (uint32_t t0 = millis(); !ledPowerReady() && millis() - t0 < 200; ) { delay(1); updateRelay(); }
 
     // Power-on test: Red, Green, Blue for 0.5s each before the saved pattern
     // starts (verifies the LEDs work AND that color order is correct — if these
@@ -4568,7 +4570,6 @@ void setup() {
     // Load identity + button regardless of transport (used by both BLE and WiFi/mDNS).
     loadDeviceName();
     Serial.printf("Device name: %s\n", deviceName.c_str());
-    loadButtonPin(); // configure the physical button GPIO (if any)
     // Microphone (if one is configured). After the LEDs and button so pin clashes are caught,
     // and before the OTA health check, so an image that crashes starting audio rolls back.
     startAudio(AudioInput::load(audioDefaults()));
