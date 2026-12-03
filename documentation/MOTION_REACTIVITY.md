@@ -29,8 +29,14 @@ card shows "Board: ChromaBay controller" and the battery level.
 
 Set up under **Devices → (device) → Motion**. It applies as you change it.
 
-- **Sensor**: an ST LSM6DS3-family part (LSM6DS3, -TR-C, DSL, DSO, ISM330) on any two GPIOs, or
+- **Sensor**: an ST LSM6DS3-family part (LSM6DS3, -TR-C, DSL, DSO, ISM330; I2C 0x6A / 0x6B) or an
+  InvenSense MPU-6050 / 6500 / 9250 (0x68 / 0x69) on any two GPIOs, found automatically, or
   **Simulated** (the rocking display the app's preview shows) to try patterns without one.
+  - *PIXO Pixel* (idlehandsdev/pixopixel, classic ESP32): MPU-6050 on SDA 23 / SCL 22; with the
+    board lying flat and the display read normally, right = sensor +Y, up = sensor −X. Its LEDs
+    are a 16x16 APA102 (DotStar, BGR) matrix, data GPIO19 / clock GPIO18, rows not serpentine.
+    MPU-6050s carry offsets of ~0.1 g per axis, so "still" (for learning the gyro's zero) is
+    judged by a steady magnitude, not by it being exactly 1 g.
 - **Live view**: a square standing for the display as you face it, with a ball that rolls
   downhill, plus how it's oriented ("upright", "lying face up", …), how far it's turned, shake and
   spin levels, and tap counters.
@@ -43,7 +49,8 @@ Set up under **Devices → (device) → Motion**. It applies as you change it.
     USB end and +Z out of the component side. The live view settles it either way.
 - **Taps**: sensitivity, and **Tapping the device works like its button** (tap = click, double
   tap = double click; off by default so bumps don't change things). The sensor's own tap engine
-  is used on the LSM6DS3 / DSL; other parts fall back to a software detector.
+  is used on the LSM6DS3 / DSL; other parts (the MPU-6050 included) fall back to a software
+  detector.
 
 ### In patterns
 

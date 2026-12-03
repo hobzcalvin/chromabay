@@ -1,6 +1,7 @@
 #pragma once
 // Motion sensor input for motion reactivity: an ST LSM6DS3-family IMU (accelerometer + gyro,
-// as on the ChromaBay controller board: LSM6DS3TR-C at 0x6A on SDA 8 / SCL 9) read over I2C
+// as on the ChromaBay controller board: LSM6DS3TR-C at 0x6A on SDA 8 / SCL 9) or an InvenSense
+// MPU-6050 / 6500 / 9250 (0x68 / 0x69, as on the PIXO Pixel) read over I2C
 // on a FreeRTOS task, turned into Motion::Features by the shared Motion::Processor
 // (native/MotionInput.h), published once per frame into Motion::g_features for operators and
 // automation to read. Shaped like audio_input.h.
@@ -17,7 +18,7 @@ namespace MotionInput {
 struct Settings {
     bool    enabled = false;
     int8_t  sda = -1, scl = -1;
-    uint8_t addr = 0;              // 0 = find it (0x6A, then 0x6B)
+    uint8_t addr = 0;              // 0 = find it (0x6A, 0x6B, then 0x68, 0x69)
     Motion::Mount mount;           // which sensor axes are the pattern's right and up
     Motion::Config cfg;            // tap sensitivity
     bool    tapButton = false;     // a tap / double tap acts like a click / double click of the button
@@ -81,6 +82,25 @@ inline const char* chipName(uint8_t who) {
         default:   return nullptr;
     }
 }
+
+// InvenSense parts answer WHO_AM_I at a different register (0x75); their values are kept apart
+// from ST's by the high bit, so one byte still says which chip was found.
+constexpr uint8_t MPU_FLAG = 0x80;
+inline bool isMpu(uint8_t who) { return (who & MPU_FLAG) != 0; }
+inline const char* mpuName(uint8_t whoRaw) {
+    switch (whoRaw) {
+        case 0x68: return "MPU-6050";
+        case 0x70: return "MPU-6500";
+        case 0x71: return "MPU-9250";
+        case 0x73: return "MPU-9255";
+        default:   return nullptr;
+    }
+}
+inline const char* sensorName(uint8_t who) { return isMpu(who) ? mpuName(who & 0x7F) : chipName(who); }
+namespace Mpu {
+constexpr uint8_t SMPLRT_DIV = 0x19, CONFIG = 0x1A, GYRO_CONFIG = 0x1B, ACCEL_CONFIG = 0x1C;
+constexpr uint8_t ACCEL_XOUT_H = 0x3B, PWR_MGMT_1 = 0x6B, WHO_AM_I = 0x75;
+}
 // The LSM6DS3, -TR-C and DSL share the tap engine's registers; the others are read for taps
 // in software instead.
 inline bool hwTapSupported(uint8_t who) { return who == 0x69 || who == 0x6A; }
@@ -99,12 +119,18 @@ inline bool readRegs(uint8_t addr, uint8_t reg, uint8_t* buf, size_t n) {
     return true;
 }
 
-/** WHO_AM_I at `addr`, or 0 when nothing (or not an LSM6DS3-family part) answers. */
+/** WHO_AM_I at `addr`, or 0 when nothing (or no supported part) answers. */
 inline uint8_t probeAt(uint8_t addr) {
     uint8_t who = 0;
+    if (addr == 0x68 || addr == 0x69) {
+        if (!readRegs(addr, Mpu::WHO_AM_I, &who, 1)) return 0;
+        return mpuName(who) ? (uint8_t)(who | MPU_FLAG) : 0;
+    }
     if (!readRegs(addr, Reg::WHO_AM_I, &who, 1)) return 0;
     return chipName(who) ? who : 0;
 }
+
+constexpr uint8_t PROBE_ADDRS[] = { 0x6A, 0x6B, 0x68, 0x69 };
 
 // Tap threshold register (5 bits, 1 LSB = FS/32 = 125 mg at +/-4 g) from 0..100 sensitivity.
 inline uint8_t tapThreshold(uint8_t sens) {
@@ -113,6 +139,17 @@ inline uint8_t tapThreshold(uint8_t sens) {
 }
 
 inline bool configure(uint8_t addr, uint8_t who, uint8_t tapSens) {
+    if (isMpu(who)) {
+        if (!writeReg(addr, Mpu::PWR_MGMT_1, 0x80)) return false; // device reset
+        delay(100);
+        bool ok = writeReg(addr, Mpu::PWR_MGMT_1, 0x01);         // awake, gyro PLL clock
+        delay(10);
+        ok = ok && writeReg(addr, Mpu::CONFIG, 0x03);            // DLPF ~44 Hz, 1 kHz internal rate
+        ok = ok && writeReg(addr, Mpu::SMPLRT_DIV, 4);           // 200 Hz
+        ok = ok && writeReg(addr, Mpu::GYRO_CONFIG, 0x08);       // 500 dps
+        ok = ok && writeReg(addr, Mpu::ACCEL_CONFIG, 0x08);      // +/-4 g
+        return ok;
+    }
     if (!writeReg(addr, Reg::CTRL3_C, 0x01)) return false;  // software reset
     delay(15);
     bool ok = writeReg(addr, Reg::CTRL3_C, 0x44);            // block data update, auto-increment
@@ -131,6 +168,8 @@ inline bool configure(uint8_t addr, uint8_t who, uint8_t tapSens) {
 
 constexpr float ACC_G_PER_LSB = 0.122e-3f;   // +/-4 g
 constexpr float GYRO_DPS_PER_LSB = 17.5e-3f; // 500 dps
+constexpr float MPU_ACC_G_PER_LSB = 1.0f / 8192.0f;  // +/-4 g
+constexpr float MPU_GYRO_DPS_PER_LSB = 1.0f / 65.5f; // 500 dps
 constexpr uint32_t PERIOD_MS = 10;           // 100 Hz
 
 inline Settings g_settings;
@@ -152,6 +191,7 @@ inline volatile uint8_t g_tapThsWanted = 0xFF;     // live tap sensitivity chang
 inline float g_bias[3] = { 0, 0, 0 };              // gyro zero-rate offset, deg/s (motion task)
 inline bool g_biasInit = false;
 inline uint32_t g_stillFor = 0;
+inline float g_amAvg = 1.0f;                     // slow average of the accel magnitude (g)
 
 inline void setStatus(const char* s) { strncpy(g_status, s, sizeof(g_status) - 1); g_status[sizeof(g_status) - 1] = 0; }
 
@@ -167,7 +207,8 @@ inline void motionTask(void*) {
             g_tapThsWanted = 0xFF;
         }
         uint8_t b[14];
-        if (!readRegs(g_addr, Reg::OUT_TEMP_L, b, 14)) {
+        const bool mpu = isMpu(g_who);
+        if (!readRegs(g_addr, mpu ? Mpu::ACCEL_XOUT_H : Reg::OUT_TEMP_L, b, 14)) {
             g_errors++;
             if (++badRun == 50) setStatus("sensor stopped answering");
             continue;
@@ -177,9 +218,21 @@ inline void motionTask(void*) {
         uint8_t tapSrc = 0;
         if (hwTap) readRegs(g_addr, Reg::TAP_SRC, &tapSrc, 1);
         auto i16 = [&](int k) { return (int16_t)(b[k] | (b[k + 1] << 8)); };
-        g_temp = 25.0f + (float)i16(0) / 256.0f;
-        const float gyroS[3] = { i16(2) * GYRO_DPS_PER_LSB, i16(4) * GYRO_DPS_PER_LSB, i16(6) * GYRO_DPS_PER_LSB };
-        const float accS[3] = { i16(8) * ACC_G_PER_LSB, i16(10) * ACC_G_PER_LSB, i16(12) * ACC_G_PER_LSB };
+        auto be16 = [&](int k) { return (int16_t)((b[k] << 8) | b[k + 1]); };
+        float gyroS[3], accS[3];
+        if (mpu) { // big-endian: accel X Y Z, temp, gyro X Y Z
+            for (int c = 0; c < 3; c++) {
+                accS[c] = be16(c * 2) * MPU_ACC_G_PER_LSB;
+                gyroS[c] = be16(8 + c * 2) * MPU_GYRO_DPS_PER_LSB;
+            }
+            g_temp = (g_who & 0x7F) == 0x68 ? 36.53f + (float)be16(6) / 340.0f : 21.0f + (float)be16(6) / 333.87f;
+        } else {
+            g_temp = 25.0f + (float)i16(0) / 256.0f;
+            for (int c = 0; c < 3; c++) {
+                gyroS[c] = i16(2 + c * 2) * GYRO_DPS_PER_LSB;
+                accS[c] = i16(8 + c * 2) * ACC_G_PER_LSB;
+            }
+        }
         g_raw[0] = accS[0]; g_raw[1] = accS[1]; g_raw[2] = accS[2];
         // Gyro zero-rate offset (a few deg/s on these parts, and it drifts with temperature):
         // learned while the device is still, i.e. gravity alone (~1 g) and the gyro reading
@@ -188,7 +241,11 @@ inline void motionTask(void*) {
             const float am = sqrtf(accS[0] * accS[0] + accS[1] * accS[1] + accS[2] * accS[2]);
             float d2 = 0;
             for (int k = 0; k < 3; k++) { float d = gyroS[k] - g_bias[k]; d2 += d * d; }
-            const bool still = fabsf(am - 1.0f) < 0.04f && d2 < (g_biasInit ? 4.0f * 4.0f : 12.0f * 12.0f);
+            // "Still" = the magnitude steady (not equal to 1 g: an MPU-6050 can be ~0.1 g off per
+            // axis, so lying on one face reads 0.89 g) and the gyro close to its estimate.
+            g_amAvg += (am - g_amAvg) * 0.05f;
+            const bool still = fabsf(am - 1.0f) < 0.2f && fabsf(am - g_amAvg) < 0.015f &&
+                               d2 < (g_biasInit ? 4.0f * 4.0f : 12.0f * 12.0f);
             g_stillFor = still ? g_stillFor + 1 : 0;
             if (g_stillFor > 50) { // half a second of stillness
                 const float k = g_biasInit ? 0.01f : 0.2f;
@@ -276,7 +333,7 @@ inline uint8_t probe(int sda, int scl, uint8_t& addrOut) {
     for (int attempt = 0; attempt < 3 && !who; attempt++) {
         busRecover(sda, scl);
         if (!Wire.begin(sda, scl, 400000)) continue;
-        for (uint8_t a : { (uint8_t)0x6A, (uint8_t)0x6B }) {
+        for (uint8_t a : PROBE_ADDRS) {
             who = probeAt(a);
             if (who) { addrOut = a; break; }
         }
@@ -308,7 +365,7 @@ inline bool start(const Settings& s) {
     g_addr = 0; g_who = 0;
     if (s.addr) { g_who = probeAt(s.addr); if (g_who) g_addr = s.addr; }
     else {
-        for (uint8_t a : { (uint8_t)0x6A, (uint8_t)0x6B }) { g_who = probeAt(a); if (g_who) { g_addr = a; break; } }
+        for (uint8_t a : PROBE_ADDRS) { g_who = probeAt(a); if (g_who) { g_addr = a; break; } }
     }
     if (!g_who) { stop(); setStatus("no motion sensor found"); return false; }
     if (!configure(g_addr, g_who, s.cfg.tapSens)) { stop(); setStatus("sensor setup failed"); return false; }
@@ -318,11 +375,11 @@ inline bool start(const Settings& s) {
     g_stop = false;
     g_running = true;
     g_samples = 0; g_errors = 0; g_pendingTaps = 0;
-    g_biasInit = false; g_stillFor = 0; g_bias[0] = g_bias[1] = g_bias[2] = 0;
+    g_biasInit = false; g_stillFor = 0; g_amAvg = 1.0f; g_bias[0] = g_bias[1] = g_bias[2] = 0;
     BaseType_t ok = xTaskCreatePinnedToCore(motionTask, "motion", 4096, nullptr, 2, &g_task, 0);
     if (ok != pdPASS) { g_running = false; g_task = nullptr; stop(); setStatus("no room for the motion task"); return false; }
     Motion::g_source = Motion::SOURCE_LIVE;
-    char st[48]; snprintf(st, sizeof(st), "running (%s)", chipName(g_who));
+    char st[48]; snprintf(st, sizeof(st), "running (%s)", sensorName(g_who));
     setStatus(st);
     return true;
 }
@@ -335,8 +392,11 @@ inline void powerDown() {
     if (g_running && g_who) {
         g_stop = true;
         for (int i = 0; i < 50 && g_task; i++) delay(5);
-        writeReg(g_addr, Reg::CTRL1_XL, 0x00);
-        writeReg(g_addr, Reg::CTRL2_G, 0x00);
+        if (isMpu(g_who)) writeReg(g_addr, Mpu::PWR_MGMT_1, 0x40); // sleep
+        else {
+            writeReg(g_addr, Reg::CTRL1_XL, 0x00);
+            writeReg(g_addr, Reg::CTRL2_G, 0x00);
+        }
     }
     stop();
 }

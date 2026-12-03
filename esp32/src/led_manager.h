@@ -190,6 +190,15 @@ public:
         if (_busPtr && _internalType != ITYPE_NONE) {
             // SK9822 HD keeps its frame in the target buffer (level + PWM are derived from it),
             // so a plain show emits that, exactly like one dither sub-frame with 0 extra bits.
+            // Once a second, send the frame even when it hasn't changed: NeoPixelBus skips
+            // Show() on a clean buffer, so LEDs powered up after the controller (a separate
+            // supply plugged in later) would otherwise keep their random power-on colours
+            // for as long as the picture stays still (no pattern, a static one, black).
+            const uint32_t now = millis();
+            if ((uint32_t)(now - _lastForcedShow) >= 1000) {
+                _lastForcedShow = now;
+                LedWrapper::markDirty(_busPtr, _internalType);
+            }
             if (_hd && !_ditherOn) { ditherShow(); return; }
             LedWrapper::show(_busPtr, _internalType, consistent);
         }
@@ -520,6 +529,7 @@ public:
     }
 
 private:
+    uint32_t _lastForcedShow = 0;   // millis() of the last unconditional transmit (see show())
     LedStripConfig _config;
     void* _busPtr;
     InternalLedType _internalType;

@@ -197,6 +197,30 @@ public:
         }
     }
 
+    static void markDirty(void* busPtr, InternalLedType busType) { // the next Show() transmits even if nothing changed
+        if (!busPtr) return;
+        switch (busType) {
+            case ITYPE_ESP32_APA102_BGR:        static_cast<Esp32Apa102Bus*>(busPtr)->Dirty(); break;
+            case ITYPE_ESP32_SK9822_HD_SPI:     static_cast<Esp32Sk9822HdSpiBus*>(busPtr)->Dirty(); break;
+            case ITYPE_ESP32_SK9822_HD_BITBANG: static_cast<Esp32Sk9822HdBitBangBus*>(busPtr)->Dirty(); break;
+            case ITYPE_ESP32_RMT_WS2812_RGB:    static_cast<Esp32RmtWs2812RgbBus*>(busPtr)->Dirty(); break;
+            case ITYPE_ESP32_RMT_SK6812_RGBW:   static_cast<Esp32RmtSk6812RgbwBus*>(busPtr)->Dirty(); break;
+            case ITYPE_ESP32_RMT_TM1814_RGBW:   static_cast<Esp32RmtTm1814RgbwBus*>(busPtr)->Dirty(); break;
+            case ITYPE_ESP32_RMT_WS2811_400_RGB:static_cast<Esp32RmtWs2811_400RgbBus*>(busPtr)->Dirty(); break;
+            case ITYPE_ESP32_RMT_TM1829_RGB:    static_cast<Esp32RmtTm1829RgbBus*>(busPtr)->Dirty(); break;
+            case ITYPE_ESP32_RMT_UCS8903_RGB:   static_cast<Esp32RmtUcs8903RgbBus*>(busPtr)->Dirty(); break;
+            case ITYPE_ESP32_RMT_UCS8904_RGBW:  static_cast<Esp32RmtUcs8904RgbwBus*>(busPtr)->Dirty(); break;
+            case ITYPE_ESP32_RMT_APA106_RGB:    static_cast<Esp32RmtApa106RgbBus*>(busPtr)->Dirty(); break;
+            case ITYPE_ESP32_RMT_FW1906_RGBCW:  static_cast<Esp32RmtFw1906RgbcwBus*>(busPtr)->Dirty(); break;
+            case ITYPE_ESP32_RMT_WS2805_RGBCW:  static_cast<Esp32RmtWs2805RgbcwBus*>(busPtr)->Dirty(); break;
+            case ITYPE_ESP32_RMT_TM1914_RGB:    static_cast<Esp32RmtTm1914RgbBus*>(busPtr)->Dirty(); break;
+            case ITYPE_ESP32_RMT_SM16825_RGBCW: static_cast<Esp32RmtSm16825RgbcwBus*>(busPtr)->Dirty(); break;
+            case ITYPE_NONE:
+            default:
+                break;
+        }
+    }
+
     static bool canShow(void* busPtr, InternalLedType busType) {
         if (!busPtr) return true; // No bus, so it "can show" (do nothing)
         switch (busType) {
