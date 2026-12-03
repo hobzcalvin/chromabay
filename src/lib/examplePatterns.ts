@@ -36,6 +36,9 @@ export const MOTION_EXAMPLES: SerializedPattern[] = [
       speed: { s: 15, lo: 60, hi: 500, pr: 0.8 },
     },
   }]),
+  // A g-meter for a car: the dot swings down when speeding up, up when braking, and to the
+  // outside of a turn; green when gentle, red at 0.5 g.
+  pat('G-Meter', [{ t: 'gforce', o: 0, p: { range: 0.5, trail: 0.4 } }]),
   // A plasma that flashes white on every tap.
   pat('Tap Flash', [
     { t: 'plasma', o: 0, p: { speed: 0.6 } },

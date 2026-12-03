@@ -1,6 +1,6 @@
 // Host checks for motion reactivity: the sensor-to-pattern mount, the Processor (steady
 // gravity, rotation angle, shakes, taps), the simulated source, the motion automation shapes,
-// and the Sand / Fluid / Motion nodes' physics. No hardware; operators build against a small
+// and the Sand / Fluid / Motion / G-Force nodes. No hardware; operators build against a small
 // FastLED stand-in (esp32/test/host/FastLED.h):
 //
 //   c++ -std=c++17 -O1 -Wall -DESP32_BUILD -Iesp32/test/host esp32/test/motion_test.cpp -o /tmp/motion_test && /tmp/motion_test
@@ -11,6 +11,7 @@
 #include "../../native/SandOperator.h"
 #include "../../native/FluidOperator.h"
 #include "../../native/MotionOperator.h"
+#include "../../native/GForceOperator.h"
 #include <cstdio>
 #include <chrono>
 #include <vector>
@@ -291,6 +292,70 @@ int main() {
         f.dx = 1; f.dy = 0; Motion::set(f);
         run(hz, out, 16, 16, 1, h);
         check(out[0].r < 20 && out[15].r > 235, "Motion (Horizon): turned, the bright side follows gravity");
+    }
+
+    // ---- G-Force node ----
+    {
+        auto setA = [](float ax, float ay, float az) {
+            Motion::Features f; f.ax = ax; f.ay = ay; f.az = az; f.active = true; Motion::set(f);
+        };
+        const std::vector<ParameterValue> prm = { ParameterValue(0.5f), ParameterValue(0.12f), ParameterValue(0),
+            ParameterValue(CRGB(255, 255, 255)), ParameterValue(0.0f), ParameterValue(0.0f) };
+        std::vector<CRGB> out;
+        float cx, cy;
+        // Standing up facing the driver (gravity +y). Settle, then speed up: the push is toward the
+        // viewer (+z), which shows as DOWN.
+        {
+            GForceOperator g; setA(0, 1, 0);
+            run(g, out, 16, 16, 200, prm);
+            centroid(out, 16, cx, cy);
+            check(near(cx, 7.5f, 0.3f) && near(cy, 7.5f, 0.3f), "G-Force: at rest the dot sits in the middle");
+            setA(0, 1, 0.3f); run(g, out, 16, 16, 50, prm); centroid(out, 16, cx, cy);
+            check(cy > 10 && near(cx, 7.5f, 0.5f) && near(g.pushY(), 0.3f, 0.04f), "G-Force upright: speeding up (push toward viewer) moves the dot down");
+            setA(0, 1, -0.3f); run(g, out, 16, 16, 50, prm); centroid(out, 16, cx, cy);
+            check(cy < 5 && near(cx, 7.5f, 0.5f), "G-Force upright: braking moves the dot up");
+            setA(0.3f, 1, 0); run(g, out, 16, 16, 50, prm); centroid(out, 16, cx, cy);
+            check(cx > 10 && near(cy, 7.5f, 0.6f), "G-Force upright: a push to the right moves the dot right");
+            // Held for 3 s: still most of the way out (Settle 20 s).
+            setA(0, 1, 0.3f); run(g, out, 16, 16, 150, prm);
+            check(g.pushY() > 0.25f, "G-Force: a held push (3 s of braking) keeps showing");
+            // A steady tilt fades out over the settle time.
+            run(g, out, 16, 16, 50 * 90, prm);
+            check(fabsf(g.pushY()) < 0.03f, "G-Force: a steady tilt settles back to the middle");
+        }
+        // Lying face up, top edge forward (gravity into the screen, -z): speeding up pushes toward +y.
+        {
+            GForceOperator g; setA(0, 0, -1);
+            run(g, out, 16, 16, 200, prm);
+            setA(0, 0.3f, -1); run(g, out, 16, 16, 50, prm); centroid(out, 16, cx, cy);
+            check(cy > 10 && near(cx, 7.5f, 0.5f), "G-Force flat: a push toward the bottom edge moves the dot down");
+        }
+        // A dash mount tipped back 30 degrees behaves like the upright one.
+        {
+            GForceOperator g; const float c = cosf(0.5236f), s = sinf(0.5236f);
+            setA(0, c, -s); run(g, out, 16, 16, 200, prm);
+            // Speeding up: a horizontal push toward the driver, in the tipped display's frame.
+            setA(0, c + 0.3f * s, -s + 0.3f * c); run(g, out, 16, 16, 50, prm);
+            check(near(g.pushY(), 0.3f, 0.04f) && near(g.pushX(), 0.0f, 0.02f), "G-Force: a tipped-back mount reads the same push");
+        }
+        // Turn 90: what was down is now left.
+        {
+            std::vector<ParameterValue> t = prm; t.push_back(ParameterValue(0.15f)); t.push_back(ParameterValue(20.0f)); t.push_back(ParameterValue(90.0f));
+            GForceOperator g; setA(0, 1, 0); run(g, out, 16, 16, 200, t);
+            setA(0, 1, 0.3f); run(g, out, 16, 16, 50, t); centroid(out, 16, cx, cy);
+            check(cx < 5 && near(cy, 7.5f, 0.6f), "G-Force: Turn 90 rotates the picture clockwise");
+        }
+        // Past full scale the dot stays on the display; a strip shows forward / back.
+        {
+            GForceOperator g; setA(0, 1, 0); run(g, out, 16, 16, 200, prm);
+            setA(0, 1, 2.0f); run(g, out, 16, 16, 50, prm);
+            check(lit(out) > 0 && out[15 * 16 + 7].r > 0, "G-Force: past full scale the dot is pinned at the edge (red)");
+            GForceOperator s; setA(0, 1, 0); run(s, out, 60, 1, 200, prm);
+            setA(0, 1, 0.3f); run(s, out, 60, 1, 50, prm); centroid(out, 60, cx, cy);
+            check(cx > 40, "G-Force on a strip: speeding up moves the dot toward the end");
+            GForceOperator one; run(one, out, 1, 1, 5, prm);
+            check(true, "G-Force: a 1x1 canvas doesn't crash");
+        }
     }
 
     printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");

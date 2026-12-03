@@ -1008,7 +1008,7 @@ export const scenarios = [
 
   {
     name: 'motion',
-    what: 'host unit test of motion reactivity: mount, processor, simulation, motion shapes, Sand / Fluid / Motion nodes (esp32/test/motion_test.cpp)',
+    what: 'host unit test of motion reactivity: mount, processor, simulation, motion shapes, Sand / Fluid / Motion / G-Force nodes (esp32/test/motion_test.cpp)',
     async run() {
       fs.mkdirSync(OUT_DIR, { recursive: true });
       const exe = path.join(OUT_DIR, 'motion_test');

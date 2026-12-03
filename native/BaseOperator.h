@@ -6,6 +6,7 @@
 #include <map>
 #include <functional>
 #include <set>
+#include <memory>
 #ifndef ESP32_BUILD
 #include <emscripten/emscripten.h>
 #endif

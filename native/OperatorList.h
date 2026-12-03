@@ -77,6 +77,7 @@
 #include "MotionOperator.h"
 #include "SandOperator.h"
 #include "FluidOperator.h"
+#include "GForceOperator.h"
 
 // Add your new operators here:
 // #include "RainbowOperator.h"
