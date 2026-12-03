@@ -127,6 +127,21 @@ int main() {
         t.push(jolt, gyro, 0.01f);
         t.push(upright, gyro, 0.01f);
         check(t.features().taps == 1 && t.features().tap > 0.9f, "a sharp jolt counts as one tap");
+        // A software double tap: a second jolt 0.25 s later, the first still ringing until 0.15 s.
+        {
+            Motion::Processor d = settled(upright);
+            float ring[3] = { 0, -1.25f, 0 };
+            d.push(jolt, gyro, 0.01f);
+            for (int i = 0; i < 14; i++) d.push(i % 2 ? upright : ring, gyro, 0.01f);
+            for (int i = 0; i < 10; i++) d.push(upright, gyro, 0.01f);
+            d.push(jolt, gyro, 0.01f);
+            d.push(upright, gyro, 0.01f);
+            check(d.features().taps == 1 && d.features().doubleTaps == 1, "software: two quick jolts are a single then a double tap");
+            for (int i = 0; i < 25; i++) d.push(upright, gyro, 0.01f);
+            d.push(jolt, gyro, 0.01f);
+            d.push(upright, gyro, 0.01f);
+            check(d.features().taps == 2 && d.features().doubleTaps == 1, "software: a third tap right after a double starts afresh");
+        }
         // Hardware-reported taps.
         Motion::Processor h = settled(upright);
         h.push(upright, gyro, 0.01f, 1, true);

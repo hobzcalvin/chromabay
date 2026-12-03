@@ -163,8 +163,11 @@ public:
             // A jolt: the magnitude jumping between two samples, while it was calm before.
             const float jolt = fabsf(mag - _lastMag);
             const float thr = 0.25f + (100.0f - (float)cfg.tapSens) * 0.012f; // 0.25..1.45 g
-            if (jolt > thr && _calm > 0.15f && _tapHold <= 0.0f) {
-                const bool dbl = _sinceTap < 0.45f;
+            // The second tap of a double lands while the first is still ringing, so it needs
+            // only a short calm; a lone tap needs a longer one.
+            const bool inDouble = _sinceTap < 0.5f && !_dblDone;
+            if (jolt > thr && _calm > (inDouble ? 0.04f : 0.15f) && _tapHold <= 0.0f && _sinceTap > 0.1f) {
+                const bool dbl = inDouble;
                 tapEvent(dbl);
             }
             _calm = jolt < 0.12f ? _calm + dt : 0.0f;
@@ -181,6 +184,7 @@ private:
     void tapEvent(bool dbl) {
         _f.tap = 1.0f;
         if (dbl) _f.doubleTaps++; else _f.taps++;
+        _dblDone = dbl;
         _tapHold = 0.08f;
         _sinceTap = 0.0f;
     }
@@ -189,6 +193,7 @@ private:
     float _sx = 0.0f, _sy = 1.0f, _sz = 0.0f;
     float _lastMag = 1.0f, _calm = 0.0f, _tapHold = 0.0f, _sinceTap = 10.0f;
     float _shakeHold = 0.0f, _fallTime = 0.0f;
+    bool _dblDone = false;
 };
 
 // ---------------------------------------------------------------------------------------

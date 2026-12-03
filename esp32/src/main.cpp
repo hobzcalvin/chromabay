@@ -3372,6 +3372,7 @@ static void detectBoard() {
     for (int p : { BOARD_SDA, BOARD_SCL }) if (p == buttonPin || pinUsedByStrip(p)) return;
     uint8_t addr = 0;
     uint8_t who = MotionInput::probe(BOARD_SDA, BOARD_SCL, addr);
+    if (MotionInput::isMpu(who)) who = 0; // the board carries an ST part; an MPU-6050 there is someone else's wiring
     // Once recognised, remembered: a probe that fails later (a hung bus, a damaged sensor)
     // must not quietly turn the board's mic / battery / status light defaults off.
     Preferences p;
@@ -3526,7 +3527,7 @@ static void processMotionConfig() {
         if      (!strcmp(key, "en"))     { m.enabled = x != 0; restart = true; }
         else if (!strcmp(key, "sda"))    { m.sda = pin(x); restart = true; }
         else if (!strcmp(key, "scl"))    { m.scl = pin(x); restart = true; }
-        else if (!strcmp(key, "addr"))   { m.addr = (uint8_t)(x == 0x6A || x == 0x6B ? x : 0); restart = true; }
+        else if (!strcmp(key, "addr"))   { m.addr = (uint8_t)(x == 0x6A || x == 0x6B || x == 0x68 || x == 0x69 ? x : 0); restart = true; }
         else if (!strcmp(key, "sim"))    { m.simulated = x != 0; restart = true; }
         else if (!strcmp(key, "ri"))     m.mount.right = (uint8_t)constrain(x, 0, 5);
         else if (!strcmp(key, "up"))     m.mount.up = (uint8_t)constrain(x, 0, 5);
@@ -4469,6 +4470,11 @@ void setup() {
         criticalSystemsOK = false;
     } else {
         Serial.printf("LED strips: %d\n", ledMgr.getNumStrips());
+        // Dark at once: LEDs come up in a random state (APA102s often half lit at full
+        // brightness), and until the first frame that load sits on the supply right through
+        // the radio's start-up current spike. On a USB-powered panel that browned the ESP32
+        // out in a loop (PIXO Pixel, 16x16 APA102 on USB).
+        ledMgr.blank();
         
         // Initialize pattern renderer
         patternRenderer = new PatternRendererBase(&ledMgr);
