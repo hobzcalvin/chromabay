@@ -1,7 +1,7 @@
 {
-  "version": "1.2.38-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.38-board.zip",
-  "buildDate": "2026-12-04T07:24:58Z",
-  "commitHash": "79256da55780a6c32ff73d60e61e5783ffcd1a2a",
-  "commitMessage": "CI: give sentry-micro's debug-file action a pinned sentry-cli too"
+  "version": "1.2.39-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.39-board.zip",
+  "buildDate": "2026-12-04T20:26:36Z",
+  "commitHash": "950c51a813d44408d358ea766d47dac700276201",
+  "commitMessage": "Add Node: Audio and Motion sections; crisp previews; phone motion right way up on iOS"
 }
