@@ -1,7 +1,7 @@
 {
-  "version": "1.2.31-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.31-board.zip",
-  "buildDate": "2026-12-03T19:01:18Z",
-  "commitHash": "6070fab54f8858b33a65cacdb0bb0dbb46781a63",
+  "version": "1.2.36-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.36-board.zip",
+  "buildDate": "2026-12-04T06:12:54Z",
+  "commitHash": "553ce32a172e1b6ba6eaa32585003d727656a63d",
   "commitMessage": "Rebase onto main: restore what main and the old merges had (relay /OE, content generations, WLED relay import, channel id)"
 }
