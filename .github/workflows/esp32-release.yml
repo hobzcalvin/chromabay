@@ -176,6 +176,13 @@ jobs:
           sed -i "s/#define FIRMWARE_VERSION \".*\"/#define FIRMWARE_VERSION \"${{ needs.plan.outputs.version }}\"/" esp32/src/firmware_version.h
           grep '#define FIRMWARE_VERSION' esp32/src/firmware_version.h
 
+      # sentry-micro's action uses a sentry-cli already on PATH and otherwise runs
+      # sentry.io/get-cli, which now installs the new `sentry` tool (no `sentry-cli` command).
+      - name: Install sentry-cli (pinned)
+        run: |
+          npm install --silent --no-save --prefix "$RUNNER_TEMP/sentry-cli" @sentry/cli@2.58.6
+          echo "$RUNNER_TEMP/sentry-cli/node_modules/.bin" >> "$GITHUB_PATH"
+
       # Builds this variant to a fixpoint (the load address it compiles in changes the image
       # it describes, so it re-measures until they agree), stamps the build-id into the ELF
       # as a non-ALLOC note, and uploads the debug files. `fwv0.1.x` is the same
