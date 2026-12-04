@@ -115,8 +115,10 @@ jobs:
       # Installed once for both source-map uploads and the release registration at the end.
       - name: Install sentry-cli
         run: |
-          curl -sL https://sentry.io/get-cli/ | INSTALL_DIR="$RUNNER_TEMP/sentry-cli" bash
-          echo "$RUNNER_TEMP/sentry-cli" >> "$GITHUB_PATH"
+          # From npm at a pinned version: sentry.io/get-cli now installs the new `sentry` tool,
+          # which has no `sentry-cli` command (it broke the firmware release on 2026-12-04).
+          npm install --silent --no-save --prefix "$RUNNER_TEMP/sentry-cli" @sentry/cli@2.58.6
+          echo "$RUNNER_TEMP/sentry-cli/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Build for GitHub Pages
         env:

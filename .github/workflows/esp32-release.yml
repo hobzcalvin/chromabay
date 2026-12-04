@@ -592,8 +592,10 @@ jobs:
         RELEASE: ${{ needs.plan.outputs.version }}
       run: |
         set -euo pipefail
-        curl -sL https://sentry.io/get-cli/ | INSTALL_DIR="$RUNNER_TEMP/sentry-cli" bash
-        export PATH="$RUNNER_TEMP/sentry-cli:$PATH"
+        # From npm at a pinned version: sentry.io/get-cli now installs the new `sentry` tool,
+        # which has no `sentry-cli` command (it broke this step on 2026-12-04).
+        npm install --silent --no-save --prefix "$RUNNER_TEMP/sentry-cli" @sentry/cli@2.58.6
+        export PATH="$RUNNER_TEMP/sentry-cli/node_modules/.bin:$PATH"
         # --ignore-missing: a commit sentry cannot resolve (a force-push, a rewritten
         # history) should not fail a firmware release that is otherwise fine.
         sentry-cli releases new "$RELEASE"
