@@ -1,7 +1,7 @@
 {
-  "version": "1.2.386",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.386.zip",
-  "buildDate": "2026-12-03T18:59:54Z",
-  "commitHash": "7f076fcd01d54561499375f929aff12d22add969",
-  "commitMessage": "APA102 over hardware SPI, a per-strip SPI clock, and notes when a strip can't get it"
+  "version": "1.2.387",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.387.zip",
+  "buildDate": "2026-12-04T06:11:47Z",
+  "commitHash": "e90ff6d7ca75673e3ef7a3dd7884d80722407483",
+  "commitMessage": "LED settings: Clock Speed goes down to 100 kHz (long or worn APA102 chains)"
 }
