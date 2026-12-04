@@ -1,7 +1,7 @@
 {
-  "version": "1.2.37-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.37-board.zip",
-  "buildDate": "2026-12-04T07:21:45Z",
-  "commitHash": "f40dd9f3f146c979ae10247f58b1e26ff0e14951",
-  "commitMessage": "CI: install sentry-cli from npm, pinned (sentry.io/get-cli now installs a different tool)"
+  "version": "1.2.38-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.38-board.zip",
+  "buildDate": "2026-12-04T07:24:58Z",
+  "commitHash": "79256da55780a6c32ff73d60e61e5783ffcd1a2a",
+  "commitMessage": "CI: give sentry-micro's debug-file action a pinned sentry-cli too"
 }
