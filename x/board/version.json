@@ -1,7 +1,7 @@
 {
-  "version": "1.2.36-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.36-board.zip",
-  "buildDate": "2026-12-04T06:12:54Z",
-  "commitHash": "553ce32a172e1b6ba6eaa32585003d727656a63d",
-  "commitMessage": "Rebase onto main: restore what main and the old merges had (relay /OE, content generations, WLED relay import, channel id)"
+  "version": "1.2.37-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.37-board.zip",
+  "buildDate": "2026-12-04T07:21:45Z",
+  "commitHash": "f40dd9f3f146c979ae10247f58b1e26ff0e14951",
+  "commitMessage": "CI: install sentry-cli from npm, pinned (sentry.io/get-cli now installs a different tool)"
 }
