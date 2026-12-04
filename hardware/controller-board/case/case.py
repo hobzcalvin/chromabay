@@ -52,17 +52,19 @@ VARIANTS = {
 }
 BOSS_R = 2.6            # screw boss radius (M2 pilot 1.6 mm in the bottom, 2.4 clearance + head counterbore in the lid)
 LIP_H = 1.6             # depth of the board lip
+BOSS_X = (2.6, 36.0 - 2.6)
+BOSS_Y = 66.0 + 5.2 - 2.4  # board H + ANT_OVERHANG - 2.4
+SCREWS = (6, 8, 10, 12, 16, 20, 25)   # stock M2 lengths (pan or countersunk head)
 CELL_Y0 = 11.0          # the strip under the nose stays solid (mic channel)
 
 # ---------------------------------------------------------------- features (match gen_pcb.py)
 # The board's end tab runs through the end wall, so the board edge is flush with the case face.
 # The button and switch overhang the board edge and stick out past the case on their own.
-END = [  # business-end openings in the lid wall: (name, x_centre, z_centre, width, height, corner radius)
-    ("button", 8.67, TOP + 0.95, 5.2, 2.1, 0.4),   # button body + plunger
-    ("usb", 17.1, TOP + 1.6, 9.6, 3.8, 1.2),
-    ("led", 22.3, TOP + 0.6, 1.4, 1.2, 0.3),       # light slot beside the USB-C; the LED sits behind it
-    ("switch", 26.48, TOP + 0.85, 7.0, 1.9, 0.4),  # switch body + handle travel
-]
+# One window spans the button, USB-C, status LED and switch (x 6.07..29.98 on the board). Separate
+# holes left 1 mm and 0.02 mm webs between them that no 0.4 mm nozzle can print. The window stays
+# 1 mm inside the straight part of the end wall (x 5..31) and is cut only through the wall, so the
+# rounded nose corners stay whole.
+END_WIN = (6.0, 30.0, TOP + 3.6)   # x0, x1, top (the bottom edge is the seam)
 MIC_X, MIC_Y = 9.0, 6.7           # bottom-port mic -> channel under the board -> end face
 SIDE_NOTCHES = [  # (side, y_centre, width): U-notches at the seam for laid-in wires
     ("left", 20.8, 4.0),          # battery lead, external-battery builds (two <=1.5 mm OD wires side by side)
@@ -79,11 +81,26 @@ def write_3mf(path, parts):
     x_off = 0.0
     for i, (pname, wp) in enumerate(parts, 1):
         shape = wp.val() if hasattr(wp, "val") else wp
-        verts, tris = shape.tessellate(0.03, 0.2)
+        verts, tris = shape.tessellate(0.02, 0.15)
         bb = shape.BoundingBox()
         dx, dy, dz = -bb.xmin + x_off, -bb.ymin, -bb.zmin
         x_off += bb.xlen + 8
-        v = "".join(f'<vertex x="{p.x + dx:.4f}" y="{p.y + dy:.4f}" z="{p.z + dz:.4f}"/>' for p in verts)
+        # OCC tessellates face by face, so shared edges come out as duplicate vertices. Weld them,
+        # or the slicer sees an open mesh and has to guess (dropped or doubled walls).
+        index, pts, remap = {}, [], []
+        for p in verts:
+            key = (round(p.x + dx, 4), round(p.y + dy, 4), round(p.z + dz, 4))
+            if key not in index:
+                index[key] = len(pts)
+                pts.append(key)
+            remap.append(index[key])
+        tris = [(remap[a], remap[b], remap[c]) for a, b, c in tris]
+        tris = [t for t in tris if len(set(t)) == 3]
+        # OCC leaves a few zero-area slivers where faces meet, as back-to-back triangle pairs: drop both
+        from collections import Counter
+        seen = Counter(tuple(sorted(t)) for t in tris)
+        tris = [t for t in tris if seen[tuple(sorted(t))] == 1]
+        v = "".join(f'<vertex x="{x:.4f}" y="{y:.4f}" z="{z:.4f}"/>' for x, y, z in pts)
         t = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in tris)
         objs.append(f'<object id="{i}" name="{pname}" type="model"><mesh><vertices>{v}</vertices>'
                     f'<triangles>{t}</triangles></mesh></object>')
@@ -151,10 +168,12 @@ def build(name, bay, cell, cyl=0):
     body = body.cut(cq.Workplane("XY").box(tx1 - tx0, outline.TAB + 1, TOP + 0.05, centered=False)
                     .translate((tx0, -1, 0)))
     # business-end openings
-    ey = -0.5
-    for _, x, z, w, h, r in END:
-        c = cq.Workplane("XZ").center(x, z).rect(w, h).extrude(-3).translate((0, ey, 0))
-        body = body.cut(c.edges("|Y").fillet(r))
+    ex0, ex1, ez1 = END_WIN
+    y_in = outline.TAB - GAP            # inner face of the end wall (its outer face is y = 0)
+    win = (cq.Workplane("XY").box(ex1 - ex0, y_in + 1.0 + 0.05, ez1 - TOP + 1.0, centered=False)
+           .translate((ex0, -1.0, TOP - 1.0)).edges("|Y and >Z").fillet(1.0))
+    body = body.cut(win.intersect(cq.Workplane("XY").box(ex1 - ex0 + 2, 10, ez1 - TOP + 2, centered=False)
+                                  .translate((ex0 - 1, -2, TOP))))
     # OUT1 push-in window (right wall) + release-button slot (lid)
     wy0, wy1, wh = WAGO_WINDOW
     body = body.cut(cq.Workplane("XY").box(WALL + 1.2, wy1 - wy0, wh, centered=False)
@@ -167,12 +186,19 @@ def build(name, bay, cell, cyl=0):
         xw = -(GAP + WALL) - 0.5 if side == "left" else outline.W + GAP + WALL + 0.5
         n = cq.Workplane("YZ").center(y, TOP + 0.4).rect(w, 2.0).extrude(3 if side == "left" else -3)
         body = body.cut(n.edges("|X").fillet(0.9).translate((xw, 0, 0)))
-    # two M2 screw bosses past the antenna end
-    for bx in (2.6, outline.W - 2.6):
-        by = outline.H + ANT_OVERHANG - 2.4
-        body = body.union(cq.Workplane("XY").circle(BOSS_R).extrude(z1 - ROOF - z0 - FLOOR)
-                          .translate((bx, by, z0 + FLOOR)))
-        body = body.cut(cq.Workplane("XY").circle(0.8).extrude(z1 - z0 + 2).translate((bx, by, z0 - 1)))
+    # two M2 screw bosses past the antenna end, filled out to the side and end walls: a free-standing
+    # boss left 0.1-0.3 mm slivers between it and the walls, which print as loose strands
+    y_far = outline.H + ANT_OVERHANG + GAP          # inner face of the far wall
+    for bx in BOSS_X:
+        x_side = -GAP - 0.2 if bx < outline.W / 2 else outline.W + GAP + 0.2
+        corner = (cq.Workplane("XY").circle(BOSS_R).extrude(z1 - ROOF - z0 - FLOOR).translate((bx, BOSS_Y, 0))
+                  .union(cq.Workplane("XY").box(abs(bx - x_side), y_far + 0.2 - BOSS_Y, z1 - ROOF - z0 - FLOOR,
+                                                centered=False).translate((min(bx, x_side), BOSS_Y, 0)))
+                  .union(cq.Workplane("XY").box(BOSS_R * 2, y_far + 0.2 - BOSS_Y, z1 - ROOF - z0 - FLOOR,
+                                                centered=False).translate((bx - BOSS_R, BOSS_Y, 0))))
+        body = body.union(corner.translate((0, 0, z0 + FLOOR)))
+        # blind pilot: stops 0.6 mm above the outside of the floor, so the bottom stays closed
+        body = body.cut(cq.Workplane("XY").circle(0.8).extrude(z1 - z0).translate((bx, BOSS_Y, z0 + 0.6)))
 
     big = 300
     bottom = body.intersect(cq.Workplane("XY").box(big, big, big, centered=(True, True, False))
@@ -180,14 +206,23 @@ def build(name, bay, cell, cyl=0):
     lid = body.intersect(cq.Workplane("XY").box(big, big, big, centered=(True, True, False))
                          .translate((0, 0, TOP)))
     bottom, lid = bottom.mirror("XZ"), lid.mirror("XZ")
-    # logo engraved (not raised): the lid prints roof-down, so the roof must be flat
-    lid = lid.cut(cq.Workplane("XY").workplane(offset=z1 - 0.4).center(outline.W / 2 - 3, -outline.H * 0.62)
-                  .transformed(rotate=(0, 0, 180))
-                  .text("ChromaBay", 4.0, 1.0, combine=False, halign="center", valign="center"))
-    for bx in (2.6, outline.W - 2.6):
-        by = -(outline.H + ANT_OVERHANG - 2.4)          # mirrored frame
+    # Screw: the head sits in a recess in the lid sized so the tip ends 0.2 mm above the pilot's end.
+    # The recess ends in a 45 deg cone, not a flat step: the lid prints roof-down, and a flat step
+    # is an unsupported ring that prints as loose strands over the hole.
+    screw = max(L for L in SCREWS if z1 - z0 - L >= 1.8)
+    recess = min(z1 - z0 - screw, z1 - TOP - 2.0)
+    for bx in BOSS_X:
+        by = -BOSS_Y                                     # mirrored frame
         lid = lid.cut(cq.Workplane("XY").circle(1.2).extrude(z1 - TOP + 2).translate((bx, by, TOP - 1)))
-        lid = lid.cut(cq.Workplane("XY").circle(2.1).extrude(2).translate((bx, by, z1 - 1.4)))
+        cone = cq.Solid.makeCone(1.2, 2.2, 1.0, cq.Vector(bx, by, z1 - recess), cq.Vector(0, 0, 1))
+        lid = lid.cut(cq.Workplane("XY").add(cone)).cut(
+            cq.Workplane("XY").circle(2.2).extrude(recess + 1.0).translate((bx, by, z1 - recess + 1.0 - 0.01)))
+    # Logo engraved 0.6 mm into the outside of the left wall. On the roof it was on the bed face,
+    # where a shallow engraving all but vanishes. On a wall it prints as clean vertical detail.
+    logo_plane = cq.Plane(origin=(-(GAP + WALL) + 0.6, -(outline.H * 0.5 + 8.5), (TOP + z1 - ROOF) / 2 + 0.3),
+                          xDir=(0, -1, 0), normal=(-1, 0, 0))
+    lid = lid.cut(cq.Workplane(logo_plane).text("ChromaBay", 4.6, 1.2, combine=False, halign="center",
+                                                valign="center", kind="bold"))
     os.makedirs(OUT, exist_ok=True)
     cq.exporters.export(bottom, os.path.join(OUT, f"{name}-bottom.stl"), tolerance=0.05)
     cq.exporters.export(lid, os.path.join(OUT, f"{name}-lid.stl"), tolerance=0.05)
@@ -210,9 +245,6 @@ def build(name, bay, cell, cyl=0):
              .translate(((outline.W - cw) / 2, -CELL_Y0 - cl, -0.4 - ch)).edges("|Y").fillet(1.0))
         cq.exporters.export(c, os.path.join(OUT, f"{name}-cell.stl"), tolerance=0.05)
     bb = body.val().BoundingBox()
-    # screw: through the lid under the counterbore, into the bottom boss, tip short of the floor
-    reach = (z1 - 1.4 - TOP) + (TOP - z0) - 0.4
-    screw = max(L for L in (6, 8, 10, 12, 16, 20, 25) if L <= reach)
     write_3mf(os.path.join(PRINT, f"{name}.3mf"), [
         ("bottom", bottom),
         ("lid", lid.rotate((0, 0, 0), (1, 0, 0), 180).translate((outline.W + 2 * (GAP + WALL) + 6, 0, 0))),

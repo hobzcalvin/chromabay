@@ -778,11 +778,22 @@ Open one in PrusaSlicer, pick your printer profile, slice. No supports.
 
 - **Material:** PETG for real use (it sits on a Li-ion cell and a 5 V boost that gets warm; PLA softens around 55 °C).
   PLA is fine for fit tests.
-- **Settings:** 0.2 mm layers (0.15 mm for a nicer roof logo), 3 perimeters, 15–20 % infill, no supports, no brim.
-- **Screws:** 2 × M2 per case, through the lid into the bottom bosses (1.6 mm pilot, self-tapping or machine screws
-  both bite in PETG/PLA): external M2×8, slim M2×12, thick M2×16, 18650 / brick M2×25.
+- **Settings:** 0.2 mm layers, 3 perimeters, 15–20 % infill, no supports, no brim. Use the satin or textured
+  sheet with glue stick or a release agent (PETG can bond too hard to smooth PEI) and the stock Prusament PETG
+  profile. If layers split, dry the filament (PETG picks up water in days; it pops and strings) and cut part
+  cooling for the first few layers of walls.
+- **Screws:** 2 × M2 per case, from the top through the lid into blind 1.6 mm pilots in the bottom bosses (the
+  floor stays closed). Pan-head or countersunk, self-tapping or machine screws all work in PETG: external M2×8,
+  slim M2×12, thick M2×16, 18650 / brick M2×25. The head sits in a Ø4.4 recess whose depth is set per variant so
+  each screw ends just short of the pilot's end.
+- **Design rules the generator keeps** (rev 1 prints showed what happens otherwise): no web or wall thinner than
+  ~2 mm (button / USB / LED / switch share one end window instead of four holes with 1 mm and 0.02 mm webs
+  between them); cuts go only through the wall, never into the rounded nose corners; no flat overhangs on the
+  lid, which prints roof-down (the screw recess ends in a 45° cone); the logo is engraved in the left wall of
+  the lid, not on the bed face; bosses are merged into the corner walls (no sub-mm slivers); 3MF meshes are
+  welded and watertight.
 - **Board:** snap off the JLC break-off rail; the case is sized for the bare 36 × 66 mm board plus the antenna overhang.
-- **Print `external` first** as a fit check (fastest): USB-C, button, switch, LED slot, WAGO window and release slot.
+- **Print `external` first** as a fit check (fastest): end window (USB-C, button, switch, LED), WAGO window and release slot.
 - **Pouch builds (slim / thick):** the pouch sits 0.4 mm under the board. Trim every through-hole lead and solder
   joint on the underside flush and put a layer of Kapton tape over the underside before fitting the cell.
 
