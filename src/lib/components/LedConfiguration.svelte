@@ -331,7 +331,7 @@
   // The firmware gives hardware SPI to the first 4-wire strip whose pins can carry it (any two
   // different output pins: the GPIO matrix routes SPI anywhere). Any other 4-wire strip gets a
   // slower software clock. These mirror that so the note is right before the config is saved.
-  const SPI_KHZ_CHOICES = [500, 1000, 2000, 4000, 8000, 10000, 15000];
+  const SPI_KHZ_CHOICES = [100, 200, 250, 500, 1000, 2000, 4000, 8000, 10000, 15000];
   const fmtKhz = (k: number) => (k >= 1000 ? `${k / 1000} MHz` : `${k} kHz`);
   function spiKhzChoices(strip: LedStripConfig): number[] {
     const cur = strip.spiKhz ?? 0;
