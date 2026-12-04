@@ -1,6 +1,7 @@
 <script lang="ts">
   // Full-screen Add-Node picker. Operators are split into "Generators" (produce a pattern
-  // from nothing) and "Modifiers" (transform an input) and shown with LIVE WASM previews:
+  // from nothing), "Audio" and "Motion" (generators driven by the mic / motion sensor) and
+  // "Modifiers" (transform an input) and shown with LIVE WASM previews:
   // generators render their canonical default look; modifiers run on a canonical duck image
   // (Blend also gets the RGB venn as its second input). Pick one to add it; Esc / backdrop
   // / × to dismiss.
@@ -25,8 +26,17 @@
   const isGeneratorOp = (type: string) => isGeneratorType(type);
 
   const ops = $derived(nodeTypes.filter((n) => n && n.type && n.type !== 'output'));
-  const generators = $derived(open ? ops.filter((n) => isGeneratorOp(n.type)) : []);
-  const modifiers = $derived(open ? ops.filter((n) => !isGeneratorOp(n.type)) : []);
+  // Sensor-driven generators get their own sections after the plain ones, so the main list
+  // stays about looks. (They're still generators: no image input.)
+  const AUDIO = new Set(['audio']);
+  const MOTION = new Set(['motion', 'sand', 'fluid', 'gforce']);
+  const sections = $derived(open ? [
+    { title: 'Generators', gen: true,
+      list: ops.filter((n) => isGeneratorOp(n.type) && !AUDIO.has(n.type) && !MOTION.has(n.type)) },
+    { title: 'Audio', gen: true, list: ops.filter((n) => AUDIO.has(n.type)) },
+    { title: 'Motion', gen: true, list: ops.filter((n) => MOTION.has(n.type)) },
+    { title: 'Modifiers', gen: false, list: ops.filter((n) => !isGeneratorOp(n.type)) },
+  ].filter((sec) => sec.list.length > 0) : []);
 
   function pick(nodeType: any) {
     onSelect(nodeType);
@@ -51,7 +61,7 @@
       </header>
 
       <div class="addnode-scroll">
-        {#each [{ title: 'Generators', list: generators, gen: true }, { title: 'Modifiers', list: modifiers, gen: false }] as section}
+        {#each sections as section (section.title)}
           <section>
             <h3>{section.title}</h3>
             <div class="addnode-grid">
