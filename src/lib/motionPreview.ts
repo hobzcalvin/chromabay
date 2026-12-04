@@ -27,8 +27,16 @@ function wasm(): any {
 
 let listener: ((e: DeviceMotionEvent) => void) | null = null;
 let lastT = 0;
-// accelerationIncludingGravity per the spec reads +1 g UP at rest, like the board's sensor.
-const sign = 1;
+// accelerationIncludingGravity per the spec (and on Android) reads +1 g UP at rest, like the
+// board's sensor. iOS / iPadOS (Safari and WKWebView, so the app too) report it the other way
+// round, as gravity itself: lying face up gives z = -9.8 there instead of +9.8. Left as is,
+// water falls toward the top of the phone.
+function isAppleMobile(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /iPad|iPhone|iPod/.test(navigator.userAgent)
+    // iPadOS asks for desktop sites as a Mac; a Mac with a touch screen is an iPad.
+    || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+}
 
 export function phoneMotionAvailable(): boolean {
   return typeof window !== 'undefined' && 'DeviceMotionEvent' in window;
@@ -53,6 +61,7 @@ export async function startPhoneMotion(): Promise<boolean> {
   }
   lastT = 0;
   let got = false;
+  const sign = isAppleMobile() ? -1 : 1;
   listener = (e: DeviceMotionEvent) => {
     const a = e.accelerationIncludingGravity;
     if (!a || a.x == null || a.y == null || a.z == null) return;

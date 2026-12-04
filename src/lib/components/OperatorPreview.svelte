@@ -7,12 +7,22 @@
   // Transform is the exception: its real defaults are intentionally neutral for newly-created
   // nodes, while this chooser thumbnail applies a small warpy demo to advertise the effect.
   // Only animates while on-screen (IntersectionObserver) to keep many previews cheap.
+  //
+  // Scaling: the operator renders at a small fixed size (W x H) and is shown much bigger. The
+  // browser's own CSS scaling is bilinear, which smears every pixel into its neighbours. Instead
+  // we "sharp-bilinear" it: blow the frame up by a whole number with no smoothing (crisp, even
+  // blocks), then let the browser smooth only the last, sub-2x step down to the canvas's real
+  // device-pixel size. Pixels stay square and sharp, with just their edges anti-aliased.
   import { onMount } from 'svelte';
   import { getVennInput, getWhiteXInput } from '$lib/previewImages';
 
   let { op, isGenerator }: { op: string; isGenerator: boolean } = $props();
 
-  const W = 96, H = 72, N = W * H * 3;
+  // The particle sims show their own grid instead: Fluid simulates at most 32 cells a side and
+  // would otherwise draw them smoothed over 96 x 72; at 32 x 24 each cell is one crisp block,
+  // like on an LED matrix.
+  const LED_RES = new Set(['fluid', 'sand']);
+  const W = LED_RES.has(op) ? 32 : 96, H = LED_RES.has(op) ? 24 : 72, N = W * H * 3;
   let canvas: HTMLCanvasElement;
 
   onMount(() => {
@@ -24,7 +34,36 @@
     let outPtr = 0, in1Ptr = 0, in2Ptr = 0;
     let m: any = null;
     const ctx = canvas.getContext('2d')!;
-    const img = ctx.createImageData(W, H);
+    // Frames land here at native size, then are scaled onto `canvas` (see the note at the top).
+    const src = document.createElement('canvas');
+    src.width = W; src.height = H;
+    const srcCtx = src.getContext('2d')!;
+    const big = document.createElement('canvas');
+    const bigCtx = big.getContext('2d')!;
+    const img = srcCtx.createImageData(W, H);
+
+    function present() {
+      const cw = canvas.width, ch = canvas.height;
+      const k = Math.max(1, Math.floor(Math.min(cw / W, ch / H)));
+      if (big.width !== W * k || big.height !== H * k) { big.width = W * k; big.height = H * k; }
+      bigCtx.imageSmoothingEnabled = false;
+      bigCtx.drawImage(src, 0, 0, W * k, H * k);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(big, 0, 0, cw, ch);
+    }
+
+    // Keep the canvas's backing store at its on-screen size in device pixels.
+    const ro = new ResizeObserver(() => {
+      const r = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const cw = Math.max(W, Math.round(r.width * dpr)), ch = Math.max(H, Math.round(r.height * dpr));
+      if (canvas.width !== cw || canvas.height !== ch) {
+        canvas.width = cw; canvas.height = ch;
+        if (m) present(); // resizing clears the canvas; redraw the last frame
+      }
+    });
+    ro.observe(canvas);
 
     function copyImageDataToBuffer(src: ImageData, ptr: number) {
       const heap = m.HEAPU8;
@@ -82,7 +121,8 @@
           img.data[i + 2] = heap[j + 2];
           img.data[i + 3] = 255;
         }
-        ctx.putImageData(ledToScreen(img), 0, 0); // LED values → screen (display only)
+        srcCtx.putImageData(ledToScreen(img), 0, 0); // LED values → screen (display only)
+        present();
       }
       raf = requestAnimationFrame(frame);
     }
@@ -107,6 +147,7 @@
     return () => {
       disposed = true;
       io.disconnect();
+      ro.disconnect();
       if (raf) cancelAnimationFrame(raf);
       if (m && inst >= 0) {
         m.ccall('destroyOperatorInstance', null, ['number'], [inst]);
@@ -118,7 +159,7 @@
   });
 </script>
 
-<canvas bind:this={canvas} width={W} height={H} class="op-preview"></canvas>
+<canvas bind:this={canvas} width={96} height={72} class="op-preview"></canvas>
 
 <style>
   .op-preview {
