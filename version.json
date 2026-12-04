@@ -1,7 +1,7 @@
 {
-  "version": "1.2.387",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.387.zip",
-  "buildDate": "2026-12-04T06:11:47Z",
-  "commitHash": "e90ff6d7ca75673e3ef7a3dd7884d80722407483",
-  "commitMessage": "LED settings: Clock Speed goes down to 100 kHz (long or worn APA102 chains)"
+  "version": "1.2.388",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.388.zip",
+  "buildDate": "2026-12-04T16:59:20Z",
+  "commitHash": "f0502a7cc2859594be2a44368db5ca35fb9e8143",
+  "commitMessage": "CI: give sentry-micro's debug-file action a pinned sentry-cli too"
 }
