@@ -151,3 +151,38 @@ test('Blend Key mode: input 2 overwrites input 1 wherever input 2 is lit, input 
   expect(out.slice(6, 9)).toEqual([21, 100, 15]);   // near-black fringe fades (50% at 32)
   expect(out.slice(9, 12)).toEqual([255, 255, 255]);
 });
+
+test('Feedback Smooth mode eases toward the input both ways and actually arrives', () => {
+  const info = m.ccall('getOperatorParameterInfo', 'string', ['string', 'number'], ['feedback', 5]);
+  expect(info).toContain('Smooth');
+  const W = 2, H = 1, N = W * H * 3;
+  const id = m.ccall('createOperatorInstance', 'number', ['string'], ['feedback']);
+  const setF = (i: number, v: number) => m.ccall('setOperatorFloatParameter', null, ['number', 'number', 'number'], [id, i, v]);
+  setF(0, 0.4); setF(1, 1); setF(2, 0); setF(3, 0); setF(4, 0); // 40% left after 1 s, no motion
+  m.ccall('setOperatorIntParameter', null, ['number', 'number', 'number'], [id, 5, 3]);
+  const inp = m._malloc(N), o = m._malloc(N);
+  let t = 0;
+  const run = (v: number, frames: number) => {
+    m.HEAPU8.fill(v, inp, inp + N);
+    for (let k = 0; k < frames; k++) {
+      t += 16;
+      m.ccall('renderOperator', null, ['number', 'number', 'number', 'number', 'number', 'number', 'number', 'number'],
+        [id, inp, 0, o, W, H, t, 16]);
+    }
+    return m.HEAPU8[o];
+  };
+  expect(run(0, 1)).toBe(0);                // first frame is the input
+  const first = run(255, 1);
+  expect(first).toBeGreaterThan(0);          // starts moving at once...
+  expect(first).toBeLessThan(10);            // ...but doesn't jump
+  const oneSec = run(255, 62);               // ~1 s in: 60% of the way (255 * 0.6 = 153)
+  expect(oneSec).toBeGreaterThan(145);
+  expect(oneSec).toBeLessThan(160);
+  expect(run(255, 60 * 15)).toBe(255);       // the slow tail doesn't stall short of the target
+  const down = run(0, 62);                   // and it eases down too
+  expect(down).toBeGreaterThan(95);
+  expect(down).toBeLessThan(110);
+  expect(run(0, 60 * 15)).toBe(0);
+  m._free(inp); m._free(o);
+  m.ccall('destroyOperatorInstance', null, ['number'], [id]);
+});

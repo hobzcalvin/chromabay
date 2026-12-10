@@ -9,9 +9,17 @@
 // infinite zoom tunnels, spirals. Self-contained (no graph cycle) — it keeps its own copy of last
 // frame. All motion is per-second and scaled by the real frame delta, so it looks the same at any
 // frame rate; zoom/rotate/shift are relative, so it's resolution-independent too.
+// Smooth mode is temporal smoothing (a per-pixel exponential lag): changes in the input take
+// time to appear, getting brighter as well as darker. With zoom 1 and rotate/drift 0 it's pure
+// smoothing.
 class FeedbackOperator : public BaseOperator {
     std::vector<CRGB> _prev;   // last frame's output (persists across frames)
     bool _have = false;
+    // Smooth mode only (allocated on first use, 6 B/px): the smoothed frame in 8.8 fixed
+    // point. At 8 bits a slow exponential approach stalls short of its target (the
+    // per-frame step rounds to 0), so the tail would never arrive; 16 bits lets it finish.
+    std::vector<uint16_t> _acc;
+    bool _accValid = false;
 
     // Bilinear sample of _prev at (fx,fy); black outside the canvas so new edges come from input.
     inline CRGB sample(float fx, float fy, uint32_t w, uint32_t h) const {
@@ -47,7 +55,7 @@ public:
         float rotate   = getFloat(params, 2, 15.0f);  // deg / sec
         float dx       = getFloat(params, 3, 0.0f);   // fraction of width / sec
         float dy       = getFloat(params, 4, 0.0f);   // fraction of height / sec
-        int mode       = getInt(params, 5, 0);        // 0 Lighten, 1 Add, 2 Screen
+        int mode       = getInt(params, 5, 0);        // 0 Lighten, 1 Add, 2 Screen, 3 Smooth
 
         // Frame-rate independent: express the per-frame amounts from per-second params over dt.
         float dt = (float)deltaTimeMs * 0.001f;
@@ -58,7 +66,52 @@ public:
         float txPx = dx * dt * (float)width;
         float tyPx = dy * dt * (float)height;
 
+        if (mode != 3) _accValid = false; // re-seed from the last frame when Smooth is picked again
+
         if (!in1) { for (uint32_t i = 0; i < total; i++) out[i] = CRGB::Black; }
+        else if (mode == 3) {
+            // Smooth: the output EASES toward the input instead of jumping to it, in both
+            // directions (the other modes only smooth the way down: a brighter input shows
+            // up at once). Each second, `feedback` of the remaining difference is left, so
+            // 0 = no smoothing, ~0.4 = about 1 s to settle, 1 = frozen.
+            if (_acc.size() != total * 3) { _acc.assign(total * 3, 0); _accValid = false; }
+            if (!_accValid) {
+                // Seed from what's on screen (no jump when switching modes), else the input.
+                bool fromPrev = _have && _prev.size() == total;
+                for (uint32_t i = 0; i < total; i++) {
+                    const CRGB& c = fromPrev ? _prev[i] : in1[i];
+                    _acc[i * 3] = c.r << 8; _acc[i * 3 + 1] = c.g << 8; _acc[i * 3 + 2] = c.b << 8;
+                }
+                _accValid = true;
+            }
+            bool still = fabsf(Z - 1.0f) < 1e-6f && rad == 0.0f && txPx == 0.0f && tyPx == 0.0f;
+            float cx = width * 0.5f, cy = height * 0.5f;
+            float cs = cosf(-rad), sn = sinf(-rad), invZ = 1.0f / Z;
+            for (uint32_t y = 0; y < height; y++) {
+                for (uint32_t x = 0; x < width; x++) {
+                    size_t i = (size_t)y * width + x;
+                    float pr, pg, pb; // previous smoothed value at this pixel (x256)
+                    if (still || !_have || _prev.size() != total) {
+                        pr = _acc[i * 3]; pg = _acc[i * 3 + 1]; pb = _acc[i * 3 + 2];
+                    } else {
+                        // With zoom/rotate/drift the old frame moves too; sample last frame's
+                        // output (8-bit is fine here: motion hides the slow tail).
+                        float px = (float)x - txPx - cx, py = (float)y - tyPx - cy;
+                        float rx = px * cs - py * sn, ry = px * sn + py * cs;
+                        CRGB c = sample(cx + rx * invZ, cy + ry * invZ, width, height);
+                        pr = c.r * 256.0f; pg = c.g * 256.0f; pb = c.b * 256.0f;
+                    }
+                    const CRGB& ic = in1[i];
+                    float tr = ic.r * 256.0f, tg = ic.g * 256.0f, tb = ic.b * 256.0f;
+                    float nr = tr + (pr - tr) * fb, ng = tg + (pg - tg) * fb, nb = tb + (pb - tb) * fb;
+                    _acc[i * 3] = (uint16_t)(nr + 0.5f);
+                    _acc[i * 3 + 1] = (uint16_t)(ng + 0.5f);
+                    _acc[i * 3 + 2] = (uint16_t)(nb + 0.5f);
+                    auto to8 = [](uint16_t v) { uint32_t q = ((uint32_t)v + 128) >> 8; return (uint8_t)(q > 255 ? 255 : q); };
+                    out[i] = CRGB(to8(_acc[i * 3]), to8(_acc[i * 3 + 1]), to8(_acc[i * 3 + 2]));
+                }
+            }
+        }
         else if (!_have || _prev.size() != total) {
             for (uint32_t i = 0; i < total; i++) out[i] = in1[i]; // first frame: just the input
         } else {
@@ -106,7 +159,7 @@ public:
             ParameterInfo("dx", "Drift X /sec", ParameterInfo::FLOAT, 0.0f, -1.0f, 1.0f),
             ParameterInfo("dy", "Drift Y /sec", ParameterInfo::FLOAT, 0.0f, -1.0f, 1.0f),
             ParameterInfo("mode", "Blend", ParameterInfo::SELECT, 0,
-                std::vector<std::string>{ "Lighten", "Add", "Screen" })
+                std::vector<std::string>{ "Lighten", "Add", "Screen", "Smooth" })
         };
     }
 };
