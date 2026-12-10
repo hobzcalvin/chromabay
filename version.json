@@ -1,7 +1,7 @@
 {
-  "version": "1.2.391",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.391.zip",
-  "buildDate": "2026-12-10T16:25:27Z",
-  "commitHash": "31d69aa7d48ea0268d9ad3b204615de1552f2ebd",
-  "commitMessage": "Firmware: join WiFi in the background, and keep retrying from a BLE fallback"
+  "version": "1.2.392",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.392.zip",
+  "buildDate": "2026-12-10T17:35:39Z",
+  "commitHash": "a10659921e7513ab51fbc7763f7f7448f5578df1",
+  "commitMessage": "Emulator tests: find a console line a core error log was printed into"
 }
