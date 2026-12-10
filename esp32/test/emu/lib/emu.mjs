@@ -199,12 +199,45 @@ export class Run {
 
   /** Console lines, all boots or one. */
   console(boot) { return boot === undefined ? this.boots.flat() : (this.boots[boot] || []); }
-  has(text, boot) { return this.console(boot).some((l) => (text instanceof RegExp ? text.test(l) : l.includes(text))); }
+  has(text, boot) {
+    const hit = (l) => (text instanceof RegExp ? text.test(l) : l.includes(text));
+    return this.console(boot).some(hit) || rejoinSpliced(this.console(boot)).some(hit);
+  }
   find(re, boot) { for (const l of this.console(boot)) { const m = l.match(re); if (m) return m; } return null; }
   bleOf(kind) { return this.ble.filter((e) => e.kind === kind); }
 
   /** The last n console lines, for a failure report. */
   tail(n = 40) { return this.console().slice(-n).join('\n'); }
+}
+
+/**
+ * The console with interrupted lines put back together.
+ *
+ * The core's log_e() and the firmware's Serial.print() reach the same UART by different paths,
+ * so an error logged mid-line lands in the middle of it, and its newline ends the first half:
+ *
+ *   Pattern renderer initial[  1017][E][vfs_api.cpp:105] open(): /littlefs/... does not exist
+ *   ized
+ *
+ * The firmware said "Pattern renderer initialized"; the console just doesn't show it on one
+ * line. Seen on the C3 and S3 release images, intermittently. Here a line that has an
+ * ESP-IDF-style log header ("[  1017][E][") somewhere other than at its start is cut there,
+ * and what came before it is joined to the next line.
+ */
+const SPLICED_LOG = /\[\s*\d+\]\[[EWIDV]\]\[/;
+function rejoinSpliced(lines) {
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = SPLICED_LOG.exec(lines[i]);
+    if (m && m.index > 0 && i + 1 < lines.length) {
+      out.push(lines[i].slice(0, m.index) + lines[i + 1]);
+      out.push(lines[i].slice(m.index));
+      i++;
+    } else {
+      out.push(lines[i]);
+    }
+  }
+  return out;
 }
 
 function parseBle(t, rest) {
