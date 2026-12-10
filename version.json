@@ -1,7 +1,7 @@
 {
-  "version": "1.2.389",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.389.zip",
-  "buildDate": "2026-12-10T01:45:14Z",
-  "commitHash": "6927fb9a41044ad6e2316303df675bed1e8ee512",
-  "commitMessage": "Blend: Key mode (input 2 overwrites input 1 wherever it isn't black)"
+  "version": "1.2.390",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.390.zip",
+  "buildDate": "2026-12-10T01:50:22Z",
+  "commitHash": "9dce1dd27e023b58237eb4516bf2a257e361475d",
+  "commitMessage": "Feedback: Smooth mode (temporal smoothing: input changes take time to appear)"
 }
