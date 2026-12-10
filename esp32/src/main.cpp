@@ -1639,7 +1639,7 @@ void processDeviceName() {
     if (n.length() == 0 || n.length() > 31) return; // keep within BLE name limits
     deviceName = n;
     saveDeviceName(deviceName);
-    if (!gWifiMode) {
+    if (!gWifiMode && pServer) {  // pServer: BLE may not be up yet (WiFi join pending)
         // GAP name first: configureAdvertising() reads it.
         NimBLEDevice::setDeviceName(deviceName.c_str());
         configureAdvertising();
@@ -3310,9 +3310,47 @@ namespace WifiLink {
         if (pos > 0) rx.erase(rx.begin(), rx.begin() + pos);
     }
 
-    // Connect STA (or fall back to SoftAP) and start the WebSocket server + mDNS. Returns true
-    // if we are serving over WiFi. On STA failure with FB_BLE, returns false so the caller
-    // starts BLE for this boot instead (so the user can always get back in and fix creds).
+    // ---- Bringing the link up, without holding up the lights ----------------------------
+    //
+    // Joining a network takes anything from one second to the whole 15 s timeout, and it
+    // used to happen inside setup(): a WiFi-mode device sat on a frozen frame (or the end of
+    // its R/G/B test) until the router answered or gave up. Now setup() only STARTS the join
+    // and loop() finishes it — the saved pattern is rendering the whole time.
+    //
+    // Exactly one transport still serves per boot. While the join is pending neither is up;
+    // when it resolves we either serve over WiFi, or (FB_AP) over our own access point, or
+    // (FB_BLE) start Bluetooth so the user can always get back in and fix the credentials.
+    //
+    // A FB_BLE fallback is not the end of it. The router may simply have been slower to boot
+    // than we were (a power cut takes both down at once), so while nobody is using Bluetooth
+    // we keep probing for the network in the background. The probe runs the WiFi driver next
+    // to BLE — the radio is time-shared, nothing is torn down — and only if it actually
+    // associates do we reboot, straight into WiFi. A probe that fails costs nothing visible.
+    enum class Phase : uint8_t { Off, Joining, Serving, BleFallback, Probing };
+    static Phase phase = Phase::Off;
+    static uint32_t phaseStartMs = 0;
+    static uint32_t nextProbeMs = 0;
+    static uint8_t probeCount = 0;
+    static uint32_t bleQuietSinceMs = 0;  // last time a BLE client was connected (or boot)
+    static const uint32_t JOIN_TIMEOUT_MS = 15000;
+    static const uint32_t PROBE_TIMEOUT_MS = 15000;
+    // Nobody on Bluetooth for this long before a probe: someone mid-reconnect, or reading the
+    // device info right after a disconnect, shouldn't find the radio busy with WiFi.
+    static const uint32_t PROBE_BLE_QUIET_MS = 60000;
+    // The WiFi driver's buffers come out of the same heap the renderer and NimBLE live in.
+    // Not worth an allocation failure in the middle of a pattern: skip the probe instead.
+    static const uint32_t PROBE_MIN_FREE_HEAP = 60 * 1024;
+    // Backoff between probes: quick at first (the router is probably still booting), then
+    // settling at every 10 minutes for a device whose network is simply gone.
+    static uint32_t probeDelayMs(uint8_t n) {
+        static const uint32_t steps[] = { 30000, 60000, 120000, 300000 };
+        return n < sizeof(steps) / sizeof(steps[0]) ? steps[n] : 600000;
+    }
+
+    // True while the transport for this boot is still being decided (the STA join is in
+    // flight). setup() defers starting BLE and validating an OTA image until it isn't.
+    inline bool pending() { return phase == Phase::Joining; }
+
     static bool startAp() {
         String ap = deviceName.length() ? deviceName : String("ChromaBay");
         Serial.printf("[WiFi] SoftAP '%s' (join it, then reach 192.168.4.1:%d)\n", ap.c_str(), CHROMABAY_TCP_PORT);
@@ -3320,43 +3358,8 @@ namespace WifiLink {
         return WiFi.softAP(ap.c_str()); // open network
     }
 
-    static bool begin() {
-        // No SSID: only useful as an AP (else fall back to BLE so the user can provision).
-        if (gSettings.wifiSsid.length() == 0) {
-            if (gSettings.wifiFallback == DeviceSettings::FB_AP) { if (!startAp()) return false; }
-            else { Serial.println("[WiFi] no SSID set → BLE fallback"); return false; }
-        } else {
-            Serial.printf("[WiFi] connecting to '%s' ...\n", gSettings.wifiSsid.c_str());
-            WiFi.mode(WIFI_STA);
-            WiFi.setSleep(false); // lower latency / fewer stalls for the control link
-            WiFi.begin(gSettings.wifiSsid.c_str(), gSettings.wifiPass.c_str());
-            uint32_t start = millis();
-            while (WiFi.status() != WL_CONNECTED && millis() - start < 15000) { delay(200); Serial.print('.'); }
-            Serial.println();
-            if (WiFi.status() != WL_CONNECTED) {
-                if (gSettings.wifiFallback == DeviceSettings::FB_AP) {
-                    Serial.println("[WiFi] STA failed → SoftAP");
-                    SentryReporting::logWarn("wifi: '%s' failed (status %d) → SoftAP",
-                                             gSettings.wifiSsid.c_str(), (int)WiFi.status());
-                    if (!startAp()) return false;
-                } else {
-                    Serial.println("[WiFi] STA failed → reverting to BLE this boot");
-                    SentryReporting::logWarn("wifi: '%s' failed (status %d) → BLE this boot",
-                                             gSettings.wifiSsid.c_str(), (int)WiFi.status());
-                    WiFi.mode(WIFI_OFF);
-                    return false;
-                }
-            } else {
-                Serial.printf("[WiFi] connected: %s\n", WiFi.localIP().toString().c_str());
-                // The SSID is broadcast anyway; the password is never logged, here or anywhere.
-                SentryReporting::logInfo("wifi: '%s' %ddBm, %ums", gSettings.wifiSsid.c_str(),
-                                         (int)WiFi.RSSI(), (unsigned)(millis() - start));
-                // Start SNTP so the device learns the time on its own (no app needed) — this
-                // is what lets a WiFi-only device run the on/off schedule after a power loss.
-                // UTC (offset 0); we apply the timezone offset ourselves for the schedule.
-                configTime(0, 0, "pool.ntp.org", "time.nist.gov", "time.google.com");
-            }
-        }
+    // Start the WebSocket server + mDNS on whichever interface is up (STA or SoftAP).
+    static void startServer() {
         server.begin();
         server.setNoDelay(true);
         // mDNS: advertise _chromabay._tcp so the app can discover us without a fixed IP,
@@ -3377,7 +3380,132 @@ namespace WifiLink {
             MDNS.addServiceTxt("chromabay", "tcp", "chip", chipModelName());
             Serial.printf("[WiFi] mDNS: %s.local  service _chromabay._tcp:%d\n", host.c_str(), CHROMABAY_TCP_PORT);
         }
-        return true;
+    }
+
+    static void startJoin() {
+        Serial.printf("[WiFi] connecting to '%s' (in the background) ...\n", gSettings.wifiSsid.c_str());
+        WiFi.mode(WIFI_STA);
+        WiFi.setSleep(false); // lower latency / fewer stalls for the control link
+        WiFi.begin(gSettings.wifiSsid.c_str(), gSettings.wifiPass.c_str());
+        phaseStartMs = millis();
+    }
+
+    // Called from setup() in WiFi mode. Returns immediately:
+    //   true  → serving over WiFi already (SoftAP needs no waiting)
+    //   false → either joining (pending() is true; loop() finishes it via service()) or
+    //           nothing to join and no AP wanted, in which case the caller starts BLE now.
+    static bool begin() {
+        if (gSettings.wifiSsid.length() == 0) {
+            // No SSID: only useful as an AP (else fall back to BLE so the user can provision).
+            if (gSettings.wifiFallback == DeviceSettings::FB_AP && startAp()) {
+                startServer();
+                phase = Phase::Serving;
+                return true;
+            }
+            Serial.println("[WiFi] no SSID set → BLE fallback");
+            phase = Phase::Off;  // nothing to probe for either
+            return false;
+        }
+        startJoin();
+        phase = Phase::Joining;
+        return false;
+    }
+
+    static void onJoined() {
+        Serial.printf("[WiFi] connected: %s\n", WiFi.localIP().toString().c_str());
+        // The SSID is broadcast anyway; the password is never logged, here or anywhere.
+        SentryReporting::logInfo("wifi: '%s' %ddBm, %ums", gSettings.wifiSsid.c_str(),
+                                 (int)WiFi.RSSI(), (unsigned)(millis() - phaseStartMs));
+        // Start SNTP so the device learns the time on its own (no app needed) — this
+        // is what lets a WiFi-only device run the on/off schedule after a power loss.
+        // UTC (offset 0); we apply the timezone offset ourselves for the schedule.
+        configTime(0, 0, "pool.ntp.org", "time.nist.gov", "time.google.com");
+        startServer();
+    }
+
+    static void scheduleProbe() {
+        nextProbeMs = millis() + probeDelayMs(probeCount);
+        if (probeCount < 255) probeCount++;
+    }
+
+    static void stopProbe(const char *why) {
+        WiFi.disconnect(true);
+        WiFi.mode(WIFI_OFF);  // also frees the driver's buffers
+        Serial.printf("[WiFi] background probe: %s; next in %us\n", why,
+                      (unsigned)(probeDelayMs(probeCount) / 1000));
+        phase = Phase::BleFallback;
+        scheduleProbe();
+    }
+
+    // Poll from loop(), every pass. Resolves a pending join and runs the background probe.
+    // `bleClient` is whether a Bluetooth client is connected right now. Returns:
+    //   +1 → the join just succeeded: the caller switches this boot to WiFi
+    //   -1 → the join just failed into BLE: the caller starts BLE now
+    //    0 → nothing to do (including AP fallback, which this handles itself — see below)
+    static int service(bool bleClient) {
+        const uint32_t now = millis();
+        switch (phase) {
+        case Phase::Joining:
+            if (WiFi.status() == WL_CONNECTED) {
+                onJoined();
+                phase = Phase::Serving;
+                return +1;
+            }
+            if (now - phaseStartMs < JOIN_TIMEOUT_MS) return 0;
+            if (gSettings.wifiFallback == DeviceSettings::FB_AP) {
+                Serial.println("[WiFi] STA failed → SoftAP");
+                SentryReporting::logWarn("wifi: '%s' failed (status %d) → SoftAP",
+                                         gSettings.wifiSsid.c_str(), (int)WiFi.status());
+                WiFi.disconnect(true);
+                if (startAp()) { startServer(); phase = Phase::Serving; return +1; }
+                // Couldn't even start an AP: Bluetooth is the only way left in.
+            } else {
+                Serial.println("[WiFi] STA failed → BLE this boot (will keep retrying while idle)");
+                SentryReporting::logWarn("wifi: '%s' failed (status %d) → BLE this boot",
+                                         gSettings.wifiSsid.c_str(), (int)WiFi.status());
+            }
+            WiFi.disconnect(true);
+            WiFi.mode(WIFI_OFF);
+            phase = Phase::BleFallback;
+            bleQuietSinceMs = now;
+            probeCount = 0;
+            scheduleProbe();
+            return -1;
+
+        case Phase::BleFallback:
+            if (bleClient || ota_in_progress || ota_finalizing) { bleQuietSinceMs = now; return 0; }
+            if ((int32_t)(now - nextProbeMs) < 0 || now - bleQuietSinceMs < PROBE_BLE_QUIET_MS) return 0;
+            if (ESP.getFreeHeap() < PROBE_MIN_FREE_HEAP) {
+                Serial.printf("[WiFi] background probe skipped: %u B free\n", (unsigned)ESP.getFreeHeap());
+                scheduleProbe();
+                return 0;
+            }
+            startJoin();
+            phase = Phase::Probing;
+            return 0;
+
+        case Phase::Probing:
+            // Someone came in over Bluetooth: they win the radio. Give it back immediately.
+            if (bleClient || ota_in_progress || ota_finalizing) { bleQuietSinceMs = now; stopProbe("BLE client connected"); return 0; }
+            if (WiFi.status() == WL_CONNECTED) {
+                // Rebooting is the clean way across: this boot's BLE stack, its buffers and
+                // everything attached to them go away at once, and the next boot joins the
+                // network it now knows is there in a second or two (without blocking the
+                // lights while it does).
+                Serial.printf("[WiFi] background probe joined '%s' → rebooting into WiFi\n",
+                              gSettings.wifiSsid.c_str());
+                SentryReporting::logInfo("wifi: '%s' back after %u probe(s) → rebooting into WiFi",
+                                         gSettings.wifiSsid.c_str(), (unsigned)probeCount);
+                DiagLog::note("wifi back, reboot");
+                delay(100);
+                ESP.restart();
+            }
+            if (now - phaseStartMs >= PROBE_TIMEOUT_MS) stopProbe("no network");
+            return 0;
+
+        default:
+            return 0;
+        }
     }
 
     // Poll from loop(): accept one client, buffer inbound bytes, then run the WS handshake
@@ -3644,6 +3772,115 @@ static const Endpoints::Endpoint ENDPOINTS[] = {
 // definition gets a mangled name and silently overrides nothing.
 extern "C" bool verifyRollbackLater() { return true; }
 
+#if CHROMABAY_WIFI
+// This boot serves over WiFi (STA joined, or our own SoftAP).
+static void useWifiTransport() {
+    gWifiMode = true;
+    Serial.println("Transport: WiFi/TCP (BLE disabled this boot)");
+    // Crash reports go out over whichever link the app is on. Without this a device in
+    // WiFi mode has no BLE and no route, and buffers panics it can never deliver.
+    // The pump matters as much as the writer: a relayed report blocks the loop task, and
+    // WifiLink::tick() is what would otherwise deliver the app's answer.
+    SentryReporting::setWifiLink(&WifiLink::sendSentryFrame, &WifiLink::tick);
+}
+#endif
+
+// Is this boot's transport still undecided (a WiFi join running in the background)?
+static inline bool wifiJoinPending() {
+#if CHROMABAY_WIFI
+    return WifiLink::pending();
+#else
+    return false;
+#endif
+}
+
+// What setup() concluded about the critical systems, for a validation deferred to loop().
+static bool gBootSystemsOK = true;
+
+// Bring up the Bluetooth transport: the GATT server, every endpoint's characteristic, and
+// advertising. From setup() on a Bluetooth boot; from loop() when a WiFi boot's background
+// join gives up and falls back. Returns false if the stack could not be started.
+static bool startBle() {
+    NimBLEDevice::init(deviceName.c_str());
+    // Transmit at max power (+9dBm). NimBLE's default is much lower, which showed up as a
+    // weak RSSI (~-80dBm) even at close range and made the link drop-prone. Applies to the
+    // whole radio — advertising, connections, AND OTA transfers — so it also makes firmware
+    // updates more reliable. Set once at boot; costs negligible extra current.
+    NimBLEDevice::setPower(ESP_PWR_LVL_P9);
+    // Negotiate a large ATT MTU so OTA chunks (up to MAX_BLE_CHUNK_SIZE = 500B) ride in
+    // a single ATT packet instead of being fragmented — fewer link-layer round-trips.
+    // The central (iOS) still caps the actual negotiated value; this just raises our max.
+    NimBLEDevice::setMTU(517);
+    pServer = NimBLEDevice::createServer();
+    if (!pServer) {
+        Serial.println("ERROR: Failed to create BLE server!");
+        return false;
+    }
+    pServer->setCallbacks(new ServerCallbacks());
+
+    NimBLEService *pService = pServer->createService(SERVICE_UUID);
+    if (!pService) {
+        Serial.println("ERROR: Failed to create BLE service!");
+        return false;
+    }
+    // Every characteristic comes from ENDPOINTS — see the table above. This block
+    // used to be ~70 lines of hand-written createCharacteristic + setCallbacks pairs,
+    // which is precisely where the Wi-Fi side fell behind: adding one here was easy,
+    // and remembering to add the matching Wi-Fi channel was not.
+    Endpoints::attachBle(pService);
+
+    // A few endpoints answer BLE reads from a stored value, so seed them.
+    Endpoints::setValue(CHARACTERISTIC_UUID_DEVICE_NAME, deviceName);
+    Endpoints::setValue(CHARACTERISTIC_UUID_BUTTON_PIN, String(buttonPin));
+    Endpoints::setValue(CHARACTERISTIC_UUID_BUTTON_EVENT, String(""));
+
+    // The crash relay pushes frames with its own pacing, so it holds the
+    // characteristic directly rather than going through notify().
+    SentryReporting::setRelayTx(Endpoints::characteristicFor(CHARACTERISTIC_UUID_SENTRY_TX));
+
+    pService->start();
+    updateDeviceInfoCharacteristic();
+
+    configureAdvertising();
+    NimBLEDevice::startAdvertising();
+
+    Serial.println("BLE services started");
+    return true;
+}
+
+// Roll a freshly-updated image back if it can't run, or mark it good if it can. Runs once
+// the transport is up: at the end of setup(), or — on a WiFi boot whose join is still in
+// flight — from loop() when it resolves, so an image that can't start Bluetooth (the way
+// back in when WiFi fails) is still caught by the rollback.
+static void finishBootValidation(bool criticalSystemsOK) {
+    const esp_partition_t *running_partition = esp_ota_get_running_partition();
+    esp_ota_img_states_t ota_state;
+    if (!criticalSystemsOK) {
+        Serial.println("CRITICAL: System initialization failed!");
+        
+        if (esp_ota_get_state_partition(running_partition, &ota_state) == ESP_OK) {
+            if (ota_state == ESP_OTA_IMG_PENDING_VERIFY) {
+                Serial.println("Triggering firmware rollback...");
+                esp_err_t rollback_err = esp_ota_mark_app_invalid_rollback_and_reboot();
+                if (rollback_err != ESP_OK) {
+                    Serial.printf("ERROR: Rollback failed: %s\n", esp_err_to_name(rollback_err));
+                }
+            }
+        }
+    }
+
+    // --- Mark firmware as valid if all systems OK ---
+    if (criticalSystemsOK && esp_ota_get_state_partition(running_partition, &ota_state) == ESP_OK) {
+        if (ota_state == ESP_OTA_IMG_PENDING_VERIFY) {
+            Serial.println("All systems OK - marking firmware as valid");
+            esp_err_t mark_valid_err = esp_ota_mark_app_valid_cancel_rollback();
+            if (mark_valid_err != ESP_OK) {
+                Serial.printf("Warning: Failed to mark firmware valid: %s\n", esp_err_to_name(mark_valid_err));
+            }
+        }
+    }
+}
+
 void setup() {
     Serial.begin(115200);
     delay(1000);
@@ -3856,99 +4093,28 @@ void setup() {
 #endif
 
     // --- Transport selection -----------------------------------------------------------
-    // WiFi mode: try to bring up the TCP transport. If it succeeds we run WiFi-only (BLE
-    // stays off to avoid sharing the radio and to save RAM). If STA connect fails with the
-    // revert-to-BLE fallback, WifiLink::begin() returns false and we start BLE below so the
-    // user can always reconnect and fix credentials.
+    // WiFi mode: start bringing up the WiFi transport. Exactly one transport serves per boot
+    // (BLE stays off on a WiFi boot to avoid sharing the radio and to save RAM). The STA join
+    // runs in the background — the pattern starts right away — and loop() finishes it: on
+    // success we serve over WiFi; on failure we fall back to SoftAP or to BLE, so the user
+    // can always reconnect and fix credentials. See WifiLink::service().
 #if CHROMABAY_WIFI
     if (gSettings.commMode == DeviceSettings::COMM_WIFI) {
-        gWifiMode = WifiLink::begin();
-        Serial.println(gWifiMode ? "Transport: WiFi/TCP (BLE disabled this boot)"
-                                 : "Transport: BLE (WiFi requested but unavailable)");
-        // Crash reports go out over whichever link the app is on. Without this a device in
-        // WiFi mode has no BLE and no route, and buffers panics it can never deliver.
-        // The pump matters as much as the writer: a relayed report blocks the loop task, and
-        // WifiLink::tick() is what would otherwise deliver the app's answer.
-        if (gWifiMode) SentryReporting::setWifiLink(&WifiLink::sendSentryFrame, &WifiLink::tick);
+        if (WifiLink::begin()) useWifiTransport();
+        else Serial.println(WifiLink::pending() ? "Transport: WiFi joining in the background"
+                                                : "Transport: BLE (WiFi requested but unavailable)");
     }
 #endif
 
-    // Initialize BLE unless we're serving over WiFi (mutually exclusive per boot). The
-    // health-check / OTA-validate block after this runs for BOTH transports.
-    if (!gWifiMode) {
-    NimBLEDevice::init(deviceName.c_str());
-    // Transmit at max power (+9dBm). NimBLE's default is much lower, which showed up as a
-    // weak RSSI (~-80dBm) even at close range and made the link drop-prone. Applies to the
-    // whole radio — advertising, connections, AND OTA transfers — so it also makes firmware
-    // updates more reliable. Set once at boot; costs negligible extra current.
-    NimBLEDevice::setPower(ESP_PWR_LVL_P9);
-    // Negotiate a large ATT MTU so OTA chunks (up to MAX_BLE_CHUNK_SIZE = 500B) ride in
-    // a single ATT packet instead of being fragmented — fewer link-layer round-trips.
-    // The central (iOS) still caps the actual negotiated value; this just raises our max.
-    NimBLEDevice::setMTU(517);
-    pServer = NimBLEDevice::createServer();
-    if (!pServer) {
-        Serial.println("ERROR: Failed to create BLE server!");
-        criticalSystemsOK = false;
-    } else {
-        pServer->setCallbacks(new ServerCallbacks());
-        
-        NimBLEService *pService = pServer->createService(SERVICE_UUID); 
-        if (!pService) {
-            Serial.println("ERROR: Failed to create BLE service!");
-            criticalSystemsOK = false;
-        } else {
-            // Every characteristic comes from ENDPOINTS — see the table above. This block
-            // used to be ~70 lines of hand-written createCharacteristic + setCallbacks pairs,
-            // which is precisely where the Wi-Fi side fell behind: adding one here was easy,
-            // and remembering to add the matching Wi-Fi channel was not.
-            Endpoints::attachBle(pService);
-
-            // A few endpoints answer BLE reads from a stored value, so seed them.
-            Endpoints::setValue(CHARACTERISTIC_UUID_DEVICE_NAME, deviceName);
-            Endpoints::setValue(CHARACTERISTIC_UUID_BUTTON_PIN, String(buttonPin));
-            Endpoints::setValue(CHARACTERISTIC_UUID_BUTTON_EVENT, String(""));
-
-            // The crash relay pushes frames with its own pacing, so it holds the
-            // characteristic directly rather than going through notify().
-            SentryReporting::setRelayTx(Endpoints::characteristicFor(CHARACTERISTIC_UUID_SENTRY_TX));
-
-            pService->start();
-            updateDeviceInfoCharacteristic();
-            
-            configureAdvertising();
-            NimBLEDevice::startAdvertising();
-            
-            Serial.println("BLE services started");
-        }
-    }
-    } // end if (!gWifiMode)
-
-    // --- Critical Systems Health Check and Rollback Decision ---
-    if (!criticalSystemsOK) {
-        Serial.println("CRITICAL: System initialization failed!");
-        
-        if (esp_ota_get_state_partition(running_partition, &ota_state) == ESP_OK) {
-            if (ota_state == ESP_OTA_IMG_PENDING_VERIFY) {
-                Serial.println("Triggering firmware rollback...");
-                esp_err_t rollback_err = esp_ota_mark_app_invalid_rollback_and_reboot();
-                if (rollback_err != ESP_OK) {
-                    Serial.printf("ERROR: Rollback failed: %s\n", esp_err_to_name(rollback_err));
-                }
-            }
-        }
+    // Initialize BLE unless we're serving over WiFi (mutually exclusive per boot), or the
+    // WiFi join is still in flight — then loop() starts it if (and only if) the join fails.
+    if (!gWifiMode && !wifiJoinPending()) {
+        if (!startBle()) criticalSystemsOK = false;
     }
 
-    // --- Mark firmware as valid if all systems OK ---
-    if (criticalSystemsOK && esp_ota_get_state_partition(running_partition, &ota_state) == ESP_OK) {
-        if (ota_state == ESP_OTA_IMG_PENDING_VERIFY) {
-            Serial.println("All systems OK - marking firmware as valid");
-            esp_err_t mark_valid_err = esp_ota_mark_app_valid_cancel_rollback();
-            if (mark_valid_err != ESP_OK) {
-                Serial.printf("Warning: Failed to mark firmware valid: %s\n", esp_err_to_name(mark_valid_err));
-            }
-        }
-    }
+    // Deferred while a WiFi join is pending: see finishBootValidation().
+    gBootSystemsOK = criticalSystemsOK;
+    if (!wifiJoinPending()) finishBootValidation(criticalSystemsOK);
 
     Serial.printf("Cores: %d (%s). ", ESP.getChipCores(),
                   SINGLE_CORE ? "single — WS2812 flicker mitigations ON: dithering off, slower frame cadence; prefer APA102"
@@ -4144,6 +4310,21 @@ void loop() {
 
     // WiFi/TCP transport: accept + read + dispatch framed messages (no-op in BLE mode).
 #if CHROMABAY_WIFI
+    // Finish a background WiFi join (started in setup()), or probe for the network again
+    // while a fallen-back device sits idle on Bluetooth.
+    switch (WifiLink::service(deviceConnected)) {
+    case +1:
+        useWifiTransport();
+        finishBootValidation(gBootSystemsOK);
+        break;
+    case -1: {
+        Serial.println("Transport: BLE (WiFi requested but unavailable)");
+        const bool bleOk = startBle();
+        finishBootValidation(gBootSystemsOK && bleOk);
+        break;
+    }
+    default: break;
+    }
     if (gWifiMode) { WifiLink::tick(); RtStream::tick(); }
 #endif
 
