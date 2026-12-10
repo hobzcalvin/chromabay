@@ -1,7 +1,7 @@
 {
-  "version": "1.2.388",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.388.zip",
-  "buildDate": "2026-12-04T16:59:20Z",
-  "commitHash": "f0502a7cc2859594be2a44368db5ca35fb9e8143",
-  "commitMessage": "CI: give sentry-micro's debug-file action a pinned sentry-cli too"
+  "version": "1.2.389",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.389.zip",
+  "buildDate": "2026-12-10T01:45:14Z",
+  "commitHash": "6927fb9a41044ad6e2316303df675bed1e8ee512",
+  "commitMessage": "Blend: Key mode (input 2 overwrites input 1 wherever it isn't black)"
 }
