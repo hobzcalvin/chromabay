@@ -1,7 +1,7 @@
 {
-  "version": "1.2.390",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.390.zip",
-  "buildDate": "2026-12-10T01:50:22Z",
-  "commitHash": "9dce1dd27e023b58237eb4516bf2a257e361475d",
-  "commitMessage": "Feedback: Smooth mode (temporal smoothing: input changes take time to appear)"
+  "version": "1.2.391",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.391.zip",
+  "buildDate": "2026-12-10T16:25:27Z",
+  "commitHash": "31d69aa7d48ea0268d9ad3b204615de1552f2ebd",
+  "commitMessage": "Firmware: join WiFi in the background, and keep retrying from a BLE fallback"
 }
