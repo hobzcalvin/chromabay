@@ -61,6 +61,24 @@ private:
                 b = b1 * (1.0f - opacity) + fabs(b1 - b2) * opacity;
                 break;
                 
+            case 8: // Key: input2 overwrites input1 wherever input2 isn't black.
+                {
+                    // Input2's brightest channel is its coverage, so a saturated blue counts
+                    // as fully opaque. Coverage ramps 0..1 over the bottom quarter of the
+                    // range (0..64): anything visibly lit replaces input1 completely, and
+                    // only the near-black fringe fades into it, which avoids hard jaggy
+                    // edges. Amount scales the whole keyed layer (1 = full overwrite).
+                    float v = r2 > g2 ? r2 : g2;
+                    if (b2 > v) v = b2;
+                    float a = v / 64.0f;
+                    if (a > 1.0f) a = 1.0f;
+                    a *= opacity;
+                    r = r1 * (1.0f - a) + r2 * a;
+                    g = g1 * (1.0f - a) + g2 * a;
+                    b = b1 * (1.0f - a) + b2 * a;
+                }
+                break;
+
             default: // Normal (0)
                 r = r1 * (1.0f - opacity) + r2 * opacity;
                 g = g1 * (1.0f - opacity) + g2 * opacity;
@@ -174,12 +192,14 @@ public:
     
     std::vector<ParameterInfo> getParameterInfo() const override {
         // "amount" doubles as opacity for the blend modes and as the split position for
-        // Split mode. blend_mode is a SELECT so the UI shows mode names, not numbers.
+        // Split mode; in Key mode it scales the keyed layer, so 1 = full overwrite.
+        // New modes are appended (never reordered): saved patterns store the index.
+        // blend_mode is a SELECT so the UI shows mode names, not numbers.
         return {
             ParameterInfo("opacity", "Amount", ParameterInfo::FLOAT, 0.5f, 0.0f, 1.0f),
             ParameterInfo("blend_mode", "Mode", ParameterInfo::SELECT, 0,
                 std::vector<std::string>{ "Normal", "Add", "Multiply", "Screen",
-                                          "Overlay", "Difference", "Map", "Split" })
+                                          "Overlay", "Difference", "Map", "Split", "Key" })
         };
     }
 };

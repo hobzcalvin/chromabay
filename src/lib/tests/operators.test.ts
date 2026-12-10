@@ -127,3 +127,27 @@ test('Clock in local mode follows the time zone the app reports (DST changes inc
   expect(same([pdt], [pst])).toBe(false);          // 17:40 vs 16:40
   expect(same([frame(-420)], [pdt])).toBe(true);
 });
+
+test('Blend Key mode: input 2 overwrites input 1 wherever input 2 is lit, input 1 shows through black', () => {
+  const info = (i: number) => m.ccall('getOperatorParameterInfo', 'string', ['string', 'number'], ['blend', i]);
+  expect(info(1)).toContain('Key');
+  const KEY = 8;
+  const W = 4, H = 1, N = W * H * 3;
+  const id = m.ccall('createOperatorInstance', 'number', ['string'], ['blend']);
+  m.ccall('setOperatorFloatParameter', null, ['number', 'number', 'number'], [id, 0, 1]);
+  m.ccall('setOperatorIntParameter', null, ['number', 'number', 'number'], [id, 1, KEY]);
+  const buf = (px: number[][]) => { const p = m._malloc(N); m.HEAPU8.set(px.flat(), p); return p; };
+  const a = buf([[10, 200, 30], [10, 200, 30], [10, 200, 30], [10, 200, 30]]);
+  //        black      saturated blue  dim (half coverage)  bright
+  const b = buf([[0, 0, 0], [0, 0, 255], [32, 0, 0], [255, 255, 255]]);
+  const o = m._malloc(N);
+  m.ccall('renderOperator', null, ['number', 'number', 'number', 'number', 'number', 'number', 'number', 'number'],
+    [id, a, b, o, W, H, 0, 16]);
+  const out = Array.from(m.HEAPU8.slice(o, o + N) as Uint8Array);
+  for (const p of [a, b, o]) m._free(p);
+  m.ccall('destroyOperatorInstance', null, ['number'], [id]);
+  expect(out.slice(0, 3)).toEqual([10, 200, 30]);   // black on top: input 1 untouched
+  expect(out.slice(3, 6)).toEqual([0, 0, 255]);     // any lit colour fully replaces
+  expect(out.slice(6, 9)).toEqual([21, 100, 15]);   // near-black fringe fades (50% at 32)
+  expect(out.slice(9, 12)).toEqual([255, 255, 255]);
+});
