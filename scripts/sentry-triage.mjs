@@ -25,6 +25,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// Sentry's API answers are loosely shaped JSON: typed `any` here on purpose (`Json`).
+/** @typedef {any} Json */
+
+/** @param {string} k @param {string} d */
 const env = (k, d) => process.env[k] || d;
 const ORG = env('SENTRY_ORG', 'revolt-labs');
 const APP = env('SENTRY_PROJECT', '4511695305900032');
@@ -35,7 +39,12 @@ const BEFORE_MIN = 15, AFTER_MIN = 2; // the window around a report that is pull
 
 // ---- Sentry API ----------------------------------------------------------------------------
 
-async function api(p, { raw = false, method = 'GET', body } = {}) {
+/**
+ * @param {string} p a path under API, or a full URL
+ * @param {{ raw?: boolean, method?: string, body?: Json }} [opts]
+ * @returns {Promise<Json>}
+ */
+async function api(p, { raw = false, method = 'GET', body = undefined } = {}) {
   const token = process.env.SENTRY_TRIAGE_TOKEN;
   if (!token) throw new Error('SENTRY_TRIAGE_TOKEN is not set (needs org:read, project:read, event:read)');
   const url = p.startsWith('http') ? p : `${API}${p}`;
@@ -43,7 +52,8 @@ async function api(p, { raw = false, method = 'GET', body } = {}) {
   if (!r.ok) throw new Error(`GET ${url}: HTTP ${r.status} ${(await r.text()).slice(0, 300)}`);
   return raw ? r : r.json();
 }
-const qs = (o) => new URLSearchParams(Object.entries(o).flatMap(([k, v]) => (Array.isArray(v) ? v.map((x) => [k, x]) : v == null ? [] : [[k, String(v)]]))).toString();
+/** @param {Record<string, Json>} o */
+const qs = (o) => new URLSearchParams(Object.entries(o).flatMap(([k, v]) => (Array.isArray(v) ? v.map((/** @type {Json} */ x) => [k, x]) : v == null ? [] : [[k, String(v)]]))).toString();
 
 export async function listReports({ days = 14 } = {}) {
   return api(`/organizations/${ORG}/issues/?${qs({ project: APP, query: 'issue.category:feedback', statsPeriod: `${days}d`, sort: 'date', limit: 25 })}`);
@@ -51,9 +61,10 @@ export async function listReports({ days = 14 } = {}) {
 
 async function projectSlugs() {
   const list = await api(`/organizations/${ORG}/projects/`);
-  return Object.fromEntries(list.map((p) => [String(p.id), p.slug]));
+  return Object.fromEntries(list.map((/** @type {Json} */ p) => [String(p.id), p.slug]));
 }
 
+/** @param {string} slug @param {string} eventId */
 async function attachmentsOf(slug, eventId) {
   const list = await api(`/projects/${ORG}/${slug}/events/${eventId}/attachments/`);
   const out = [];
@@ -68,21 +79,27 @@ async function attachmentsOf(slug, eventId) {
   return out;
 }
 
+/**
+ * @param {string} dataset @param {string[]} fields @param {string} query @param {string[]} projects
+ * @param {string} start @param {string} end @param {string} [sort]
+ * @returns {Promise<Json[]>}
+ */
 async function discover(dataset, fields, query, projects, start, end, sort = 'timestamp') {
   const r = await api(`/organizations/${ORG}/events/?${qs({ dataset, field: fields, query, project: projects, start, end, sort, per_page: 100 })}`);
   return r.data || [];
 }
 
 /** Everything about one report, fetched. */
-export async function fetchReport(issueId) {
+export async function fetchReport(/** @type {string} */ issueId) {
   const event = await api(`/organizations/${ORG}/issues/${issueId}/events/latest/`);
   const slugs = await projectSlugs();
   const t = new Date(event.dateCreated || event.dateReceived);
-  const start = new Date(t - BEFORE_MIN * 60e3).toISOString(), end = new Date(+t + AFTER_MIN * 60e3).toISOString();
-  const tags = Object.fromEntries((event.tags || []).map((x) => [x.key, x.value]));
+  const start = new Date(+t - BEFORE_MIN * 60e3).toISOString(), end = new Date(+t + AFTER_MIN * 60e3).toISOString();
+  const tags = Object.fromEntries((event.tags || []).map((/** @type {Json} */ x) => [x.key, x.value]));
   const deviceIds = (tags.device_ids || tags.device_id || '').split(',').filter(Boolean);
   const trace = event.contexts?.trace?.trace_id;
-  const safe = async (what, fn) => { try { return await fn(); } catch (e) { return { error: `${what}: ${e.message}` }; } };
+  /** @template T @param {string} what @param {() => Promise<T>} fn @returns {Promise<T | { error: string }>} */
+  const safe = async (what, fn) => { try { return await fn(); } catch (e) { return { error: `${what}: ${e instanceof Error ? e.message : String(e)}` }; } };
 
   const attachments = await safe('attachments', () => attachmentsOf(slugs[String(event.projectID)] || slugs[APP], event.eventID));
   const devQuery = deviceIds.length ? `device_id:[${deviceIds.join(',')}]` : null;
@@ -99,20 +116,25 @@ export async function fetchReport(issueId) {
 
 // ---- The dossier (pure: tested by src/lib/tests/sentry-triage.test.ts) ----------------------
 
+/** @param {string} s */
 const fence = (s) => '```\n' + s + '\n```';
+/** @param {string | null | undefined} s @param {number} [n] */
 const short = (s, n = 160) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s ?? '');
+/** @param {string | null | undefined} iso */
 const hhmmss = (iso) => (iso ? new Date(iso).toISOString().slice(11, 23) : '');
 
 /** Device events (millis since boot) on the report's clock: `up` was read when the form opened. */
+/** @param {Json} diag @param {string} readAtIso */
 export function deviceTimeline(diag, readAtIso) {
   if (!diag?.events?.length) return [];
   const readAt = Date.parse(readAtIso);
-  return diag.events.map(([ms, text]) => ({
+  return diag.events.map((/** @type {[number, string]} */ [ms, text]) => ({
     at: Number.isFinite(readAt) && typeof diag.up === 'number' ? new Date(readAt - (diag.up - ms)).toISOString() : null,
     ms, text,
   }));
 }
 
+/** @param {Json} r what fetchReport returned */
 export function renderDossier(r) {
   const e = r.event;
   const fb = e.contexts?.feedback || {};
@@ -129,10 +151,10 @@ export function renderDossier(r) {
 
   // Device diagnostics, read at the moment the form opened.
   const atts = Array.isArray(r.attachments) ? r.attachments : [];
-  const appState = atts.find((a) => a.name === 'app-state.json');
+  const appState = atts.find((/** @type {Json} */ a) => a.name === 'app-state.json');
   const readAt = (() => { try { return JSON.parse(appState?.text || '{}').at; } catch { return null; } })() || e.dateCreated;
   lines.push('## Devices at the time of the report', '');
-  const devs = atts.filter((a) => /^device-.*\.json$/.test(a.name));
+  const devs = atts.filter((/** @type {Json} */ a) => /^device-.*\.json$/.test(a.name));
   if (!devs.length) lines.push(Array.isArray(r.attachments) ? '_No device attachments (no device was connected)._' : `_Attachments unavailable: ${r.attachments?.error}_`, '');
   for (const a of devs) {
     let d; try { d = JSON.parse(a.text); } catch { lines.push(`### ${a.name}`, '_unreadable_', ''); continue; }
@@ -142,14 +164,15 @@ export function renderDossier(r) {
     const { events, ...state } = d.diagnostics;
     lines.push(fence(JSON.stringify(state)), '');
     lines.push('Device events (oldest first; wall time derived from its uptime when the form opened):', '');
-    lines.push(fence(deviceTimeline(d.diagnostics, readAt).map((x) => `${x.at ? hhmmss(x.at) : '        ?   '}  +${String(x.ms).padStart(8)} ms  ${x.text}`).join('\n')), '');
+    lines.push(fence(deviceTimeline(d.diagnostics, readAt).map((/** @type {Json} */ x) => `${x.at ? hhmmss(x.at) : '        ?   '}  +${String(x.ms).padStart(8)} ms  ${x.text}`).join('\n')), '');
   }
 
-  const crumbs = (e.entries || []).find((x) => x.type === 'breadcrumbs')?.data?.values || [];
+  const crumbs = (e.entries || []).find((/** @type {Json} */ x) => x.type === 'breadcrumbs')?.data?.values || [];
   lines.push(`## App breadcrumbs (last ${Math.min(crumbs.length, 80)} of ${crumbs.length})`, '');
-  lines.push(fence(crumbs.slice(-80).map((c) => `${hhmmss(c.timestamp)}  ${(c.level || '').padEnd(7)} ${(c.category || '').padEnd(12)} ${short(c.message || JSON.stringify(c.data || {}), 140)}${c.data && c.message && c.category === 'ble' ? '  ' + short(JSON.stringify(c.data), 120) : ''}`).join('\n') || '(none)'), '');
+  lines.push(fence(crumbs.slice(-80).map((/** @type {Json} */ c) => `${hhmmss(c.timestamp)}  ${(c.level || '').padEnd(7)} ${(c.category || '').padEnd(12)} ${short(c.message || JSON.stringify(c.data || {}), 140)}${c.data && c.message && c.category === 'ble' ? '  ' + short(JSON.stringify(c.data), 120) : ''}`).join('\n') || '(none)'), '');
 
-  const table = (rows, cols) => (Array.isArray(rows) ? (rows.length ? fence(rows.map((x) => cols.map((c) => (c === 'timestamp' ? hhmmss(x[c]) : short(String(x[c] ?? ''), 140))).join('  ')).join('\n')) : '_none in the window_') : `_unavailable: ${rows?.error}_`);
+  /** @param {Json} rows @param {string[]} cols */
+  const table = (rows, cols) => (Array.isArray(rows) ? (rows.length ? fence(rows.map((/** @type {Json} */ x) => cols.map((c) => (c === 'timestamp' ? hhmmss(x[c]) : short(String(x[c] ?? ''), 140))).join('  ')).join('\n')) : '_none in the window_') : `_unavailable: ${rows?.error}_`);
   lines.push('## App logs in the window (same trace)', '', table(r.appLogs, ['timestamp', 'severity', 'message']), '');
   lines.push('## Device logs in the window (same trace or device)', '', table(r.deviceLogs, ['timestamp', 'severity', 'message']), '');
   lines.push('## App errors in the window', '', table(r.appErrors, ['timestamp', 'level', 'title']), '');

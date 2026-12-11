@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-// @ts-expect-error — plain .mjs script, no types
 import { renderDossier, deviceTimeline } from '../../../scripts/sentry-triage.mjs';
 
 const diag = { id: 'a1b2c3d4e5f6', up: 10000, bri: 0, bri_pending: 0, pattern: 'Fire', events: [[9000, 'bri rx 80'], [9001, 'bri set 80'], [9500, 'pat rx 300B']] };
