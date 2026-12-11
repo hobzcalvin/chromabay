@@ -1,7 +1,7 @@
 {
-  "version": "1.2.44-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.44-board.zip",
-  "buildDate": "2026-12-11T17:54:29Z",
-  "commitHash": "bd1390d13161848036f8206f6eb53ac9f63ec58f",
-  "commitMessage": "New Solid Color nodes start pulsing; double-click / double-tap a slider for no effect"
+  "version": "1.2.45-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.45-board.zip",
+  "buildDate": "2026-12-11T18:09:19Z",
+  "commitHash": "2c55226e91753b6815694c03c95d33e7eed58b4d",
+  "commitMessage": "Rebuild the WASM engine after rebasing onto main"
 }
