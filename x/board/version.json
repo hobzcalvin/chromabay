@@ -1,7 +1,7 @@
 {
-  "version": "1.2.39-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.39-board.zip",
-  "buildDate": "2026-12-04T20:26:36Z",
-  "commitHash": "950c51a813d44408d358ea766d47dac700276201",
-  "commitMessage": "Add Node: Audio and Motion sections; crisp previews; phone motion right way up on iOS"
+  "version": "1.2.42-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.42-board.zip",
+  "buildDate": "2026-12-11T05:34:54Z",
+  "commitHash": "3bef6232d6b49c7266553137fbd44578790304e4",
+  "commitMessage": "Add Node: Generators / Special / Modifiers; fold six small nodes into bigger ones"
 }
