@@ -86,6 +86,14 @@ jobs:
       channel: ${{ needs.detect.outputs.id }}
     secrets: inherit
 
+  # The same emulator tests main runs, so a channel's firmware gets booted and driven before
+  # anyone installs it. Alongside the build, not gating the publish.
+  emulator:
+    name: Firmware in emulator
+    needs: detect
+    if: needs.detect.outputs.id != '' && needs.detect.outputs.firmware != 'false'
+    uses: ./.github/workflows/firmware-emu.yml
+
   retire:
     name: Retire a deleted branch's channel
     if: github.event_name == 'delete' && github.event.ref_type == 'branch'

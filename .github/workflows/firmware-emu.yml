@@ -21,6 +21,8 @@ on:
       - 'static/native/**'
       - '.github/workflows/firmware-emu.yml'
   workflow_dispatch:
+  # Every experimental channel that ships firmware runs these too (experimental.yml).
+  workflow_call:
 
 permissions:
   contents: read
