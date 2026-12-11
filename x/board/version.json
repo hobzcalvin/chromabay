@@ -1,7 +1,7 @@
 {
-  "version": "1.2.45-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.45-board.zip",
-  "buildDate": "2026-12-11T18:09:19Z",
-  "commitHash": "2c55226e91753b6815694c03c95d33e7eed58b4d",
+  "version": "1.2.46-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.46-board.zip",
+  "buildDate": "2026-12-11T18:16:08Z",
+  "commitHash": "39e2a2e1987d660c7406187eeb3cd0e1c9723f50",
   "commitMessage": "Rebuild the WASM engine after rebasing onto main"
 }
