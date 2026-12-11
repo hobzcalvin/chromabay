@@ -82,7 +82,31 @@ function renameKeys<T>(rec: Record<string, T> | undefined, renames: Record<strin
 }
 
 /** One node with a retired type, as its replacement; any other node is returned as is. */
+/**
+ * Clock used to take a "zone" (0 = local, 1 = fixed) and "tz", a fixed offset in hours from UTC.
+ * Now it's always local time plus "hours". A fixed-offset clock becomes the whole-hour difference
+ * from this phone's time zone (right for the person who set it, until their next DST change);
+ * a local one just drops the unused offset.
+ */
+function isOldClock(n: SerializedNode): boolean {
+  return n?.t === 'clock' && !!n.p && ('tz' in n.p || 'zone' in n.p);
+}
+function migrateClock(n: SerializedNode): SerializedNode {
+  const { tz, zone, ...p } = n.p as Record<string, any>;
+  if (Number(zone) === 1) {
+    const localH = -new Date().getTimezoneOffset() / 60;
+    const h = Math.round(Number(tz ?? 0) - localH);
+    if (h) p.hours = Math.max(-23, Math.min(23, h));
+  }
+  const out: SerializedNode = { ...n, p };
+  for (const k of ['x', 'm'] as const) {
+    if (n[k]) { const { tz: _t, zone: _z, ...rest } = n[k] as Record<string, any>; out[k] = rest as any; }
+  }
+  return out;
+}
+
 export function migrateLegacyNode(n: SerializedNode): SerializedNode {
+  if (isOldClock(n)) return migrateClock(n);
   const lo = n && LEGACY_OPERATORS[n.t];
   if (!lo) return n;
   if (lo.convert) {
@@ -98,6 +122,6 @@ export function migrateLegacyNode(n: SerializedNode): SerializedNode {
 
 /** The pattern with every retired node type replaced (the same object when there are none). */
 export function migrateLegacyPattern<P extends SerializedPattern>(sp: P): P {
-  if (!sp?.nodes?.some((n) => n && LEGACY_OPERATORS[n.t])) return sp;
+  if (!sp?.nodes?.some((n) => n && (LEGACY_OPERATORS[n.t] || isOldClock(n)))) return sp;
   return { ...sp, nodes: sp.nodes.map(migrateLegacyNode) };
 }

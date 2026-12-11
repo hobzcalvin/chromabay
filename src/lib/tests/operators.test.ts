@@ -128,6 +128,51 @@ test('Clock in local mode follows the time zone the app reports (DST changes inc
   expect(same([frame(-420)], [pdt])).toBe(true);
 });
 
+// Which columns / rows of a frame have any lit pixel.
+function litSpan(f: Uint8Array, W: number, H: number) {
+  let x0 = W, x1 = -1, y0 = H, y1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 3;
+    if (f[i] || f[i + 1] || f[i + 2]) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  }
+  return { x0, x1, y0, y1 };
+}
+
+test('Clock fits a 16x16 panel: hours over minutes, nothing cut off', () => {
+  m.ccall('setWallClock', null, ['number'], [1793570400]);
+  m.ccall('setWallClockTz', null, ['number'], [0]); // 00:40
+  const f = render('clock', 16, 16, null, null, [0])[0];
+  const s = litSpan(f, 16, 16);
+  expect(s.x0).toBeGreaterThan(0);   // centered, not starting at the left edge (cut off)
+  expect(s.x1).toBeLessThan(15);
+  expect(s.y0).toBeLessThan(8);      // one row of digits in each half
+  expect(s.y1).toBeGreaterThanOrEqual(8);
+  // A wide panel keeps one line, in a bigger font than 5x8.
+  const g = litSpan(render('clock', 64, 16, null, null, [0])[0], 64, 16);
+  expect(g.y1 - g.y0).toBeGreaterThan(8);
+});
+
+test('Clock "hours from local time" shifts the time by whole hours', () => {
+  m.ccall('setWallClock', null, ['number'], [1793570400]);
+  const at = (tzMin: number, hours: number) => {
+    m.ccall('setWallClockTz', null, ['number'], [tzMin]);
+    const id = m.ccall('createOperatorInstance', 'number', ['string'], ['clock']);
+    const N = 32 * 8 * 3, o = m._malloc(N);
+    for (let i = 0; i < 8; i++) {
+      const info = JSON.parse(m.ccall('getOperatorParameterInfo', 'string', ['string', 'number'], ['clock', i]));
+      if (info.type === 3) m.ccall('setOperatorColorParameter', null, ['number', 'number', 'number', 'number', 'number'], [id, i, 255, 255, 255]);
+      else m.ccall('setOperatorIntParameter', null, ['number', 'number', 'number'], [id, i, info.name === 'hours' ? hours : (info.default | 0)]);
+    }
+    m.HEAPU8.fill(0, o, o + N);
+    m.ccall('renderOperator', null, ['number', 'number', 'number', 'number', 'number', 'number', 'number', 'number'], [id, 0, 0, o, 32, 8, 0, 16]);
+    const out = m.HEAPU8.slice(o, o + N);
+    m._free(o); m.ccall('destroyOperatorInstance', null, ['number'], [id]);
+    return out;
+  };
+  expect(same([at(-480, 3)], [at(-300, 0)])).toBe(true);   // PST + 3 h = EST
+  expect(same([at(-480, 3)], [at(-480, 0)])).toBe(false);
+});
+
 test('Blend Key mode: input 2 overwrites input 1 wherever input 2 is lit, input 1 shows through black', () => {
   const info = (i: number) => m.ccall('getOperatorParameterInfo', 'string', ['string', 'number'], ['blend', i]);
   expect(info(1)).toContain('Key');

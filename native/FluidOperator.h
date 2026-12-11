@@ -270,7 +270,7 @@ public:
         const float hueShift = getFloat(p, 5, 0.0f);
         const float rain = getFloat(p, 6, 0.0f);       // drops per second
         const float dropSize = getFloat(p, 7, 1.2f);   // radius, in cells
-        const float dropSpeed = getFloat(p, 8, 1.0f);  // x the speed water falls at
+        const float dropSpeed = getFloat(p, 8, 0.12f);  // x the speed water falls at
 
         if (width != _w || height != _h) reset(width, height);
         // Two particles per filled cell.
@@ -374,7 +374,7 @@ public:
             ParameterInfo("hue", "Hue shift", ParameterInfo::FLOAT, 0.0f, 0.0f, 255.0f),
             ParameterInfo("rain", "Rain (drops/sec)", ParameterInfo::FLOAT, 0.0f, 0.0f, 8.0f),
             ParameterInfo("drop_size", "Drop size", ParameterInfo::FLOAT, 1.2f, 0.3f, 4.0f),
-            ParameterInfo("drop_speed", "Drop speed", ParameterInfo::FLOAT, 1.0f, 0.0f, 3.0f)
+            ParameterInfo("drop_speed", "Drop speed", ParameterInfo::FLOAT, 0.12f, 0.0f, 3.0f)
         };
     }
 };

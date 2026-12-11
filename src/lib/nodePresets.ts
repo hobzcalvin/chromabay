@@ -11,5 +11,5 @@ export const NEW_NODE_PRESETS: Record<string, Record<string, number | string>> =
   // Color Adjust is neutral at its defaults (it shows nothing); a slow hue turn shows it working.
   coloradjust: { hue_speed: 20 },
   // Fluid sits still unless the board moves; rain keeps it alive on a desk (or in the picker).
-  fluid: { rain: 1.5 },
+  fluid: { rain: 1 },
 };

@@ -10,7 +10,7 @@
 const ZERO = new Set([
   'speed', 'spin', 'rotate', 'rotation', 'twist', 'flow', 'wobble', 'scroll', 'warp',
   'dx', 'dy', 'x', 'y', 'moveX', 'moveY', 'shearX', 'shearY', 'perspectiveX', 'perspectiveY',
-  'offset', 'offset_x', 'offset_y', 'shift', 'hue_shift', 'hueShift', 'hue_speed', 'invert', 'posterize',
+  'offset', 'hours', 'offset_x', 'offset_y', 'shift', 'hue_shift', 'hueShift', 'hue_speed', 'invert', 'posterize',
   'trail', 'trails',
 ]);
 

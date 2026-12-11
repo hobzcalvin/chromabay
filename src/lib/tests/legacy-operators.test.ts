@@ -74,3 +74,13 @@ test("the hue → color port matches the engine's own FastLED conversion", () =>
     m.ccall('destroyOperatorInstance', null, ['number'], [id]);
   }
 });
+
+test('old Clock time zone settings become hours from local time', () => {
+  const local = -new Date().getTimezoneOffset() / 60;
+  const fixed = migrateLegacyNode({ t: 'clock', o: 0, p: { zone: 1, tz: local + 3, format: 1 } } as any);
+  expect(fixed.p).toEqual({ format: 1, hours: 3 });
+  const loc = migrateLegacyNode({ t: 'clock', o: 0, p: { tz: -8 } } as any);
+  expect(loc.p).toEqual({});
+  const now = { t: 'clock', o: 0, p: { hours: 2 } } as any;
+  expect(migrateLegacyNode(now)).toBe(now);
+});
