@@ -846,11 +846,12 @@ export function isValidConnectionWithBuffers(connection: Edge | Connection, node
 }
 
 // Helper function to create a node from a node type
-export function createNodeFromType(nodeType: NodeDefinition, id: string, position: { x: number, y: number }): Node {
-  // Initialize node parameters with default values
+export function createNodeFromType(nodeType: NodeDefinition, id: string, position: { x: number, y: number },
+                                   initial: Record<string, any> = {}): Node {
+  // Initialize node parameters with default values (or `initial`, e.g. a new node's preset)
   const nodeParams = new Map<string, any>();
   nodeType.params.forEach(param => {
-    nodeParams.set(param.name, param.default);
+    nodeParams.set(param.name, param.name in initial ? initial[param.name] : param.default);
   });
   
   // Set the parameters in the store

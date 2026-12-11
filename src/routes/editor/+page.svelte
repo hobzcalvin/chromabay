@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NEW_NODE_PRESETS } from '$lib/nodePresets';
   import { tick, onMount, onDestroy } from 'svelte';
   import { SvelteFlow, Controls, Background, BaseEdge, MarkerType, Position, type Node, type Edge, type Connection, useSvelteFlow, useViewport, getOutgoers } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/style.css';
@@ -357,7 +358,8 @@
       const nodeY = viewportCenterY + (Math.random() * 100 - 50); // ±50px random offset
       
       // Create node using shared helper
-      const newNode = createNodeFromType(nodeType, newId, { x: nodeX, y: nodeY });
+      // A new node starts from its preset where it has one (nodePresets.ts).
+      const newNode = createNodeFromType(nodeType, newId, { x: nodeX, y: nodeY }, NEW_NODE_PRESETS[nodeType.type]);
       
       // Add new node to the store
       flowNodes.update(nodes => [...nodes, newNode]);

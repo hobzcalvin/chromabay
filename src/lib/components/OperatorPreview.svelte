@@ -15,6 +15,7 @@
   // device-pixel size. Pixels stay square and sharp, with just their edges anti-aliased.
   import { onMount } from 'svelte';
   import { getVennInput, getWhiteXInput } from '$lib/previewImages';
+  import { NEW_NODE_PRESETS } from '$lib/nodePresets';
 
   let { op, isGenerator }: { op: string; isGenerator: boolean } = $props();
 
@@ -85,6 +86,19 @@
         in2Ptr = m._malloc(N);
         copyImageDataToBuffer(getVennInput(W, H), in1Ptr);
         copyImageDataToBuffer(getWhiteXInput(W, H), in2Ptr);
+      }
+      // A new node's preset (nodePresets.ts), so the thumbnail shows what adding it gives.
+      const preset = NEW_NODE_PRESETS[op];
+      if (preset) {
+        const count = m.ccall('getOperatorParameterCount', 'number', ['string'], [op]);
+        for (let i = 0; i < count; i++) {
+          const info = JSON.parse(m.ccall('getOperatorParameterInfo', 'string', ['string', 'number'], [op, i]));
+          if (!(info.name in preset)) continue;
+          const v = Number(preset[info.name]);
+          if (info.type === 0) m.ccall('setOperatorFloatParameter', null, ['number', 'number', 'number'], [inst, i, v]);
+          else if (info.type === 1 || info.type === 4) m.ccall('setOperatorIntParameter', null, ['number', 'number', 'number'], [inst, i, v | 0]);
+          else if (info.type === 2) m.ccall('setOperatorBoolParameter', null, ['number', 'number', 'number'], [inst, i, v ? 1 : 0]);
+        }
       }
       if (op === 'transform') {
         const setF = (index: number, value: number) => m.ccall(

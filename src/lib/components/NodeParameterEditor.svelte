@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { neutralValue } from '$lib/paramNeutral';
   import { onMount, onDestroy, tick } from 'svelte';
   import { getNodeDefinition, setNodeParameter, getNodeParameter, deleteNode, nodeParameters, type Parameter } from '../flowStore';
   import { getParameterInteractive, setParameterInteractive, MAX_INTERACTIVE_PARAMS, interactiveParameters } from '../stores/interactiveStore';
@@ -145,8 +146,40 @@
   }
 
   // Double-click / double-tap a slider to snap it back to the operator's default.
+  // Double-click (double-tap on touch): the slider's neutral value, where the control has no
+  // effect (zoom 1, rotate 0, speed 0...; see paramNeutral.ts), else the default.
   function resetParam(param: Parameter) {
-    setNodeParameter(node.id, param.name, param.default);
+    setNodeParameter(node.id, param.name, neutralValue(node?.data?.type as string | undefined, param));
+  }
+
+  // Touch double-tap. Phones don't reliably send dblclick for a range input, so two short taps
+  // close together in time and place count as one. preventDefault on the second keeps the
+  // browser from also synthesizing a dblclick (which would toggle straight back).
+  const TAP_MS = 250, GAP_MS = 350, SLOP_PX = 30;
+  let tapStart = 0;
+  let lastTap: { name: string; t: number; x: number; y: number } | null = null;
+  let lastTouchReset = 0;
+  function sliderTouchStart(e: TouchEvent) {
+    e.stopPropagation();
+    tapStart = performance.now();
+  }
+  function sliderTouchEnd(param: Parameter, e: TouchEvent) {
+    e.stopPropagation();
+    const now = performance.now(), t = e.changedTouches[0];
+    if (!t || now - tapStart > TAP_MS) { lastTap = null; return; } // a drag or a hold, not a tap
+    if (lastTap && lastTap.name === param.name && now - lastTap.t < GAP_MS
+        && Math.hypot(t.clientX - lastTap.x, t.clientY - lastTap.y) < SLOP_PX) {
+      lastTap = null;
+      lastTouchReset = now;
+      e.preventDefault();
+      resetParam(param);
+    } else {
+      lastTap = { name: param.name, t: now, x: t.clientX, y: t.clientY };
+    }
+  }
+  function sliderDblClick(param: Parameter) {
+    if (performance.now() - lastTouchReset < 600) return; // the touch path already did it
+    resetParam(param);
   }
 
   // SVG Fill: the `path` param stores a flattened polygon blob, not the raw SVG. The user
@@ -579,13 +612,13 @@
                 max={param.max ?? 1}
                 step={((param.max ?? 1) - (param.min ?? 0)) / 100}
                 value={getParameterValue(param)}
-                title="Double-click to reset to default"
+                title="Double-click (double-tap on a phone): no effect, e.g. zoom 1 or speed 0"
                 oninput={(e) => handleRangeChange(param, e)}
                 onchange={(e) => handleRangeChange(param, e)}
-                ondblclick={() => resetParam(param)}
-                ontouchstart={(e) => e.stopPropagation()}
+                ondblclick={() => sliderDblClick(param)}
+                ontouchstart={sliderTouchStart}
                 ontouchmove={(e) => e.stopPropagation()}
-                ontouchend={(e) => e.stopPropagation()}
+                ontouchend={(e) => sliderTouchEnd(param, e)}
               />
               <span class="value-display">{getParameterValue(param).toFixed(2)}</span>
             </div>
@@ -608,13 +641,13 @@
                 max={param.max || 100}
                 step="1"
                 value={getParameterValue(param)}
-                title="Double-click to reset to default"
+                title="Double-click (double-tap on a phone): no effect, e.g. zoom 1 or speed 0"
                 oninput={(e) => handleRangeChange(param, e)}
                 onchange={(e) => handleRangeChange(param, e)}
-                ondblclick={() => resetParam(param)}
-                ontouchstart={(e) => e.stopPropagation()}
+                ondblclick={() => sliderDblClick(param)}
+                ontouchstart={sliderTouchStart}
                 ontouchmove={(e) => e.stopPropagation()}
-                ontouchend={(e) => e.stopPropagation()}
+                ontouchend={(e) => sliderTouchEnd(param, e)}
               />
               <span class="value-display">{getParameterValue(param)}</span>
             </div>
@@ -627,13 +660,13 @@
                 max={param.max || 100}
                 step="1"
                 value={getParameterValue(param)}
-                title="Double-click to reset to default"
+                title="Double-click (double-tap on a phone): no effect, e.g. zoom 1 or speed 0"
                 oninput={(e) => handleRangeChange(param, e)}
                 onchange={(e) => handleRangeChange(param, e)}
-                ondblclick={() => resetParam(param)}
-                ontouchstart={(e) => e.stopPropagation()}
+                ondblclick={() => sliderDblClick(param)}
+                ontouchstart={sliderTouchStart}
                 ontouchmove={(e) => e.stopPropagation()}
-                ontouchend={(e) => e.stopPropagation()}
+                ontouchend={(e) => sliderTouchEnd(param, e)}
               />
               <span class="value-display">{getParameterValue(param)}</span>
             </div>
@@ -646,13 +679,13 @@
                 max="360"
                 step="1"
                 value={getParameterValue(param)}
-                title="Double-click to reset to default"
+                title="Double-click (double-tap on a phone): no effect, e.g. zoom 1 or speed 0"
                 oninput={(e) => handleRangeChange(param, e)}
                 onchange={(e) => handleRangeChange(param, e)}
-                ondblclick={() => resetParam(param)}
-                ontouchstart={(e) => e.stopPropagation()}
+                ondblclick={() => sliderDblClick(param)}
+                ontouchstart={sliderTouchStart}
                 ontouchmove={(e) => e.stopPropagation()}
-                ontouchend={(e) => e.stopPropagation()}
+                ontouchend={(e) => sliderTouchEnd(param, e)}
                 style="background: linear-gradient(to right, 
                   hsl(0, 100%, 50%), hsl(60, 100%, 50%), hsl(120, 100%, 50%), 
                   hsl(180, 100%, 50%), hsl(240, 100%, 50%), hsl(300, 100%, 50%), 
