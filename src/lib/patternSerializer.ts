@@ -6,6 +6,7 @@
  * proper execution order, buffer assignment, and compact representation.
  */
 
+import { migrateLegacyPattern } from './legacyOperators';
 import type { Node, Edge } from '@xyflow/svelte';
 import {
   getNodeDefinition,
@@ -798,6 +799,8 @@ export function deserializePattern(
 ): { nodes: Node[]; edges: Edge[]; nodeParameters: Map<string, Map<string, any>> } {
   const applyInteractiveParameters = options.applyInteractiveParameters ?? true;
   const applyModulators = options.applyModulators ?? applyInteractiveParameters;
+  // Nodes of a retired type load as their replacement (legacyOperators.ts).
+  serializedPattern = migrateLegacyPattern(serializedPattern);
 
   // Clear existing interactive parameters before loading new pattern (global load only)
   if (applyInteractiveParameters) {

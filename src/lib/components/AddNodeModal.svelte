@@ -1,7 +1,8 @@
 <script lang="ts">
-  // Full-screen Add-Node picker. Operators are split into "Generators" (produce a pattern
-  // from nothing), "Audio" and "Motion" (generators driven by the mic / motion sensor) and
-  // "Modifiers" (transform an input) and shown with LIVE WASM previews:
+  // Full-screen Add-Node picker, in three sections: "Generators" (make a look from nothing),
+  // "Special" (generators driven by something outside the pattern: the mic, the motion
+  // sensor, the clock; plus test images) and "Modifiers" (transform one or two inputs).
+  // Each is shown with a LIVE WASM preview:
   // generators render their canonical default look; modifiers run on a canonical duck image
   // (Blend also gets the RGB venn as its second input). Pick one to add it; Esc / backdrop
   // / × to dismiss.
@@ -26,16 +27,16 @@
   const isGeneratorOp = (type: string) => isGeneratorType(type);
 
   const ops = $derived(nodeTypes.filter((n) => n && n.type && n.type !== 'output'));
-  // Sensor-driven generators get their own sections after the plain ones, so the main list
-  // stays about looks. (They're still generators: no image input.)
-  const AUDIO = new Set(['audio']);
-  const MOTION = new Set(['motion', 'sand', 'fluid', 'gforce']);
+  // Special generators, in this order: sound, motion, time, then test images. They're still
+  // generators (no image input); they get their own section so Generators stays about looks.
+  const SPECIAL = ['audio', 'motion', 'sand', 'fluid', 'gforce', 'clock', 'test', 'venn'];
+  const byName = (a: any, b: any) => String(a.name).localeCompare(String(b.name));
   const sections = $derived(open ? [
     { title: 'Generators', gen: true,
-      list: ops.filter((n) => isGeneratorOp(n.type) && !AUDIO.has(n.type) && !MOTION.has(n.type)) },
-    { title: 'Audio', gen: true, list: ops.filter((n) => AUDIO.has(n.type)) },
-    { title: 'Motion', gen: true, list: ops.filter((n) => MOTION.has(n.type)) },
-    { title: 'Modifiers', gen: false, list: ops.filter((n) => !isGeneratorOp(n.type)) },
+      list: ops.filter((n) => isGeneratorOp(n.type) && !SPECIAL.includes(n.type)).sort(byName) },
+    { title: 'Special', hint: 'sound, motion, time, test images', gen: true,
+      list: ops.filter((n) => SPECIAL.includes(n.type)).sort((a, b) => SPECIAL.indexOf(a.type) - SPECIAL.indexOf(b.type)) },
+    { title: 'Modifiers', gen: false, list: ops.filter((n) => !isGeneratorOp(n.type)).sort(byName) },
   ].filter((sec) => sec.list.length > 0) : []);
 
   function pick(nodeType: any) {
@@ -63,7 +64,7 @@
       <div class="addnode-scroll">
         {#each sections as section (section.title)}
           <section>
-            <h3>{section.title}</h3>
+            <h3>{section.title}{#if section.hint}<span class="addnode-hint">{section.hint}</span>{/if}</h3>
             <div class="addnode-grid">
               {#each section.list as nodeType (nodeType.type)}
                 <button class="op-card" onclick={() => pick(nodeType)} title={nodeType.name}>
@@ -141,6 +142,13 @@
     text-transform: uppercase;
     letter-spacing: 0.08em;
     color: #8a90a0;
+  }
+  .addnode-hint {
+    margin-left: 0.6em;
+    text-transform: none;
+    letter-spacing: normal;
+    font-weight: normal;
+    color: #5d6272;
   }
   .addnode-grid {
     display: grid;

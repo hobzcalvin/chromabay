@@ -25,26 +25,26 @@ function roundTrip(nodes: any[], edgeList: any[]): string[] {
 }
 
 test('an in-place modifier runs after every other reader of the lane it overwrites', () => {
-  // rainbow G feeds both invert X (in place, LEFT lane) and blend Z's first input.
+  // rainbow G feeds both pixelate X (in place, LEFT lane) and blend Z's first input.
   const nodes = [
-    N('G', 'rainbow', LANES.LEFT, 0), N('X', 'invert', LANES.LEFT, 100),
-    N('V', 'plasma', LANES.CENTER, 0), N('W', 'invert', LANES.CENTER, 100),
+    N('G', 'rainbow', LANES.LEFT, 0), N('X', 'pixelate', LANES.LEFT, 100),
+    N('V', 'plasma', LANES.CENTER, 0), N('W', 'pixelate', LANES.CENTER, 100),
     N('Z', 'blend', LANES.RIGHT, 200), N('O', 'output', LANES.RIGHT, 300),
   ];
   const sig = roundTrip(nodes, [E('G', 'X'), E('V', 'W'), E('G', 'Z', 'input-1'), E('W', 'Z', 'input-2'), E('Z', 'O')]);
   expect(sig).toContain('rainbow-input-1->blend');
-  expect(sig).not.toContain('invert-input-1->blend');
+  expect(sig).not.toContain('pixelate-input-1->blend');
 });
 
 test('the node feeding Output is the last writer of its lane', () => {
-  // Displayed chain rainbow → invert → Output; an unconnected plasma → mirror chain shares the lane.
+  // Displayed chain rainbow → pixelate → Output; an unconnected plasma → mirror chain shares the lane.
   const nodes = [
-    N('G', 'rainbow', LANES.LEFT, 0), N('X', 'invert', LANES.LEFT, 100),
+    N('G', 'rainbow', LANES.LEFT, 0), N('X', 'pixelate', LANES.LEFT, 100),
     N('Y', 'plasma', LANES.LEFT, 300), N('Z', 'mirror', LANES.LEFT, 400),
     N('O', 'output', LANES.LEFT, 500),
   ];
   const sig = roundTrip(nodes, [E('G', 'X'), E('X', 'O'), E('Y', 'Z')]);
-  expect(sig.some((s) => s.startsWith('invert-') && s.endsWith('->output'))).toBe(true);
+  expect(sig.some((s) => s.startsWith('pixelate-') && s.endsWith('->output'))).toBe(true);
   expect(sig.some((s) => s.startsWith('mirror-') && s.endsWith('->output'))).toBe(false);
 });
 
@@ -72,10 +72,10 @@ test('an unrelated generator in the Output lane runs before the node feeding Out
 });
 
 test('a second reader of a value runs before an in-place writer, even across lanes', () => {
-  // rainbow R feeds invert X (other lane) and mirror Y (in place, displayed); plasma P shares R's lane.
+  // rainbow R feeds pixelate X (other lane) and mirror Y (in place, displayed); plasma P shares R's lane.
   const nodes = [
     N('R', 'rainbow', LANES.CENTER, 0), N('P', 'plasma', LANES.CENTER, 100),
-    N('Y', 'mirror', LANES.CENTER, 200), N('X', 'invert', LANES.RIGHT, 200),
+    N('Y', 'mirror', LANES.CENTER, 200), N('X', 'pixelate', LANES.RIGHT, 200),
     N('O', 'output', LANES.CENTER, 300),
   ];
   expect(displayed(nodes, [E('R', 'X'), E('Y', 'O'), E('R', 'Y')])).toBe('mirror(rainbow)');
@@ -83,9 +83,9 @@ test('a second reader of a value runs before an in-place writer, even across lan
 
 test('when no order can honour every connection, the displayed chain wins', () => {
   // blend Z overwrites rainbow's lane in place, so mirror M must read rainbow first; M then
-  // writes the lane invert V is waiting in. Something has to give: not the display.
+  // writes the lane pixelate V is waiting in. Something has to give: not the display.
   const nodes = [
-    N('V', 'invert', LANES.RIGHT, 0), N('M', 'mirror', LANES.RIGHT, 100),
+    N('V', 'pixelate', LANES.RIGHT, 0), N('M', 'mirror', LANES.RIGHT, 100),
     N('Z', 'blend', LANES.LEFT, 200), N('R', 'rainbow', LANES.LEFT, 0),
     N('O', 'output', LANES.RIGHT, 300),
   ];

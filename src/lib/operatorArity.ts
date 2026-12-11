@@ -9,7 +9,7 @@
 // src/lib/tests/operators.test.ts checks these lists against what each operator reads.
 const GENERATORS = new Set<string>([
   'bands', 'fire', 'gradient', 'interference', 'movingblob', 'perlinnoise', 'plasma',
-  'radial_rainbow', 'rainbow', 'raindrops', 'static', 'strobe', 'svgfill', 'symbol',
+  'rainbow', 'raindrops', 'static', 'strobe', 'svgfill', 'symbol',
   'test', 'text', 'clock', 'venn', 'wave',
   'osc', 'shape', 'solid', 'voronoi', 'quasicrystal', 'pinwheel', 'particles',
   'audio', 'motion', 'sand', 'fluid', 'gforce',

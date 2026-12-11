@@ -32,7 +32,7 @@ a 1-row strip shows a slice through the middle.
 | **Kaleidoscope** (`kaleid`) | Folds the input into N mirrored wedges around a centre; spin and zoom |
 | **Pixelate** (`pixelate`) | Snaps to a coarse grid of blocks (averaged or centre-sampled) |
 | **Threshold** (`threshold`) | Splits by brightness: a white/black mask, or a luma key that keeps color |
-| **Color Adjust** (`coloradjust`) | Brightness, contrast, saturation, gamma, R/G/B gains |
+| **Color Adjust** (`coloradjust`) | Brightness, contrast, saturation, gamma, R/G/B gains; a hue shift that can keep turning, invert, posterize |
 | **Polar Warp** (`polar`) | Tunnel (x wraps round the centre, y runs outward, with flow) or the inverse unwrap |
 | **RGB Split** (`rgbsplit`) | Chromatic aberration: R and B shifted apart, optional wobble |
 | **Gradient Map** (`gradmap`) | Recolors by brightness through three chosen colors; Shift cycles them |
@@ -54,6 +54,32 @@ a 1-row strip shows a slice through the middle.
 - **Sky that stays level**: Motion (Horizon) → Gradient Map (navy, orange, gold).
 - **Marble**: Plasma → Blend input 1, Motion (Ball) → input 2, mode Add.
 - **Car g-meter**: G-Force on its own (the G-Meter example), Full scale 0.5 g for everyday driving, 1 g for a track.
+
+## Where nodes appear in Add Node
+
+- **Generators**: make a look from nothing (Plasma, Rainbow, Oscillator, Text, ...).
+- **Special**: generators driven by something outside the pattern: Audio, Motion, Sand, Fluid,
+  G-Force, Clock; then the test images (Test Rectangle, Venn).
+- **Modifiers**: everything that takes an input, one or two.
+
+## Merged nodes
+
+Some single-purpose nodes were folded into a bigger one. Patterns that still use the old types
+load as the replacement, looking exactly as before: the app maps them on load
+(`src/lib/legacyOperators.ts`) and the firmware does the same for patterns already on a board
+(`native/LegacyOperators.h`).
+
+| Old node | Now |
+|---|---|
+| Radial Rainbow (`radial_rainbow`) | **Rainbow**, Style: Radial |
+| Hue → Grayscale (`huegray`) | **Brightness ↔ Hue** (`lumahue`, was Brightness → Rainbow), Direction: Hue → Brightness |
+| Hue Rotate (`huerotate`) | **Color Adjust**: Hue shift, Hue speed |
+| Invert (`invert`) | **Color Adjust**: Invert |
+| Posterize (`posterize`) | **Color Adjust**: Posterize levels |
+| Scroll (`scroll`) | **Tile & Scroll** (`tile`) with 1 x 1 tiles: Scroll, Scroll vertically |
+
+To retire another type: add it to both tables (a test checks they match), map its parameters by
+name, and give `fixed` values for its mode and for any default that differs from the new node's.
 
 `src/lib/tests/operators.test.ts` renders every operator in the WASM engine at its defaults
 and checks that the editor's input count for it matches what it reads.

@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <new> // std::nothrow
 #include <cstring> // strcmp (operator-type compare for state-preserving pattern updates)
+#include "../../native/LegacyOperators.h" // retired operator types -> their replacements
 #include "esp_heap_caps.h" // largest contiguous block — the number that decides a crossfade
 
 // What a string parameter value means depends on the parameter it lands on. Mirrors the WASM
@@ -820,6 +821,7 @@ bool PatternRendererBase::loadPatternFromMessagePack(const uint8_t* data, unsign
             for (size_t i = 0; i < nodeCount; i++) {
                 mpack_node_t nodeObj = mpack_node_array_at(nodesArray, i);
                 PatternNode node;
+                const LegacyOperator* legacy = nullptr; // set when the node names a retired type
                 
                 // Parse operator type and create operator using registry
                 if (mpack_node_map_contains_cstr(nodeObj, "t")) {
@@ -828,7 +830,9 @@ bool PatternRendererBase::loadPatternFromMessagePack(const uint8_t* data, unsign
                     if (typeNodeType == mpack_type_str) {
                         char typeBuffer[32];
                         mpack_node_copy_cstr(typeNode, typeBuffer, sizeof(typeBuffer));
-                        std::string operatorName(typeBuffer);
+                        // A retired type loads as its replacement (native/LegacyOperators.h).
+                        legacy = findLegacyOperator(typeBuffer);
+                        std::string operatorName(legacy ? legacy->to : typeBuffer);
                         
                         // Use operator registry to create operator by name
                         node.op = OperatorRegistry::getInstance().createOperator(operatorName);
@@ -893,22 +897,45 @@ bool PatternRendererBase::loadPatternFromMessagePack(const uint8_t* data, unsign
                     }
                 }
                 
+                // A retired type's fixed values (its mode, and its old defaults) start out in
+                // place of the replacement's defaults, with or without a "p".
+                if (legacy && node.op) {
+                    auto info = node.op->getParameterInfo();
+                    node.parameters.resize(info.size());
+                    for (size_t j = 0; j < info.size(); j++) node.parameters[j] = info[j].defaultValue;
+                    for (const LegacyParamValue* f = legacy->fixed; f->name; f++) {
+                        for (size_t j = 0; j < info.size(); j++) {
+                            if (info[j].name != f->name) continue;
+                            switch (info[j].type) {
+                                case ParameterInfo::BOOL: node.parameters[j] = ParameterValue(f->value != 0.0f); break;
+                                case ParameterInfo::INT:
+                                case ParameterInfo::SELECT: node.parameters[j] = ParameterValue((int)f->value); break;
+                                default: node.parameters[j] = ParameterValue(f->value); break;
+                            }
+                            break;
+                        }
+                    }
+                }
+
                 // Parse parameters using native ParameterValue system
                 if (mpack_node_map_contains_cstr(nodeObj, "p") && node.op) {
                     mpack_node_t paramsNode = mpack_node_map_cstr(nodeObj, "p");
                     
                     // Get parameter info from the operator to know expected parameters
                     auto paramInfo = node.op->getParameterInfo();
-                    node.parameters.resize(paramInfo.size());
                     
-                    // Initialize with default values
-                    for (size_t j = 0; j < paramInfo.size(); j++) {
-                        node.parameters[j] = paramInfo[j].defaultValue;
+                    // Initialize with default values (already done, with the fixed values, for
+                    // a retired type)
+                    if (!legacy) {
+                        node.parameters.resize(paramInfo.size());
+                        for (size_t j = 0; j < paramInfo.size(); j++) {
+                            node.parameters[j] = paramInfo[j].defaultValue;
+                        }
                     }
                     
                     // Handle both array and map parameter formats
-                    if (mpack_node_type(paramsNode) == mpack_type_array) {
-                        // Array format: parameters in order
+                    if (mpack_node_type(paramsNode) == mpack_type_array && !legacy) {
+                        // Array format: parameters in order (a retired type's order is gone)
                         size_t paramCount = mpack_node_array_length(paramsNode);
                         size_t maxParams = (paramCount < paramInfo.size()) ? paramCount : paramInfo.size();
                         
@@ -950,7 +977,7 @@ bool PatternRendererBase::loadPatternFromMessagePack(const uint8_t* data, unsign
                             if (mpack_node_type(keyNode) == mpack_type_str) {
                                 char keyBuffer[32];
                                 mpack_node_copy_cstr(keyNode, keyBuffer, sizeof(keyBuffer));
-                                std::string paramName(keyBuffer);
+                                std::string paramName(legacyParamName(legacy, keyBuffer));
                                 
                                 // Find parameter index by name
                                 for (size_t k = 0; k < paramInfo.size(); k++) {
@@ -1012,7 +1039,7 @@ bool PatternRendererBase::loadPatternFromMessagePack(const uint8_t* data, unsign
                             mpack_node_t v = mpack_node_map_value_at(mNode, j);
                             if (mpack_node_type(k) != mpack_type_str || mpack_node_type(v) != mpack_type_map) continue;
                             char kb[32]; mpack_node_copy_cstr(k, kb, sizeof(kb));
-                            std::string pn(kb);
+                            std::string pn(legacyParamName(legacy, kb));
                             int pi = -1;
                             for (size_t p = 0; p < mInfo.size(); p++) if (mInfo[p].name == pn) { pi = (int)p; break; }
                             if (pi < 0) continue;
