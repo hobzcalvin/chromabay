@@ -1,7 +1,7 @@
 {
-  "version": "1.2.43-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.43-board.zip",
-  "buildDate": "2026-12-11T17:30:56Z",
-  "commitHash": "c44b7243eea11919c789a0ee0c28c8ef84d9f87e",
-  "commitMessage": "Fade and Strobe into Solid Color; Gradient transition width; Blend first; no legacy table in firmware"
+  "version": "1.2.44-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.44-board.zip",
+  "buildDate": "2026-12-11T17:54:29Z",
+  "commitHash": "bd1390d13161848036f8206f6eb53ac9f63ec58f",
+  "commitMessage": "New Solid Color nodes start pulsing; double-click / double-tap a slider for no effect"
 }
