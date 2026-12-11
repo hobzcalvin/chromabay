@@ -1,7 +1,7 @@
 {
-  "version": "1.2.392",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.392.zip",
-  "buildDate": "2026-12-10T17:35:39Z",
-  "commitHash": "a10659921e7513ab51fbc7763f7f7448f5578df1",
-  "commitMessage": "Emulator tests: find a console line a core error log was printed into"
+  "version": "1.2.393",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.393.zip",
+  "buildDate": "2026-12-11T18:14:43Z",
+  "commitHash": "8f0c688b5c1d3b2d6403f8b8b14b3041e5a95a7a",
+  "commitMessage": "CI: experimental channels run the firmware emulator tests too"
 }
