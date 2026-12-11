@@ -6,4 +6,8 @@
 export const NEW_NODE_PRESETS: Record<string, Record<string, number | string>> = {
   // Solid Color can pulse and strobe; start it pulsing so that's discoverable.
   solid: { effect: 1 },
+  // Tile & Scroll: tiles AND a slow scroll, so both halves of the node show.
+  tile: { scroll: 20 },
+  // Color Adjust is neutral at its defaults (it shows nothing); a slow hue turn shows it working.
+  coloradjust: { hue_speed: 20 },
 };
