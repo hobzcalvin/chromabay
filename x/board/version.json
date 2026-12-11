@@ -1,7 +1,7 @@
 {
-  "version": "1.2.47-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.47-board.zip",
-  "buildDate": "2026-12-11T18:22:07Z",
-  "commitHash": "33f54dcdc5a756d08d66411992ed16a4f5621fc6",
-  "commitMessage": "Fluid: Rain, so it moves at rest"
+  "version": "1.2.48-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.48-board.zip",
+  "buildDate": "2026-12-11T18:44:24Z",
+  "commitHash": "77af2de1123e5346750b2037201ed1d85335c4ee",
+  "commitMessage": "Clock fits the screen; Fluid and Color Adjust thumbnails show their presets"
 }
