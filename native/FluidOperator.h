@@ -5,6 +5,7 @@
 #include "MotionInput.h"
 #include <cmath>
 #include <vector>
+#include <algorithm>
 
 // Fluid - a liquid that sloshes the way the device is tipped and splashes when it's shaken.
 // A small FLIP simulation (the particle/grid method behind the well-known LED fluid pendants and
@@ -13,8 +14,12 @@
 //
 // The grid is the pixel grid, capped at 32 x 32 cells (larger canvases simulate at a coarser
 // resolution and are drawn smooth). About two particles per filled cell.
+//
+// Rain keeps it from sitting still: each drop takes the particles at the pool's surface and
+// drops them back in from the far side as a blob, along "down" (so the amount of water stays the
+// same). They splash on landing: foam in Water, a new hue per drop in Rainbow.
 class FluidOperator : public BaseOperator {
-    struct P { float x, y, vx, vy; uint8_t hue; };
+    struct P { float x, y, vx, vy; uint8_t hue; float age; }; // age: seconds since it last fell as rain
     static const int MAXN = 32;          // grid cells per side
     static const int MAXP = 1100;
 
@@ -67,6 +72,7 @@ class FluidOperator : public BaseOperator {
             if (q.y < 0.3f) q.y = 0.3f + rnd() * ((float)_ny - 0.6f);
             if (q.x > (float)_nx - 0.3f) q.x = 0.3f + rnd() * ((float)_nx - 0.6f);
             q.vx = q.vy = 0.0f;
+            q.age = 1e3f;
             // Hue by where it started across the display, so the rainbow begins in bands.
             q.hue = (uint8_t)(q.x / (float)_nx * 220.0f);
             _p.push_back(q);
@@ -214,6 +220,44 @@ class FluidOperator : public BaseOperator {
         }
     }
 
+    float _rainAcc = 0.0f;               // drops owed (fractional)
+    std::vector<uint16_t> _order;        // scratch: particle indices, for picking a drop's
+
+    // One raindrop of radius `size` cells falling along (dx, dy) at `speed` cells/s: the
+    // particles nearest the far side (the pool's surface) leave the pool and start again as a
+    // blob at a random spot along the far side. Ones that just fell are left alone, so a drop
+    // lands before it can be taken again.
+    void spawnDrop(float dx, float dy, float size, float speed, bool newHue) {
+        const int N = (int)_p.size();
+        int n = (int)lroundf(2.0f * 3.14159f * size * size);  // two particles per cell of area
+        if (n < 1) n = 1;
+        if (n > N / 4) n = N / 4;
+        if (n < 1) return;
+        _order.resize((size_t)N);
+        for (int k = 0; k < N; k++) _order[k] = (uint16_t)k;
+        // Highest up = smallest projection on "down"; just-fallen particles sort last.
+        auto key = [&](uint16_t k) { const P& q = _p[k]; return q.x * dx + q.y * dy + (q.age < 1.2f ? 1e4f : 0.0f); };
+        std::nth_element(_order.begin(), _order.begin() + (n - 1), _order.end(),
+                         [&](uint16_t a, uint16_t b) { return key(a) < key(b); });
+        // Where it starts: across the far side, just inside the walls.
+        const float r = 0.3f, cx = 0.5f * (float)_nx, cy = 0.5f * (float)_ny;
+        const float reach = 0.5f * (fabsf(dx) * (float)_nx + fabsf(dy) * (float)_ny);
+        const float span = fabsf(dy) * (float)_nx + fabsf(dx) * (float)_ny;
+        const float t = (rnd() - 0.5f) * span;
+        float sx = cx - dx * (reach - size - r) - dy * t, sy = cy - dy * (reach - size - r) + dx * t;
+        const uint8_t hue = (uint8_t)(rnd() * 255.0f);
+        for (int m = 0; m < n; m++) {
+            P& q = _p[_order[m]];
+            const float a = rnd() * 6.2831853f, rr = size * sqrtf(rnd());
+            q.x = sx + cosf(a) * rr; q.y = sy + sinf(a) * rr;
+            if (q.x < r) q.x = r; if (q.x > (float)_nx - r) q.x = (float)_nx - r;
+            if (q.y < r) q.y = r; if (q.y > (float)_ny - r) q.y = (float)_ny - r;
+            q.vx = dx * speed; q.vy = dy * speed;
+            q.age = 0.0f;
+            if (newHue) q.hue = hue;
+        }
+    }
+
 public:
     void render(CRGB* /* in1 */, CRGB* /* in2 */, CRGB* out, uint32_t width, uint32_t height,
                 uint32_t /* timestampMs */, uint32_t deltaTimeMs, const std::vector<ParameterValue>& p) override {
@@ -224,6 +268,9 @@ public:
         const int colors = getInt(p, 3, 0);
         const CRGB color = getColor(p, 4, CRGB(30, 120, 255));
         const float hueShift = getFloat(p, 5, 0.0f);
+        const float rain = getFloat(p, 6, 0.0f);       // drops per second
+        const float dropSize = getFloat(p, 7, 1.2f);   // radius, in cells
+        const float dropSpeed = getFloat(p, 8, 1.0f);  // x the speed water falls at
 
         if (width != _w || height != _h) reset(width, height);
         // Two particles per filled cell.
@@ -238,6 +285,24 @@ public:
         if (_ny == 1) gy = 0.0f;
         if (_nx == 1) gx = 0.0f;
         const float flip = 0.75f + 0.22f * splash;
+
+        // Rain, along the steady "down" (flat on its back, the display's own bottom).
+        for (P& q : _p) q.age += dt;
+        if (rain > 0.0f && !_p.empty()) {
+            float rdx = m.dx, rdy = m.dy;
+            if (_ny == 1) rdy = 0.0f;
+            if (_nx == 1) rdx = 0.0f;
+            float len = sqrtf(rdx * rdx + rdy * rdy);
+            if (len < 0.3f) { rdx = _ny == 1 ? 1.0f : 0.0f; rdy = _ny == 1 ? 0.0f : 1.0f; len = 1.0f; }
+            rdx /= len; rdy /= len;
+            const float size = dropSize < 0.3f ? 0.3f : dropSize;
+            // A drop starts at about the speed water reaches falling half the display.
+            const float speed = dropSpeed * sqrtf(cellsPerG > 1.0f ? cellsPerG : 1.0f) * 0.5f *
+                                sqrtf((float)(_nx > _ny ? _nx : _ny));
+            _rainAcc += rain * dt;
+            if (_rainAcc > 4.0f) _rainAcc = 4.0f;
+            while (_rainAcc >= 1.0f) { spawnDrop(rdx, rdy, size, speed, colors == 1); _rainAcc -= 1.0f; }
+        }
         const int sub = 2;
         for (int s = 0; s < sub; s++) simulate(dt / (float)sub, gx, gy, flip);
 
@@ -306,7 +371,10 @@ public:
             ParameterInfo("colors", "Colors", ParameterInfo::SELECT, 0,
                 std::vector<std::string>{ "Water", "Rainbow", "One color" }),
             ParameterInfo("color", "Color", ParameterInfo::COLOR, ParameterValue(CRGB(30, 120, 255))),
-            ParameterInfo("hue", "Hue shift", ParameterInfo::FLOAT, 0.0f, 0.0f, 255.0f)
+            ParameterInfo("hue", "Hue shift", ParameterInfo::FLOAT, 0.0f, 0.0f, 255.0f),
+            ParameterInfo("rain", "Rain (drops/sec)", ParameterInfo::FLOAT, 0.0f, 0.0f, 8.0f),
+            ParameterInfo("drop_size", "Drop size", ParameterInfo::FLOAT, 1.2f, 0.3f, 4.0f),
+            ParameterInfo("drop_speed", "Drop speed", ParameterInfo::FLOAT, 1.0f, 0.0f, 3.0f)
         };
     }
 };
