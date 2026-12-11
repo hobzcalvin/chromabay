@@ -6,7 +6,7 @@
 // Tile & Scroll - repeats the input across the matrix in a tilesX x tilesY grid (each tile
 // shows the WHOLE input scaled to the cell), then scrolls the result horizontally or
 // vertically, wrapping toroidally so the edge that goes off one side comes back on the
-// other. Scrolling was the separate Scroll operator (see LegacyOperators.h); a migrated
+// other. Scrolling was the separate Scroll operator (see src/lib/legacyOperators.ts); a migrated
 // Scroll node is 1 x 1 tiles, which pass the input through untouched.
 //
 // Tiles use float cell sizes so they stay equal even when the matrix size isn't divisible

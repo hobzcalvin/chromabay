@@ -1,43 +1,18 @@
-// Retired operator types (legacyOperators.ts / native/LegacyOperators.h): the app's table and
-// the firmware's must say the same thing, and every name they map to must exist in the engine.
-// (That each migrated node renders byte-for-byte like the operator it replaced was checked
-// against the previous engine build when the operators were merged.)
+// Retired operator types (legacyOperators.ts): every name they map to must exist in the engine,
+// the conversion must do what it says, and the FastLED hue → color port must match the engine.
+// (That each migrated node renders like the operator it replaced was checked against the
+// previous engine build when the operators were merged: byte-identical, over several
+// parameter sets, sizes and frames.)
 import { test, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import { LEGACY_OPERATORS, migrateLegacyNode, migrateLegacyPattern } from '../legacyOperators';
+import { LEGACY_OPERATORS, migrateLegacyNode, migrateLegacyPattern, fastledHueToHex } from '../legacyOperators';
 
 const m: any = globalThis.__wasmModule;
-
-/** The C++ table, parsed back into the TS shape. */
-function cppTable() {
-  const src = readFileSync(path.resolve(process.cwd(), 'native/LegacyOperators.h'), 'utf8');
-  const arrays = new Map<string, string>();
-  for (const a of src.matchAll(/static const Legacy\w+ (k\w+)\[\] = \{(.*?)\};/gs)) arrays.set(a[1], a[2]);
-  const pairs = (name: string) =>
-    [...(arrays.get(name) ?? '').matchAll(/\{\s*"(\w+)",\s*("?)([\w.-]+)\2\s*\}/g)].map((x) => [x[1], x[3]] as const);
-  const table: Record<string, any> = {};
-  const body = src.match(/kTable\[\] = \{(.*?)\n\};/s)![1];
-  for (const row of body.matchAll(/\{\s*"(\w+)",\s*"(\w+)",\s*(k\w+),\s*(k\w+)\s*\}/g)) {
-    const renames = Object.fromEntries(pairs(row[3]));
-    table[row[1]] = {
-      to: row[2],
-      ...(Object.keys(renames).length ? { renames } : {}),
-      fixed: Object.fromEntries(pairs(row[4]).map(([k, v]) => [k, Number(v)])),
-    };
-  }
-  return table;
-}
 
 function paramNames(op: string): string[] {
   const n = m.ccall('getOperatorParameterCount', 'number', ['string'], [op]);
   return Array.from({ length: n }, (_, i) =>
     JSON.parse(m.ccall('getOperatorParameterInfo', 'string', ['string', 'number'], [op, i])).name);
 }
-
-test('the app and the firmware retire the same types the same way', () => {
-  expect(cppTable()).toEqual(LEGACY_OPERATORS);
-});
 
 test('retired types are gone from the engine, and what they map to exists', () => {
   const n = m.ccall('getOperatorCount', 'number', [], []);
@@ -46,7 +21,8 @@ test('retired types are gone from the engine, and what they map to exists', () =
     expect(ops).not.toContain(from);
     expect(ops).toContain(lo.to);
     const names = paramNames(lo.to);
-    for (const p of [...Object.keys(lo.fixed), ...Object.values(lo.renames ?? {})]) expect(names, `${from} -> ${lo.to}.${p}`).toContain(p);
+    const made = lo.convert ? Object.keys(lo.convert({ t: from, o: 0 }).p ?? {}) : [];
+    for (const p of [...Object.keys(lo.fixed ?? {}), ...Object.values(lo.renames ?? {}), ...made]) expect(names, `${from} -> ${lo.to}.${p}`).toContain(p);
   }
 });
 
@@ -70,4 +46,31 @@ test('a retired node becomes its replacement: type, renamed params, fixed values
   expect(migrateLegacyPattern(sp)).toBe(sp);
   expect(migrateLegacyPattern({ nodes: [n, { t: 'invert', o: 1, i: 0 }], meta: { output: 1 } }).nodes[1])
     .toEqual({ t: 'coloradjust', o: 1, i: 0, p: { invert: 1 } });
+});
+
+test('Fade and Strobe become Solid Color: hue + saturation as a color, speeds as a rate', () => {
+  expect(migrateLegacyNode({ t: 'strobe', o: 1, p: { rate: 5, duty_cycle: 0.3 } })).toEqual(
+    { t: 'solid', o: 1, p: { color: '#ffffff', effect: 2, rate: 5, duty: 0.3 } });
+  // Fade's input (it could dim one) is dropped; its radians/sec become cycles/sec.
+  const f = migrateLegacyNode({ t: 'fade', o: 2, i: 0, p: { speed: Math.PI, hue: 0, saturation: 255 } });
+  expect(f).toEqual({ t: 'solid', o: 2, p: { color: '#ff0000', effect: 1, rate: 0.5 } });
+});
+
+test("the hue → color port matches the engine's own FastLED conversion", () => {
+  // A Gradient whose two ends are the same hue and saturation at full value is one CHSV color.
+  const id = m.ccall('createOperatorInstance', 'number', ['string'], ['gradient']);
+  const W = 2, H = 1, o = m._malloc(W * H * 3);
+  const setF = (i: number, v: number) => m.ccall('setOperatorFloatParameter', null, ['number', 'number', 'number'], [id, i, v]);
+  try {
+    for (const sat of [0, 1, 77, 128, 200, 254, 255]) for (let hue = 0; hue < 256; hue++) {
+      setF(1, hue); setF(2, hue); setF(3, sat); setF(4, sat); setF(5, 255); setF(6, 255);
+      m.ccall('renderOperator', null, Array(8).fill('number'), [id, 0, 0, o, W, H, 0, 16]);
+      const px = m.HEAPU8.slice(o, o + 3);
+      const hex = '#' + Array.from(px as Uint8Array).map((v) => v.toString(16).padStart(2, '0')).join('');
+      expect(fastledHueToHex(hue, sat), `hue ${hue} sat ${sat}`).toBe(hex);
+    }
+  } finally {
+    m._free(o);
+    m.ccall('destroyOperatorInstance', null, ['number'], [id]);
+  }
 });

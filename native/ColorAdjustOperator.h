@@ -7,7 +7,7 @@
 // color). Gamma and the gains also make it a manual color correction for a strip whose
 // whites look tinted. A 256-entry table per channel keeps it cheap on the device.
 //
-// It also took in the small single-purpose color nodes (see LegacyOperators.h): a hue shift
+// It also took in the small single-purpose color nodes (see src/lib/legacyOperators.ts): a hue shift
 // that can turn continuously (was Hue Rotate), Invert, and Posterize. Stages run in this
 // order: hue, saturation, the table (brightness / contrast / gamma / gains), invert,
 // posterize; each is skipped while at its neutral value, so a node migrated from one of the

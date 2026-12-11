@@ -27,6 +27,12 @@ public:
         float end_sat = getFloat(parameters, 4, 200.0f);  // a little less saturated at the end
         float start_val = getFloat(parameters, 5, 255.0f);
         float end_val = getFloat(parameters, 6, 255.0f);
+        // The change from start to end colors covers `width` of the display (1 = all of it,
+        // a straight fade edge to edge; near 0 = a hard edge), centered at `center`.
+        float width_frac = getFloat(parameters, 7, 1.0f);
+        float center = getFloat(parameters, 8, 0.5f);
+        bool reshape = width_frac != 1.0f || center != 0.5f;
+        if (width_frac < 0.001f) width_frac = 0.001f;
         
         // Convert angle to radians
         float angle_rad = angle * M_PI / 180.0f;
@@ -51,6 +57,7 @@ public:
                 
                 // Map rotated X to gradient position (0.0 to 1.0)
                 float gradient_pos = rotated_x + 0.5f;
+                if (reshape) gradient_pos = (gradient_pos - center) / width_frac + 0.5f;
                 gradient_pos = fmax(0.0f, fmin(1.0f, gradient_pos)); // Clamp to [0,1]
                 
                 // Interpolate hue, saturation and value across the gradient.
@@ -85,7 +92,9 @@ public:
             ParameterInfo("start_sat", "Start Saturation", ParameterInfo::FLOAT, 255.0f, 0.0f, 255.0f),
             ParameterInfo("end_sat", "End Saturation", ParameterInfo::FLOAT, 200.0f, 0.0f, 255.0f),
             ParameterInfo("start_val", "Start Value", ParameterInfo::FLOAT, 255.0f, 0.0f, 255.0f),
-            ParameterInfo("end_val", "End Value", ParameterInfo::FLOAT, 255.0f, 0.0f, 255.0f)
+            ParameterInfo("end_val", "End Value", ParameterInfo::FLOAT, 255.0f, 0.0f, 255.0f),
+            ParameterInfo("width", "Transition width (1 = smooth, 0 = hard edge)", ParameterInfo::FLOAT, 1.0f, 0.0f, 1.0f),
+            ParameterInfo("position", "Transition position", ParameterInfo::FLOAT, 0.5f, 0.0f, 1.0f)
         };
     }
 };

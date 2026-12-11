@@ -1,3 +1,4 @@
+import { migrateLegacyPattern } from './legacyOperators';
 import { BleClient, numbersToDataView, dataViewToNumbers, dataViewToText, textToDataView } from '@capacitor-community/bluetooth-le';
 import { Capacitor } from '@capacitor/core';
 // @ts-ignore - MessagePack types issue
@@ -1627,7 +1628,8 @@ export async function sendSinglePatternToDevice(deviceId: string, pattern: any):
   // lib:true → this is a deliberate "sync": the device adds it to its cycled library without
   // showing it (what's playing stays playing).
   const name: string = pattern?.meta?.name ?? '';
-  const clean = { ...pattern, meta: { name, output: pattern?.meta?.output ?? 1 }, lib: true };
+  // Retired node types are converted here: the firmware doesn't know them (legacyOperators.ts).
+  const clean = { ...migrateLegacyPattern(pattern), meta: { name, output: pattern?.meta?.output ?? 1 }, lib: true };
   invalidateDeviceCache(deviceId, 'lib');
   const msgpackData = msgpackEncode(clean) as Uint8Array;
   bleEvent('pattern push (library)', { ble_id: deviceId, name, bytes: msgpackData.byteLength }, { log: false });

@@ -9,7 +9,7 @@
 
 // Rainbow: a scrolling hue sweep, either Linear (straight bands across the display at an
 // angle) or Radial (concentric rings from a center point; was the separate Radial Rainbow
-// operator, see LegacyOperators.h).
+// operator, see src/lib/legacyOperators.ts).
 class RainbowOperator : public BaseOperator {
 public:
     void render(

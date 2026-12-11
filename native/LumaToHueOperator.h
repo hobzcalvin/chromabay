@@ -7,7 +7,7 @@
 //    defaults (offset 0, cycles 1): black and white are red (hue wraps), 50% gray is cyan.
 //    Output is full-value color. `cycles` packs more rainbow bands across the brightness
 //    range; `offset` rotates the mapping.
-//  - Hue → Brightness (was the separate Hue → Grayscale operator, see LegacyOperators.h):
+//  - Hue → Brightness (was the separate Hue → Grayscale operator, see src/lib/legacyOperators.ts):
 //    each pixel's hue becomes its brightness, so a full rainbow flattens to a gray ramp.
 //    `offset` rotates which hue maps to black; `invert` flips light/dark. Gray input has no
 //    real hue, so it goes toward black: feed it color.

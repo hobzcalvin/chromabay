@@ -14,7 +14,7 @@ a 1-row strip shows a slice through the middle.
 |---|---|---|
 | **Oscillator** (`osc`) | Sine/triangle/saw/square stripes per color channel; *Color offset* splits R, G, B into rainbow bands | Raw periodic signal: a warp map for Displace, stripes for Threshold, grey for Gradient Map |
 | **Shape** (`shape`) | One circle or regular polygon (filled or outline), soft edge, spin | A mask (Blend → Multiply), a sprite to Tile or Kaleidoscope |
-| **Solid Color** (`solid`) | A constant color | The second input of a Blend: tint, floor, multiply down |
+| **Solid Color** (`solid`) | A constant color, steady, pulsing or strobing | The second input of a Blend: tint, floor, multiply down |
 | **Voronoi** (`voronoi`) | Drifting cells, as flat colors, a distance field, or glowing borders | Stained glass, cell borders, an organic map for Displace |
 | **Quasicrystal** (`quasicrystal`) | Sum of N plane waves at even angles; 5 or 7 waves never repeat | Slow hypnotic rosettes; mono mode for a grey source |
 | **Pinwheel** (`pinwheel`) | N spinning arms, optional twist into a spiral | Spirals, radar sweeps, a rotating mask |
@@ -60,14 +60,15 @@ a 1-row strip shows a slice through the middle.
 - **Generators**: make a look from nothing (Plasma, Rainbow, Oscillator, Text, ...).
 - **Special**: generators driven by something outside the pattern: Audio, Motion, Sand, Fluid,
   G-Force, Clock; then the test images (Test Rectangle, Venn).
-- **Modifiers**: everything that takes an input, one or two.
+- **Modifiers**: everything that takes an input, one or two; Blend first.
 
 ## Merged nodes
 
 Some single-purpose nodes were folded into a bigger one. Patterns that still use the old types
-load as the replacement, looking exactly as before: the app maps them on load
-(`src/lib/legacyOperators.ts`) and the firmware does the same for patterns already on a board
-(`native/LegacyOperators.h`).
+load as the replacement, looking exactly as before: the app converts them whenever it loads a
+pattern or sends one to a board (`src/lib/legacyOperators.ts`). The firmware keeps no table
+(flash is precious): a board still holding an old pattern from before skips the nodes it
+doesn't know until the app sends that pattern again.
 
 | Old node | Now |
 |---|---|
@@ -77,9 +78,12 @@ load as the replacement, looking exactly as before: the app maps them on load
 | Invert (`invert`) | **Color Adjust**: Invert |
 | Posterize (`posterize`) | **Color Adjust**: Posterize levels |
 | Scroll (`scroll`) | **Tile & Scroll** (`tile`) with 1 x 1 tiles: Scroll, Scroll vertically |
+| Fade (`fade`) | **Solid Color**, Effect: Pulse (hue + saturation become the color; an input it was dimming is dropped: Blend Multiply with a pulsing Solid Color does that) |
+| Strobe (`strobe`) | **Solid Color**, Effect: Strobe |
 
-To retire another type: add it to both tables (a test checks they match), map its parameters by
-name, and give `fixed` values for its mode and for any default that differs from the new node's.
+To retire another type: add an entry there, mapping its parameters by name with `fixed` values
+for its mode and for any default that differs from the new node's, or with a `convert`
+function when values need converting.
 
 `src/lib/tests/operators.test.ts` renders every operator in the WASM engine at its defaults
 and checks that the editor's input count for it matches what it reads.

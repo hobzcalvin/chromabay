@@ -23,10 +23,8 @@
 
 #include "RainbowOperator.h"
 #include "BlendOperator.h"
-#include "StrobeOperator.h"
 #include "GradientOperator.h"
 #include "MovingBlobOperator.h"
-#include "FadeOperator.h"
 #include "PerlinNoiseOperator.h"
 #include "RaindropsOperator.h"
 #include "TestOperator.h"
