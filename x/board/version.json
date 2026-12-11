@@ -1,7 +1,7 @@
 {
-  "version": "1.2.46-board",
-  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.46-board.zip",
-  "buildDate": "2026-12-11T18:16:08Z",
-  "commitHash": "39e2a2e1987d660c7406187eeb3cd0e1c9723f50",
-  "commitMessage": "Rebuild the WASM engine after rebasing onto main"
+  "version": "1.2.47-board",
+  "downloadUrl": "https://chromabay.app/x/board/live-update-1.2.47-board.zip",
+  "buildDate": "2026-12-11T18:22:07Z",
+  "commitHash": "33f54dcdc5a756d08d66411992ed16a4f5621fc6",
+  "commitMessage": "Fluid: Rain, so it moves at rest"
 }
