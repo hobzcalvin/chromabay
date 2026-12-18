@@ -1,7 +1,7 @@
 {
-  "version": "1.2.396",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.396.zip",
-  "buildDate": "2026-12-18T21:57:55Z",
-  "commitHash": "c98adf57586adf0e5d82a1f4c77927c0ff1d1078",
-  "commitMessage": "Interact: every LED a square of one size, as big as fits without overlapping"
+  "version": "1.2.397",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.397.zip",
+  "buildDate": "2026-12-18T22:35:25Z",
+  "commitHash": "8e2320e6f98718d1365810ec56ccab1d2138c68e",
+  "commitMessage": "Retired experimental channels: go back to main, and hide App build when there's nothing to pick"
 }
