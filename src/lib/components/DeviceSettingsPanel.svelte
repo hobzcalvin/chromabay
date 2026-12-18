@@ -13,6 +13,7 @@
   import AudioSettings from './AudioSettings.svelte';
   import MotionSettings from './MotionSettings.svelte';
   import PowerSettings from './PowerSettings.svelte';
+  import PasswordInput from './PasswordInput.svelte';
 
   // A device id is all this needs — the characteristic operations below go out over whatever
   // link that device is on, so there is nothing transport-shaped in this component.
@@ -43,7 +44,6 @@
   let transport = $state<'ble' | 'wifi'>('ble');
   let ssid = $state('');
   let pass = $state('');
-  let showPass = $state(false);
   let fallback = $state(0);
   let sleepMin = $state(0);
   let rgbTest = $state(true);
@@ -246,18 +246,7 @@
           </label>
           <label class="field">
             <span>Password</span>
-            <span class="pw">
-              <input type={showPass ? 'text' : 'password'} bind:value={pass} placeholder={settings?.hasPass ? '•••••• (unchanged)' : ''}
-                autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck={false} />
-              <button type="button" class="pw-eye" aria-label={showPass ? 'Hide password' : 'Show password'} aria-pressed={showPass}
-                onclick={(e) => { e.preventDefault(); showPass = !showPass; }}>
-                {#if showPass}
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
-                {:else}
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-                {/if}
-              </button>
-            </span>
+            <PasswordInput bind:value={pass} placeholder={settings?.hasPass ? '•••••• (unchanged)' : ''} autocomplete="off" />
           </label>
           <label class="field row">
             <span>If Wi-Fi fails</span>
@@ -396,15 +385,9 @@
   .field { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; }
   .field.row { flex-direction: row; align-items: center; justify-content: space-between; gap: 0.6rem; }
   .field.check { flex-direction: row; align-items: center; gap: 0.5rem; }
-  /* Password with a show/hide eye inside the box, at its right edge. */
-  .pw { position: relative; display: block; }
-  .pw input { width: 100%; box-sizing: border-box; padding-right: 2.4rem; }
-  .pw-eye { position: absolute; right: 0.25rem; top: 50%; transform: translateY(-50%); display: flex; align-items: center; justify-content: center;
-    width: 2rem; height: 2rem; padding: 0; border: 0; background: none; color: inherit; opacity: 0.65; cursor: pointer; }
-  .pw-eye:hover, .pw-eye[aria-pressed='true'] { opacity: 1; }
   .field > span, .lbl { opacity: 0.8; }
   .lbl { font-size: 0.85rem; }
-  input[type=text], input[type=password], input[type=number], input[type=time], select {
+  input[type=text], input[type=number], input[type=time], select, .field :global(.pw-input) {
     padding: 0.4rem 0.55rem; border-radius: 8px; border: 1px solid rgba(255,255,255,0.15);
     background: rgba(255,255,255,0.06); color: inherit; font-size: 0.9rem;
   }
