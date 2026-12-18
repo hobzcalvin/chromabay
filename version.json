@@ -1,7 +1,7 @@
 {
-  "version": "1.2.394",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.394.zip",
-  "buildDate": "2026-12-18T21:02:04Z",
-  "commitHash": "1dd5d1537711ad107d26c975297b11b81f01cf6b",
-  "commitMessage": "Controller board merged: main is not an experimental channel"
+  "version": "1.2.395",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.395.zip",
+  "buildDate": "2026-12-18T21:55:12Z",
+  "commitHash": "e6abe426820550877940016ba1445b97335d199b",
+  "commitMessage": "Interact: LEDs grow to fill the space between them on sparse layouts"
 }
