@@ -38,7 +38,12 @@
 //      bumped on every change, persisted) and live "bri", so the app can reuse what it cached
 //  10 relay pin: settings carry "rly" (GPIO in effect, -1 none; write -2 = board default) and
 //     "rlyinv" (active low), driven active while brightness > 0 and not asleep
-#define FIRMWARE_FEATURES 10
+//  11 the cycle runs on real time and can follow an app-sent name list (LIBRARY_CMD 0x02,
+//     chunked); device info reports what's playing ("pat", "live", "cyc", "cyci", "cycf");
+//     LIBRARY_DUMP 0x01 sends only the pattern on the LEDs; button: a double click while
+//     cycling moves the cycle on, a long press turns cycling on/off (BUTTON_EVENT "cycle");
+//     the advertisement carries the current pattern's hash (manufacturer data, format 1)
+#define FIRMWARE_FEATURES 11
 
 // --- Firmware Signature Verification ---
 // ECDSA P-256 Public Key (Raw 64-byte format: 32-byte X + 32-byte Y coordinates)

@@ -1,12 +1,23 @@
 # Physical Button Control — Implementation Plan
 
-Status: **PLAN ONLY — not implemented.** A per-device momentary push button wired to a
-GPIO that drives pattern/brightness/interaction changes, with those changes farmed out
-to all connected devices via the app.
+Status: **Partly implemented (firmware feat 11).** What the button does today:
 
-This is a sizable feature that touches the GPIO ISR, a gesture state machine, new BLE
-notify paths, and multi-device coordination — all near the BLE stack. Build it in
-phases, verifying each before the next.
+| Gesture | Action |
+|---|---|
+| **Single click** | Brightness down one rung (255 → 128 → … → 1 → 0); from 0, back to 255. |
+| **Double click** | **Next pattern.** Not cycling: the next pattern in the device's library. Cycling: skip to the next pattern in the cycle and keep cycling (the skip is kept as an offset, so the device stays on the shared clock). |
+| **Long press (≥ 800 ms)** | Turn **cycling on/off**, with the last interval and crossfade. |
+
+A press only affects **that device**. The app hears it (BUTTON_EVENT notify: `next` /
+`cycle`) and, if that device is the only one connected, follows it (shows the new pattern,
+or turns Cycle on/off). With several devices connected the app just reports the press.
+
+> **Idea, not built:** one press during cycle mode could advance *every* device (the app
+> relays the skip to the others, or devices hear each other's adverts). It means agreeing on a
+> shared skip offset across devices, so it was left out for now.
+
+The rest of this document is the original plan, kept for the parts not built yet
+(click + hold to ramp interaction parameters).
 
 ---
 

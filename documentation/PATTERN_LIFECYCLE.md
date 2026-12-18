@@ -95,6 +95,41 @@ sync/online path needs, and it's small.
 - **Deferred:** curated drag-ordered **Playlist** w/ per-item durations + a **Shuffle** option
   (à la Pixelblaze Playlist vs Shuffle-All). For now Cycle = whole library, alphabetical.
 
+### 3a. Sync and cycle rules (firmware feat 11, 2026-12)
+
+- **The current pattern is always in the device library.** A few seconds after the current
+  pattern changes (selected, edited, renamed), the app writes it into every connected
+  device's library, and so into its cycle and its button set. A rename deletes the old name
+  on the devices. (This replaces "only an explicit sync" above.)
+- **The cycle clock is real time.** slot = epoch ms / interval; the pattern is
+  `cycleList[(slot + skip) % count]`. The epoch comes from the app's time sync (it sets the
+  device clock) or SNTP, so devices agree even across reboots and app restarts.
+- **One cycle list for all devices.** When Cycle turns on, the app sends every connected
+  device the same name list: the union of their libraries, sorted by UTF-8 bytes (LIBRARY_CMD
+  op 0x02). A device that lacks the pattern for a slot **holds its previous pattern** for that
+  slot, so a missing pattern never shifts the order out of step with the others. Without a
+  list (older app), a device cycles its own library as before.
+- **Joining:** when a device connects —
+  - it is the only device connected and it is playing a pattern → the **app takes that
+    pattern on** (selects it by name; if the app doesn't have it, it reads it off the device
+    and adds it to My Patterns). On a name clash the app's version wins and is pushed back;
+  - it is the only device and it is cycling → the app **turns Cycle on** with the device's
+    interval and crossfade;
+  - other devices are already connected, or it isn't playing anything → it **takes on the
+    app's state**: the app's pattern, or, if the app is cycling, it joins the cycle (all
+    devices get the refreshed list).
+  - Older firmware (feat < 11) always takes on the app's state.
+- **Advertised state.** Devices advertise what they're playing, so the app can show it before
+  connecting. Manufacturer data (company 0xFFFF):
+  `[format = 1][flags: bit0 cycling, bit1 live/unsaved, bit2 nothing playing][u32 LE FNV-1a
+  hash of the pattern name]`. With the 128-bit service UUID this fills the 31-byte advert, so
+  the device name moves to the scan response. The app shows the name when the hash matches a
+  pattern it knows; a new format byte means a new layout, which older apps ignore.
+
+- **Known gap:** the firmware stages one LIBRARY_CMD at a time, so two commands written back
+  to back (e.g. two deletes) can overwrite each other before the loop handles the first. The
+  app awaits each write, which keeps this rare; a small queue on the device would close it.
+
 ---
 
 ## 4. Nav / modes (done 2026-07-17)

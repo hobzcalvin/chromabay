@@ -2,6 +2,9 @@
   import { onMount, onDestroy, untrack } from 'svelte';
   import { get } from 'svelte/store';
   import { dev } from '$app/environment';
+  import { parseAdvertState, describeAdvert, type AdvertState } from '$lib/advertState';
+  import { deviceLibraries } from '$lib/stores/deviceLibraryStore';
+  import { lastButtonEvent } from '$lib/deviceSession';
   import { patterns, currentPattern, switchToPattern } from '$lib/stores/patternsStore';
   import { loadSerializedPattern, forceSyncCurrentPattern } from '$lib/flowStore';
   import {
@@ -11,7 +14,6 @@
     startScan,
     stopScan,
     startBleStateNotifications,
-    startButtonEventNotifications,
     connectToDevice,
     disconnectFromDevice,
     isDeviceConnected,
@@ -68,7 +70,21 @@
   let bleEnabled = $state(false);
   let scanning = $state(false);
   let devices: any[] = $state([]);
+  // What each found device advertises it's playing (firmware feat >= 11; advertState.ts).
+  let adverts: Record<string, AdvertState | null> = $state({});
   let statusMessage = $state('');
+  // Names an advertised pattern hash can be matched against: My Patterns, and every device
+  // library the app has seen.
+  const knownPatternNames = $derived(new Set([
+    ...$patterns.map((p) => p.meta?.name ?? ''),
+    ...Object.values($deviceLibraries).flat().map((p) => p.meta?.name ?? ''),
+  ].filter(Boolean)));
+  $effect(() => {
+    const ev = $lastButtonEvent;
+    if (!ev) return;
+    const name = untrack(() => $connectedDevices.get(ev.deviceId)?.name) ?? 'Device';
+    statusMessage = ev.event === 'cycle' ? `${name}: button turned cycling on/off` : `${name} → next pattern`;
+  });
   // deviceId -> last advertisement time (ms). Discovered devices are pruned from `devices`
   // once they've gone quiet for STALE_DEVICE_MS, so a powered-off/out-of-range device stops
   // lingering in the list. The window gives hysteresis so devices don't flicker in and out.
@@ -381,6 +397,8 @@
       // Refresh the "last seen" time on every advertisement so pruneStaleDevices() keeps
       // present devices and drops ones that have gone quiet (see allowDuplicates in startScan).
       lastSeen[result.device.deviceId] = Date.now();
+      const adv = parseAdvertState(result.manufacturerData);
+      if (adv) adverts[result.device.deviceId] = adv;
       const existingDevice = devices.find(d => d.deviceId === result.device.deviceId);
       if (!existingDevice) {
         devices = [...devices, result.device];
@@ -532,11 +550,6 @@
     // Core loaded → reveal the full card. Remaining loads refine it in place (best-effort).
     settings.phase = 'ready';
     try { settings.buttonPin = await getButtonPin(deviceId); } catch (e) { console.error('getButtonPin failed', e); }
-    try {
-      await startButtonEventNotifications(deviceId, (ev) => {
-        if (ev === 'next') statusMessage = 'Device → next pattern';
-      });
-    } catch (e) { console.error('button event subscribe failed', e); }
     try {
       // Device-initiated brightness changes (button, schedule→0/restore) → keep the slider
       // in sync. Also mirror into the loaded ledConfig so a later Save persists the same value.
@@ -1303,6 +1316,9 @@
               <div class="device-header">
                 <div class="device-info">
                   <h3>{device.name || 'Unknown Device'}</h3>
+                  {#if adverts[device.deviceId]}
+                    <p class="device-playing">{describeAdvert(adverts[device.deviceId], knownPatternNames)}</p>
+                  {/if}
                   <p class="device-id">{device.deviceId}</p>
                   <span class="status-badge available">Available</span>
                 </div>
@@ -1543,6 +1559,7 @@
     color: white;
   }
 
+  .device-playing { margin: 2px 0; font-size: 0.85rem; opacity: 0.85; }
   .device-id {
     margin: 0.25rem 0;
     font-size: 0.8rem;
