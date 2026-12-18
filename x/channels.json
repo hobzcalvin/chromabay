@@ -1,11 +1,1 @@
-[
-  {
-    "id": "audio",
-    "title": "Audio reactivity",
-    "description": "Microphone input (I2S/PDM, WLED-style settings), audio-driven automation and an Audio node.",
-    "branch": "claude/audio-reactivity-feasibility-ezltsj",
-    "appVersion": "1.2.10-audio",
-    "commit": "1a38be4e32a0f77785dbdf0f9a263c443ae793bb",
-    "updated": "2026-11-20T12:20:05.428Z"
-  }
-]
+[]

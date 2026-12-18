@@ -1,7 +1,0 @@
-{
-  "version": "1.2.10-audio",
-  "downloadUrl": "https://chromabay.app/x/audio/live-update-1.2.10-audio.zip",
-  "buildDate": "2026-11-20T12:18:39Z",
-  "commitHash": "1a38be4e32a0f77785dbdf0f9a263c443ae793bb",
-  "commitMessage": "Show 🎤 before the name of any pattern that uses audio input"
-}
