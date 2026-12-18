@@ -1,7 +1,7 @@
 {
-  "version": "1.2.397",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.397.zip",
-  "buildDate": "2026-12-18T22:35:25Z",
-  "commitHash": "8e2320e6f98718d1365810ec56ccab1d2138c68e",
-  "commitMessage": "Retired experimental channels: go back to main, and hide App build when there's nothing to pick"
+  "version": "1.2.398",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.398.zip",
+  "buildDate": "2026-12-18T22:38:09Z",
+  "commitHash": "fd39bbd852d32086a7b34d6016a72192e3cf0021",
+  "commitMessage": "CLAUDE.md: work on main and always push"
 }
