@@ -8,6 +8,7 @@
   import { startOnboarding } from '$lib/stores/onboardingStore';
   import { Capacitor } from '@capacitor/core';
   import ChannelSwitcher from '$lib/components/ChannelSwitcher.svelte';
+  import PasswordInput from '$lib/components/PasswordInput.svelte';
 
   // Inside the iOS app, a link to its own App Store page is pointless.
   const showAppStore = !Capacitor.isNativePlatform();
@@ -122,7 +123,7 @@
       <h2 class="sub">Set a new password</h2>
       <form on:submit|preventDefault={submitNewPassword}>
         <label>New password
-          <input type="password" autocomplete="new-password" minlength="6" bind:value={newPassword} required />
+          <PasswordInput autocomplete="new-password" minlength={6} bind:value={newPassword} required />
         </label>
         <button class="btn primary" type="submit" disabled={busy}>{busy ? '…' : 'Update password'}</button>
       </form>
@@ -176,7 +177,7 @@
         </label>
         {#if mode !== 'reset'}
           <label>Password
-            <input type="password" autocomplete={mode === 'up' ? 'new-password' : 'current-password'} minlength="6" bind:value={password} required />
+            <PasswordInput autocomplete={mode === 'up' ? 'new-password' : 'current-password'} minlength={6} bind:value={password} required />
           </label>
         {/if}
         <button class="btn primary" type="submit" disabled={busy}>{busy ? '…' : title(mode)}</button>
@@ -249,7 +250,7 @@
   .tabs button.sel { background: rgba(102,126,234,0.35); border-color: rgba(102,126,234,0.6); color: #fff; }
   form { display: flex; flex-direction: column; gap: 0.75rem; }
   label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: rgba(255,255,255,0.85); }
-  input { padding: 0.6rem; border-radius: 8px; border: 1px solid rgba(255,255,255,0.15); background: rgba(0,0,0,0.3); color: #fff; font-size: 1rem; }
+  input, label :global(.pw-input) { padding: 0.6rem; border-radius: 8px; border: 1px solid rgba(255,255,255,0.15); background: rgba(0,0,0,0.3); color: #fff; font-size: 1rem; }
   .dn-label { display: block; margin: 0.75rem 0 0.35rem; font-weight: 600; }
   .dn-row { display: flex; gap: 0.5rem; align-items: center; }
   .dn-input { flex: 1; }

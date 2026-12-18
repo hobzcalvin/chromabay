@@ -63,8 +63,8 @@
   import DeviceSettingsPanel from '$lib/components/DeviceSettingsPanel.svelte';
   import { firmwareChannel, setFirmwareChannel, firmwareRegistryUrl, firmwareVersionChannel, fetchChannels, MAIN_CHANNEL, type Channel } from '$lib/channel';
   import WifiDevices from '$lib/components/WifiDevices.svelte';
-  import { connectWifi } from '$lib/stores/wifiDeviceStore';
-  import { isWifiId, hostFromWifiId } from '$lib/transport';
+  import { connectWifi, wifiDevices, wifiStatus } from '$lib/stores/wifiDeviceStore';
+  import { isWifiId, hostFromWifiId, wifiIdFor } from '$lib/transport';
 
   let bleSupported = $state(false);
   let bleEnabled = $state(false);
@@ -129,6 +129,9 @@
   // the boot itself, then the reconnect backoff. Keep its card (showing "restarting…") meanwhile.
   const REBOOT_GRACE_MS = 45000;
   const shownList = $derived(Object.values(shown));
+  // Wi-Fi devices the app can see right now (Bonjour, iOS): listed under Found next to Bluetooth
+  // ones. The Wi-Fi section below keeps only remembered hosts that aren't visible.
+  const nearbyWifi = $derived($wifiDevices.filter((d) => d.discovered && !$connectedDevices.has(wifiIdFor(d.host))));
 
   function removeShown(id: string) {
     if (dropTimers[id]) { clearTimeout(dropTimers[id]); delete dropTimers[id]; }
@@ -1115,9 +1118,9 @@
     {:else}
       <h2>
         {#if shownList.length > 0}
-          Devices ({devices.length} found, {shownList.length} connected)
+          Devices ({devices.length + nearbyWifi.length} found, {shownList.length} connected)
         {:else}
-          Found Devices ({devices.length})
+          Found Devices ({devices.length + nearbyWifi.length})
         {/if}
       </h2>
     {/if}
@@ -1330,6 +1333,26 @@
               </div>
             </div>
           {/if}
+        {/each}
+        {#each nearbyWifi as d (d.host)}
+          {@const st = $wifiStatus[d.host]}
+          <div class="device-card available">
+            <div class="device-header">
+              <div class="device-info">
+                <h3>{d.name}</h3>
+                <p class="device-id">{d.host}</p>
+                <span class="status-badge available">Available · Wi-Fi</span>
+              </div>
+              <div class="device-actions">
+                <button class="btn primary small" disabled={st?.state === 'connecting'} onclick={() => connectWifi(d.name, d.host).catch(() => {})}>
+                  {st?.state === 'connecting' ? 'Connecting…' : 'Connect'}
+                </button>
+              </div>
+            </div>
+            {#if st?.state === 'error'}
+              <p class="wifi-err">Couldn’t connect: {st.error}</p>
+            {/if}
+          </div>
         {/each}
       {/if}
     </div>
@@ -1567,6 +1590,8 @@
     font-family: monospace;
   }
 
+  .wifi-err { color: #fca5a5; font-size: 0.82rem; margin: 0.5rem 0 0; }
+
   .status-badge {
     padding: 0.25rem 0.5rem;
     border-radius: 12px;
@@ -1579,9 +1604,10 @@
   }
 
   .status-badge.available {
-    background: rgba(59, 130, 246, 0.2);
-    color: #3b82f6;
-    border: 1px solid rgba(59, 130, 246, 0.5);
+    /* Light text on a solid-ish blue: blue text on the purple page was unreadable. */
+    background: rgba(37, 99, 235, 0.55);
+    color: #eff6ff;
+    border: 1px solid rgba(147, 197, 253, 0.6);
   }
 
   .device-actions {

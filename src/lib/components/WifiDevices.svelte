@@ -84,6 +84,10 @@
     };
   });
 
+  // Devices visible on the network are listed under Found (devices page); this section keeps
+  // the rest: remembered hosts that aren't showing up right now (usually off or elsewhere).
+  const others = $derived($wifiDevices.filter((d) => !d.discovered));
+
   let manualHost = $state('');
 
   function addManual() {
@@ -99,8 +103,8 @@
 </script>
 
 {#if available}
-<section class="wifi-section">
-  <h2 class="wifi-title">Wi-Fi devices</h2>
+<details class="wifi-section">
+  <summary class="wifi-title">Wi-Fi devices{others.length ? ` (${others.length})` : ''}</summary>
   <p class="wifi-intro">
     Connect one and it joins the list above — same card, same settings as Bluetooth.
   </p>
@@ -110,14 +114,14 @@
     </p>
   {:else if usesBonjourDiscovery}
     <p class="wifi-intro lna-note">
-      Nearby ChromaBay devices appear automatically.
+      Nearby ChromaBay devices appear automatically under Found. Below are ones you’ve used before that aren’t showing up right now, or add one by name or IP.
     </p>
   {/if}
   {#if discoveryError}
     <p class="err">{discoveryError}</p>
   {/if}
 
-  {#each $wifiDevices as d (d.host)}
+  {#each others as d (d.host)}
     {@const st = $wifiStatus[d.host]}
     {@const isConnected = $connectedDevices.has(wifiIdFor(d.host))}
     <div class="wifi-row">
@@ -153,12 +157,12 @@
       onkeydown={(e) => { if (e.key === 'Enter') addManual(); }} />
     <button class="btn small" onclick={addManual}>Connect</button>
   </div>
-</section>
+</details>
 {/if}
 
 <style>
   .wifi-section { margin-top: 1.5rem; }
-  .wifi-title { font-size: 1.1rem; margin: 0 0 0.25rem; }
+  .wifi-title { font-size: 1.1rem; font-weight: 700; margin: 0 0 0.5rem; cursor: pointer; }
   .wifi-intro { font-size: 0.82rem; opacity: 0.7; margin: 0 0 0.75rem; }
   .lna-note { color: #bfdbfe; opacity: 0.9; }
   .wifi-row {

@@ -13,6 +13,7 @@
   import AudioSettings from './AudioSettings.svelte';
   import MotionSettings from './MotionSettings.svelte';
   import PowerSettings from './PowerSettings.svelte';
+  import PasswordInput from './PasswordInput.svelte';
 
   // A device id is all this needs — the characteristic operations below go out over whatever
   // link that device is on, so there is nothing transport-shaped in this component.
@@ -245,7 +246,7 @@
           </label>
           <label class="field">
             <span>Password</span>
-            <input type="password" bind:value={pass} placeholder={settings?.hasPass ? '•••••• (unchanged)' : ''} autocomplete="off" />
+            <PasswordInput bind:value={pass} placeholder={settings?.hasPass ? '•••••• (unchanged)' : ''} autocomplete="off" />
           </label>
           <label class="field row">
             <span>If Wi-Fi fails</span>
@@ -386,7 +387,7 @@
   .field.check { flex-direction: row; align-items: center; gap: 0.5rem; }
   .field > span, .lbl { opacity: 0.8; }
   .lbl { font-size: 0.85rem; }
-  input[type=text], input[type=password], input[type=number], input[type=time], select {
+  input[type=text], input[type=number], input[type=time], select, .field :global(.pw-input) {
     padding: 0.4rem 0.55rem; border-radius: 8px; border: 1px solid rgba(255,255,255,0.15);
     background: rgba(255,255,255,0.06); color: inherit; font-size: 0.9rem;
   }
