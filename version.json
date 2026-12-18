@@ -1,7 +1,7 @@
 {
-  "version": "1.2.400",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.400.zip",
-  "buildDate": "2026-12-18T23:17:44Z",
-  "commitHash": "c8d4cb1c75cc3c9febdb1f912ada40b0eb836727",
-  "commitMessage": "Show/hide eye on the sign-in passwords too, as one PasswordInput component"
+  "version": "1.2.401",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.401.zip",
+  "buildDate": "2026-12-18T23:20:02Z",
+  "commitHash": "530841c0cf58295aa6e77b163a2ad6fdc5466a73",
+  "commitMessage": "Devices: readable Available badge (light text on blue, not blue on purple)"
 }
