@@ -36,16 +36,13 @@
   // Device layout: every strip of a device renders the same pattern over the same normalized
   // space (firmware renders each strip at its own size), so they share one "universe" grid — the
   // largest strip's width × the tallest's height. Each LED lands in the universe cell under its
-  // own cell's centre; LEDs from several strips in one spot simply show that spot. Drawn as
-  // square cells, centred, turned 90° when that makes it bigger on this screen.
-  // Each LED is drawn larger than one cell: it takes the cells nearest it (a Voronoi fill, out to
-  // half the typical spacing between LEDs so edge LEDs don't spread forever), so a
-  // sparse layout — or a short strip sharing the space with a long one — shows no empty space
-  // between LEDs. `owner` is, per universe cell, the lit cell it shows (-1: black).
-  type Universe = { uw: number; uh: number; owner: Int32Array; img: ImageData; gaps: Path2D | null; rotated: boolean; cell: number; x: number; y: number };
+  // own cell's centre; LEDs from several strips in one spot simply show that spot. Each LED is
+  // drawn as a square, all the same size: as big as fits without two of them overlapping (the
+  // closest pair's spacing), so a sparse layout has no empty space between its nearest LEDs.
+  // Centred, and turned 90° when that makes it bigger on this screen.
+  type Led = { src: number; x0: number; y0: number; x1: number; y1: number }; // src: universe cell
+  type Universe = { uw: number; uh: number; leds: Led[] };
   let universe: Universe | null = null;
-  let stripCanvas = document.createElement('canvas');
-  let stripCtx = stripCanvas.getContext('2d');
 
   function placeShapes() {
     universe = null;
@@ -64,127 +61,68 @@
         }
       }
     }
-    const owner = growLeds(lit, uw, uh);
+    const cellsLit: number[] = [];
+    for (let c = 0; c < lit.length; c++) if (lit[c]) cellsLit.push(c);
+    if (!cellsLit.length) return;
+    const side = squareSide(lit, uw, uh, cellsLit);
+    // Bounds of the squares, in universe cells (a square's centre is its cell's centre).
+    let minX = uw, minY = uh, maxX = 0, maxY = 0;
+    for (const c of cellsLit) {
+      const x = c % uw, y = (c - x) / uw;
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+    }
+    const bw = maxX - minX + side, bh = maxY - minY + side;
     const margin = 16;
     const availW = Math.max(1, canvasElement.width - 2 * margin);
     const availH = Math.max(1, canvasElement.height - insetTop - insetBottom - 2 * margin);
-    // Square cells as big as fit, never stretched; capped so a 1-LED device isn't a wall.
-    const fit = (cols: number, rows: number) => Math.min(availW / cols, availH / rows, 160);
-    const upright = fit(uw, uh), turned = fit(uh, uw);
+    // As big as fits, never stretched; an LED capped at 160 px so a 1-LED device isn't a wall.
+    const fit = (cols: number, rows: number) => Math.min(availW / cols, availH / rows, 160 / side);
+    const upright = fit(bw, bh), turned = fit(bh, bw);
     const rotated = turned > upright * 1.05; // only turn it when that's clearly bigger
-    const cell = Math.max(0.5, rotated ? turned : upright);
-    const cols = rotated ? uh : uw, rows = rotated ? uw : uh;
-    universe = {
-      uw, uh, owner, img: new ImageData(uw, uh), gaps: ledGaps(owner, uw, uh, cell), rotated, cell,
-      x: Math.round((canvasElement.width - cols * cell) / 2),
-      y: Math.round(insetTop + margin + (availH - rows * cell) / 2),
-    };
+    const cell = Math.max(0.5 / side, rotated ? turned : upright);
+    const cols = rotated ? bh : bw, rows = rotated ? bw : bh;
+    const ox = (canvasElement.width - cols * cell) / 2;
+    const oy = insetTop + margin + (availH - rows * cell) / 2;
+    const size = side * cell;
+    // Thin black edges so each LED reads as its own square, once they're big enough to show.
+    const gap = size >= 6 ? Math.max(1, Math.round(size * 0.1)) : 0;
+    const leds = cellsLit.map((c): Led => {
+      const ux = c % uw, uy = (c - ux) / uw;
+      // Square's centre within the bounds; 90° clockwise turns the top edge down the right side.
+      let cx = ux - minX + side / 2, cy = uy - minY + side / 2;
+      if (rotated) [cx, cy] = [bh - cy, cx];
+      const x = ox + cx * cell, y = oy + cy * cell;
+      return {
+        src: c,
+        x0: Math.round(x - size / 2) + Math.floor(gap / 2), x1: Math.round(x + size / 2) - Math.ceil(gap / 2),
+        y0: Math.round(y - size / 2) + Math.floor(gap / 2), y1: Math.round(y + size / 2) - Math.ceil(gap / 2),
+      };
+    });
+    universe = { uw, uh, leds };
   }
 
-  // Multi-source BFS (8-neighbour, so distances are Chebyshev: regions grow as squares) from every
-  // lit cell, then each LED keeps the cells it won within the shared radius. Dense grids are
-  // unchanged (every cell is its own LED).
-  function growLeds(lit: Uint8Array, uw: number, uh: number): Int32Array {
-    const n = uw * uh;
-    const owner = new Int32Array(n).fill(-1), dist = new Int32Array(n);
-    const queue = new Int32Array(n);
-    let head = 0, tail = 0;
-    for (let c = 0; c < n; c++) if (lit[c]) { owner[c] = c; queue[tail++] = c; }
-    if (!tail) return owner;
-    while (head < tail) {
-      const c = queue[head++], cx = c % uw, cy = (c - cx) / uw;
-      for (let dy = -1; dy <= 1; dy++) {
-        const y = cy + dy;
-        if (y < 0 || y >= uh) continue;
-        for (let dx = -1; dx <= 1; dx++) {
-          const x = cx + dx;
-          if (x < 0 || x >= uw) continue;
-          const k = y * uw + x;
-          if (owner[k] < 0) { owner[k] = owner[c]; dist[k] = dist[c] + 1; queue[tail++] = k; }
+  // The closest two lit cells' Chebyshev distance: squares that wide, centred on their cells,
+  // touch but never overlap. Searched ring by ring around each cell, only out to the best so far.
+  function squareSide(lit: Uint8Array, uw: number, uh: number, cells: number[]): number {
+    let best = Math.max(uw, uh);
+    for (const c of cells) {
+      const cx = c % uw, cy = (c - cx) / uw;
+      for (let r = 1; r < best; r++) {
+        let found = false;
+        for (let dy = -r; dy <= r && !found; dy++) {
+          const y = cy + dy;
+          if (y < 0 || y >= uh) continue;
+          const step = dy === -r || dy === r ? 1 : 2 * r; // whole top/bottom rows; sides only
+          for (let dx = -r; dx <= r; dx += step) {
+            const x = cx + dx;
+            if (x >= 0 && x < uw && lit[y * uw + x]) { found = true; break; }
+          }
         }
+        if (found) { best = r; break; }
       }
+      if (best === 1) break;
     }
-    // Neighbouring regions → neighbouring LEDs; each LED's nearest-neighbour distance from them.
-    const nn = new Map<number, number>();
-    const meet = (a: number, b: number) => {
-      const la = owner[a], lb = owner[b];
-      if (la === lb) return;
-      const d = Math.max(Math.abs((la % uw) - (lb % uw)), Math.abs(Math.floor(la / uw) - Math.floor(lb / uw)));
-      if (d < (nn.get(la) ?? Infinity)) nn.set(la, d);
-      if (d < (nn.get(lb) ?? Infinity)) nn.set(lb, d);
-    };
-    for (let y = 0; y < uh; y++) for (let x = 0; x < uw; x++) {
-      const c = y * uw + x;
-      if (x + 1 < uw) meet(c, c + 1);
-      if (y + 1 < uh) {
-        meet(c, c + uw);
-        if (x + 1 < uw) meet(c, c + uw + 1);
-        if (x > 0) meet(c, c + uw - 1);
-      }
-    }
-    // One radius for all, from the typical spacing: half of it, so LEDs that far apart meet
-    // with nothing between them, and edge LEDs grow outward by no more than that.
-    const spacings = [...nn.values()].sort((a, b) => a - b);
-    const radius = Math.floor((spacings[spacings.length >> 1] ?? 1) / 2);
-    // Uneven spacing (an LED a cell further from its neighbour than the median) would leave a
-    // slit; a closing (grow, then shrink) of the shape fills slits and notches up to that width
-    // without growing its outer edge. Those cells go to whichever LED is nearest.
-    const keep = new Uint8Array(n);
-    for (let c = 0; c < n; c++) keep[c] = dist[c] <= radius ? 1 : 0;
-    if (radius > 0) {
-      const k = Math.max(1, Math.ceil(radius / 2));
-      const closed = squareFilter(squareFilter(keep, uw, uh, k, 1), uw, uh, k, 0);
-      for (let c = 0; c < n; c++) keep[c] |= closed[c];
-    }
-    for (let c = 0; c < n; c++) if (!keep[c]) owner[c] = -1;
-    return owner;
-  }
-
-  // Dilate (want 1: any cell within k is set) or erode (want 0: any cell within k is clear) a
-  // mask over a (2k+1)² square, rows then columns. Cells past the edge don't count.
-  function squareFilter(m: Uint8Array, w: number, h: number, k: number, want: 0 | 1): Uint8Array {
-    const pass = (src: Uint8Array, len: number, lines: number, at: (line: number, i: number) => number) => {
-      const out = new Uint8Array(src.length);
-      for (let l = 0; l < lines; l++) for (let i = 0; i < len; i++) {
-        let hit = false;
-        for (let j = Math.max(0, i - k); j <= Math.min(len - 1, i + k) && !hit; j++) hit = src[at(l, j)] === want;
-        out[at(l, i)] = hit ? want : 1 - want;
-      }
-      return out;
-    };
-    const rows = pass(m, w, h, (y, x) => y * w + x);
-    return pass(rows, h, w, (x, y) => y * w + x);
-  }
-
-  // Thin black lines where two LEDs' regions meet, so each reads as its own pixel; in universe
-  // pixels (cell units × cell), merged into runs. None once the LEDs are too small to show them.
-  function ledGaps(owner: Int32Array, uw: number, uh: number, cell: number): Path2D | null {
-    // Typical LED size on screen: the median region's side.
-    const area = new Map<number, number>();
-    for (const o of owner) if (o >= 0) area.set(o, (area.get(o) ?? 0) + 1);
-    const sides = [...area.values()].map(Math.sqrt).sort((a, b) => a - b);
-    const led = (sides[sides.length >> 1] ?? 1) * cell;
-    if (led < 6) return null;
-    const g = Math.max(1, Math.round(led * 0.1));
-    const path = new Path2D();
-    const differ = (a: number, b: number) => owner[a] >= 0 && owner[b] >= 0 && owner[a] !== owner[b];
-    for (let x = 1; x < uw; x++) {          // vertical lines, between columns x-1 and x
-      for (let y = 0; y < uh; ) {
-        if (!differ(y * uw + x - 1, y * uw + x)) { y++; continue; }
-        const y0 = y;
-        while (y < uh && differ(y * uw + x - 1, y * uw + x)) y++;
-        path.rect(Math.round(x * cell - g / 2), Math.round(y0 * cell), g, Math.round((y - y0) * cell));
-      }
-    }
-    for (let y = 1; y < uh; y++) {          // horizontal lines, between rows y-1 and y
-      for (let x = 0; x < uw; ) {
-        if (!differ((y - 1) * uw + x, y * uw + x)) { x++; continue; }
-        const x0 = x;
-        while (x < uw && differ((y - 1) * uw + x, y * uw + x)) x++;
-        path.rect(Math.round(x0 * cell), Math.round(y * cell - g / 2), Math.round((x - x0) * cell), g);
-      }
-    }
-    return path;
+    return best;
   }
 
   // The canvas the pattern renders at: the device's universe (largest strip width × tallest
@@ -198,33 +136,17 @@
 
   function renderShapes(src: ImageData) {
     const u = universe;
-    if (!ctx || !stripCtx || !u) return;
+    if (!ctx || !u) return;
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, canvasElement.width, canvasElement.height);
-    const sd = src.data, SW = src.width, SH = src.height, d = u.img.data;
-    for (let c = 0; c < u.owner.length; c++) {
-      const o = c * 4, led = u.owner[c];
-      if (led < 0) { d[o + 3] = 0; continue; }
-      const lx = led % u.uw, ly = (led - lx) / u.uw;
+    const sd = src.data, SW = src.width, SH = src.height;
+    for (const l of u.leds) {
+      const lx = l.src % u.uw, ly = (l.src - lx) / u.uw;
       const sy = Math.min(SH - 1, Math.floor(((ly + 0.5) * SH) / u.uh));
       const so = (sy * SW + Math.min(SW - 1, Math.floor(((lx + 0.5) * SW) / u.uw))) * 4;
-      d[o] = sd[so]; d[o + 1] = sd[so + 1]; d[o + 2] = sd[so + 2]; d[o + 3] = 255;
+      ctx.fillStyle = `rgb(${sd[so]},${sd[so + 1]},${sd[so + 2]})`;
+      ctx.fillRect(l.x0, l.y0, Math.max(1, l.x1 - l.x0), Math.max(1, l.y1 - l.y0));
     }
-    if (stripCanvas.width !== u.uw || stripCanvas.height !== u.uh) { stripCanvas.width = u.uw; stripCanvas.height = u.uh; }
-    stripCtx.putImageData(u.img, 0, 0);
-    ctx.imageSmoothingEnabled = false;
-    const cols = u.rotated ? u.uh : u.uw;
-    ctx.save();
-    if (u.rotated) {
-      // 90° clockwise: the universe's top edge runs down the right side.
-      ctx.translate(u.x + Math.round(cols * u.cell), u.y);
-      ctx.rotate(Math.PI / 2);
-    } else {
-      ctx.translate(u.x, u.y);
-    }
-    ctx.drawImage(stripCanvas, 0, 0, Math.round(u.uw * u.cell), Math.round(u.uh * u.cell));
-    if (u.gaps) { ctx.fillStyle = '#000'; ctx.fill(u.gaps); }
-    ctx.restore();
   }
 
   function renderOutput() {
