@@ -109,7 +109,7 @@ describe('BLE/Wi-Fi protocol parity', () => {
       src.indexOf('export function getConnectedDeviceCount()'),
     );
     const liveSyncFn = src.slice(
-      src.indexOf('export async function syncPatternToAllDevices()'),
+      src.indexOf('export async function syncPatternToAllDevices('),
       src.indexOf('export async function setCycleOnDevice'),
     );
     expect(listFn).toContain('connectedDeviceStore');

@@ -223,7 +223,7 @@ static void wledFilePath(uint8_t code, char* out, size_t n) {
     else snprintf(out, n, "/ledmap%u.json", (unsigned)(code - WLED_FILE_LEDMAP));
 }
 static volatile int layoutGetRequest = -1;                // strip index requested via LAYOUT_GET write, -1 = none
-static volatile bool libraryDumpRequest = false;           // set by LIBRARY_DUMP write, served from loop()
+static volatile uint8_t libraryDumpRequest = 0;     // 1 = whole library, 2 = current pattern only           // set by LIBRARY_DUMP write, served from loop()
 
 // Auto-layout calibration: when active, strips flash a structured-light sequence so the app
 // camera can decode each LED's index -> position. Cycle of (1 + bits) frames, each held
@@ -294,7 +294,10 @@ static const uint32_t BUTTON_DEBOUNCE_MS = 30;
 // a second press within it is a double click.
 static uint8_t buttonClickCount = 0;
 static uint32_t buttonLastPressMs = 0;
+static uint32_t buttonLastReleaseMs = 0;
+static bool buttonLongFired = false;      // this press already counted as a long press
 static const uint32_t BUTTON_DOUBLE_GAP_MS = 300;
+static const uint32_t BUTTON_LONG_PRESS_MS = 800; // held this long: turn cycling on/off
 
 // Name / button writes arrive on the BLE host task but touch flash + advertising, so
 // (like patterns/config) they're staged here and applied on the loop task. Doing the
@@ -367,7 +370,24 @@ static uint32_t brightnessChangedAtMs = 0;
 static uint32_t cycleIntervalMs = 30000; // default 30s
 static uint32_t cycleCrossfadeMs = 0;    // 0 = cut between patterns (the behaviour before this existed)
 static bool cyclingActive = false;
-static int lastCycleIndex = -1;
+// The cycle runs on real time (cycleNowMs): slot = now / interval, the same on every device that
+// knows the time, whichever phone set it. lastCycleSlot is the slot last applied (-1 = apply on
+// the next tick); cycleSkip is how many patterns this device's button has moved it on (this
+// device only; cleared whenever the app sets the cycle, which lines devices up again).
+static int64_t lastCycleSlot = -1;
+static int32_t cycleSkip = 0;
+// The names to cycle through, in order, as the app sent them (feat 11): every device it sets
+// cycling gets the same list, so they agree on each slot's pattern even when one is missing a
+// pattern (that device keeps showing its previous one for that slot). Empty = this device's own
+// library in name order, as before.
+static std::vector<String> cycleList;
+static const char* CYCLE_LIST_FILE = "/cycle_list.txt";
+static portMUX_TYPE cycleListMux = portMUX_INITIALIZER_UNLOCKED;
+static uint8_t* cycleListRxBuf = nullptr;   // being received (BLE task only)
+static uint16_t cycleListRxTotal = 0, cycleListRxGot = 0;
+static uint8_t* cycleListPending = nullptr; // complete, waiting for the loop task (under the mux)
+static uint16_t cycleListPendingLen = 0;
+static volatile bool newCycleListAvailable = false;
 static uint32_t pendingCycleIntervalMs = 0;
 static uint32_t pendingCycleCrossfadeMs = 0;
 static bool pendingCycleHasCrossfade = false;
@@ -788,6 +808,27 @@ static String deviceIdHex() {
     return String(id);
 }
 
+// A string as a JSON string literal's contents (pattern and device names are user text).
+static String jsonEscape(const char* in) {
+    String o;
+    for (const char* c = in; *c; c++) {
+        char ch = *c;
+        if (ch == '"' || ch == '\\') { o += '\\'; o += ch; }
+        else if ((uint8_t)ch < 0x20) { char b[8]; snprintf(b, sizeof(b), "\\u%04x", (unsigned)(uint8_t)ch); o += b; }
+        else o += ch;
+    }
+    return o;
+}
+
+// Whether the pattern on the LEDs is a stored library pattern (part of the cycle), or a Live
+// one only shown. Empty name = nothing loaded.
+static bool currentPatternIsLibrary() {
+    if (!patternRenderer) return false;
+    const char* n = patternRenderer->getCurrentPatternName();
+    for (const String& l : libNames) if (l == n) return true;
+    return false;
+}
+
 String buildDeviceInfoJson() {
     String j = "{";
     j += "\"fw_ver\":\"" + String(FIRMWARE_VERSION) + "\",";
@@ -823,6 +864,13 @@ String buildDeviceInfoJson() {
     j += "\"glay\":" + String(ContentGen::get(ContentGen::LAY)) + ",";
     j += "\"glib\":" + String(ContentGen::get(ContentGen::LIB)) + ",";
     j += "\"bri\":" + String(ledMgr.getGlobalBrightness()) + ",";
+    // What it's playing (feat 11): the pattern on the LEDs ("" = none), whether that's only a
+    // Live pattern (not in the library), and the cycle: on/off, interval and crossfade in ms.
+    j += "\"pat\":\"" + jsonEscape(patternRenderer ? patternRenderer->getCurrentPatternName() : "") + "\",";
+    j += "\"live\":" + String(currentPatternIsLibrary() ? 0 : 1) + ",";
+    j += "\"cyc\":" + String(cyclingActive ? 1 : 0) + ",";
+    j += "\"cyci\":" + String((unsigned long)cycleIntervalMs) + ",";
+    j += "\"cycf\":" + String((unsigned long)cycleCrossfadeMs) + ",";
     j += "\"heap\":" + String(ESP.getFreeHeap());
     j += "}";
     return j;
@@ -1428,8 +1476,41 @@ static void onLayoutGetWrite(const uint8_t* data, size_t len, Endpoints::Link& l
 
 // Library Command Callbacks - stage a [op][payload] command; processLibraryCommand() (loop
 // task) does the flash work so we never touch LittleFS from the BLE host task.
+// [0x02][u16 totalLen LE][u16 offset LE][bytes]: the cycle name list, newline-separated, in
+// order chunks (writes arrive in order). Gathered here and handed to the loop task once complete;
+// totalLen 0 clears it.
+static void onCycleListChunk(const uint8_t* d, size_t len) {
+    if (len < 4) return;
+    uint16_t total = (uint16_t)d[0] | ((uint16_t)d[1] << 8);
+    uint16_t off = (uint16_t)d[2] | ((uint16_t)d[3] << 8);
+    const uint8_t* body = d + 4;
+    size_t n = len - 4;
+    if (total > 8192) return;
+    if (off == 0) {
+        free(cycleListRxBuf);
+        cycleListRxBuf = total ? (uint8_t*)malloc(total) : nullptr;
+        cycleListRxTotal = total;
+        cycleListRxGot = 0;
+        if (total && !cycleListRxBuf) return;
+    }
+    if (total != cycleListRxTotal || off != cycleListRxGot || (size_t)off + n > total) return;
+    if (n) memcpy(cycleListRxBuf + off, body, n);
+    cycleListRxGot += (uint16_t)n;
+    if (cycleListRxGot < total) return;
+    portENTER_CRITICAL(&cycleListMux);
+    uint8_t* old = cycleListPending;
+    cycleListPending = cycleListRxBuf;
+    cycleListPendingLen = total;
+    newCycleListAvailable = true;
+    portEXIT_CRITICAL(&cycleListMux);
+    free(old);
+    cycleListRxBuf = nullptr;
+    cycleListRxTotal = cycleListRxGot = 0;
+}
+
 static void onLibraryCmdWrite(const uint8_t* data, size_t len, Endpoints::Link& link) {
     (void)data; (void)len; (void)link;
+        if (len >= 1 && data[0] == 0x02) { onCycleListChunk(data + 1, len - 1); return; }
         std::string value((const char*)data, len);
         if (value.empty()) return;
         size_t n = value.length();
@@ -1660,13 +1741,53 @@ static void onDeviceNameWrite(const uint8_t* data, size_t len, Endpoints::Link& 
 // EmuLight also advertised "EmuLight\0_1B44" (seen in esp32sim; iOS prefers the scan-response
 // name). reset() points the name at the current GAP name and empties the scan
 // response; removeServices() is needed because reset() keeps the UUID list.
+// What the advertisement says about the device's state, so an app can see what a device is
+// playing before connecting (feat 11). Manufacturer data, company id 0xFFFF (the id set aside for
+// testing/unregistered use; the service UUID beside it is what says this is a ChromaBay), then:
+//   [u8 format = 1][u8 flags][u32 FNV-1a hash of the current pattern name, LE]
+//   flags: bit0 cycling, bit1 the pattern is Live only (not in the library), bit2 nothing loaded
+// The format byte comes first so a later layout can't be misread as this one. With the 128-bit
+// service UUID and the flags this fills the advertisement exactly (31 bytes); the name moves to
+// the scan response. The app matches the hash against the pattern names it knows.
+static const uint8_t ADV_STATE_FORMAT = 1;
+static uint32_t fnv1a32(const char* s) {
+    uint32_t h = 2166136261u;
+    for (const uint8_t* p = (const uint8_t*)s; *p; p++) { h ^= *p; h *= 16777619u; }
+    return h;
+}
+static std::string advStatePayload() {
+    const char* name = patternRenderer ? patternRenderer->getCurrentPatternName() : "";
+    uint8_t flags = (cyclingActive ? 1 : 0) | (currentPatternIsLibrary() ? 0 : 2) | (*name ? 0 : 4);
+    uint32_t h = fnv1a32(name);
+    uint8_t d[8] = { 0xFF, 0xFF, ADV_STATE_FORMAT, flags,
+                     (uint8_t)h, (uint8_t)(h >> 8), (uint8_t)(h >> 16), (uint8_t)(h >> 24) };
+    return std::string((const char*)d, sizeof(d));
+}
+static std::string gAdvertisedState;
+
 static void configureAdvertising() {
     NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
     adv->reset();
     adv->removeServices();
     adv->addServiceUUID(SERVICE_UUID);
+    gAdvertisedState = advStatePayload();
+    adv->setManufacturerData(gAdvertisedState);
     adv->setScanResponse(true);  // Enable scan response for more space
     adv->setMinPreferred(0x0);
+}
+
+// Keep the advertisement in step with what's playing. Checked twice a second; rebuilt only when
+// it changed. While a phone is connected the device isn't advertising, and the new data is used
+// when it starts again.
+static void refreshAdvertisedState() {
+    static uint32_t lastCheckMs = 0;
+    if (gWifiMode || !pServer || millis() - lastCheckMs < 500) return;
+    lastCheckMs = millis();
+    if (advStatePayload() == gAdvertisedState) return;
+    NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+    bool was = adv->isAdvertising();
+    configureAdvertising();
+    if (was) NimBLEDevice::startAdvertising();
 }
 
 // Apply a staged rename from the loop task: persist to flash, update the GAP +
@@ -1809,6 +1930,8 @@ static void applyBoardPinDefaults() {
 
 // --- Physical button (first pass: single click steps brightness) ---
 
+static void saveCycleState(); // with the pattern library, below
+
 static void configureButtonPin() {
     if (buttonPin >= 0) {
         pinMode(buttonPin, INPUT_PULLUP); // button to GND, pressed = LOW
@@ -1869,13 +1992,17 @@ static void onButtonSingleClick() {
     Serial.printf("Button: brightness %u -> %u\n", b, nb);
 }
 
-// Double click -> next pattern. The device holds its own library now, so it advances
-// locally to the next pattern in the name-sorted order (same order cycling uses). Runs
-// on the loop task, so it may read flash directly. Still notifies the app so its UI can
-// follow along.
+// Double click -> next pattern. Not cycling: the next pattern in the name-sorted library,
+// shown now. Cycling: the cycle moves on one pattern and stays moved on (cycleSkip), and keeps
+// cycling from there; only this device moves. Runs on the loop task, so it may read flash.
+// Notifies the app ("next") so it can follow along.
 static void onButtonDoubleClick() {
     Serial.println("Button: double click -> next pattern");
-    if (!libOrder.empty()) {
+    if (cyclingActive && cycleIntervalMs > 0) {
+        cycleSkip++;
+        lastCycleSlot = -1; // show the new position now
+        saveCycleState();
+    } else if (!libOrder.empty()) {
         // Find the current pattern's sorted position by name, then advance past it.
         String cur = patternRenderer ? String(patternRenderer->getCurrentPatternName()) : String();
         int pos = 0; // default: if current isn't found, this lands on the first pattern
@@ -1883,18 +2010,27 @@ static void onButtonDoubleClick() {
             if (libNames[libOrder[p]] == cur) { pos = (int)p + 1; break; }
         }
         libSetActiveByOrderPos(pos); // wraps
-        // If cycling, don't let the next tick immediately override this manual advance.
-        if (cyclingActive && cycleIntervalMs > 0) {
-            lastCycleIndex = (int)((getSynchronizedTime() / cycleIntervalMs) % (unsigned long)libOrder.size());
-        }
     }
     const char* ev = "next";
     Endpoints::notify(CHARACTERISTIC_UUID_BUTTON_EVENT, (const uint8_t*)ev, 4);
 }
 
-// Poll + debounce the button on the loop task, then classify clicks: a second press
-// within BUTTON_DOUBLE_GAP_MS is a double click; otherwise a lone click resolves once
-// the window passes. (Single click therefore lags by the window — standard tradeoff.)
+// Long press -> cycling on/off, at the interval and crossfade last set (saved with the cycle
+// state). Turning it off leaves the current pattern showing. Notifies the app ("cycle").
+static void onButtonLongPress() {
+    cyclingActive = !cyclingActive;
+    lastCycleSlot = -1;
+    saveCycleState();
+    DiagLog::note("button cycle %s", cyclingActive ? "on" : "off");
+    Serial.printf("Button: long press -> cycling %s\n", cyclingActive ? "ON" : "OFF");
+    const char* ev = "cycle";
+    Endpoints::notify(CHARACTERISTIC_UUID_BUTTON_EVENT, (const uint8_t*)ev, 5);
+}
+
+// Poll + debounce the button on the loop task, then classify: a second press within
+// BUTTON_DOUBLE_GAP_MS of the first is a double click (fires on that press); a press held
+// BUTTON_LONG_PRESS_MS is a long press (fires while held); otherwise a single click resolves once
+// the button is up and the double-click window has passed.
 static void processButton() {
     if (buttonPin < 0) return;
     uint32_t now = millis();
@@ -1907,6 +2043,7 @@ static void processButton() {
         buttonStableState = reading;
         if (buttonStableState == LOW) { // a debounced press
             blinkCancel = true; // a press means the user wants the lights back
+            buttonLongFired = false;
             buttonClickCount++;
             buttonLastPressMs = now;
             if (buttonClickCount >= 2) {
@@ -1915,10 +2052,22 @@ static void processButton() {
                 onButtonDoubleClick();
                 buttonClickCount = 0;
             }
+        } else {
+            buttonLastReleaseMs = now;
         }
     }
-    // Resolve a single click once the double-click window has elapsed with no 2nd press.
-    if (buttonClickCount == 1 && (now - buttonLastPressMs) > BUTTON_DOUBLE_GAP_MS) {
+    // Held long enough: a long press, instead of a click.
+    if (buttonStableState == LOW && buttonClickCount == 1 && !buttonLongFired
+        && (now - buttonLastPressMs) >= BUTTON_LONG_PRESS_MS) {
+        buttonLongFired = true;
+        buttonClickCount = 0;
+        DiagLog::note("button long");
+        Power::event(Power::EV_BUTTON, 3);
+        onButtonLongPress();
+    }
+    // A single click: released, and no second press within the window.
+    if (buttonClickCount == 1 && buttonStableState == HIGH && (now - buttonLastReleaseMs) > BUTTON_DOUBLE_GAP_MS
+        && (now - buttonLastPressMs) > BUTTON_DOUBLE_GAP_MS) {
         buttonClickCount = 0;
         DiagLog::note("button single");
         Power::event(Power::EV_BUTTON, 1);
@@ -1992,6 +2141,12 @@ static void libRebuildOrder() {
     for (size_t i = 0; i < libNames.size(); i++) libOrder.push_back((int)i);
     std::sort(libOrder.begin(), libOrder.end(),
               [](int a, int b) { return strcmp(libNames[a].c_str(), libNames[b].c_str()) < 0; });
+}
+
+// File index of a stored pattern by name, -1 if absent.
+static int libFind(const String& name) {
+    for (size_t i = 0; i < libNames.size(); i++) if (libNames[i] == name) return (int)i;
+    return -1;
 }
 
 // Boot: rebuild the in-RAM index from the contiguous /lib/<i>.mp files.
@@ -2174,6 +2329,8 @@ static void saveCycleState() {
     f.write((uint8_t)(cyclingActive ? 1 : 0));
     uint32_t xf = cycleCrossfadeMs;
     f.write((const uint8_t*)&xf, 4);
+    int32_t skip = cycleSkip;
+    f.write((const uint8_t*)&skip, 4);
     f.close();
 }
 static void restoreCycleState() {
@@ -2186,14 +2343,56 @@ static void restoreCycleState() {
         uint8_t en = (uint8_t)f.read();
         if (iv >= 1) cycleIntervalMs = iv;
         cyclingActive = (en != 0);
-        lastCycleIndex = -1;
+        lastCycleSlot = -1;
         if (f.available() >= 4) {
             uint32_t xf = 0;
             f.read((uint8_t*)&xf, 4);
             cycleCrossfadeMs = xf;
         }
+        if (f.available() >= 4) {
+            int32_t skip = 0;
+            f.read((uint8_t*)&skip, 4);
+            cycleSkip = skip;
+        }
     }
     f.close();
+}
+
+static void saveCycleList() {
+    if (cycleList.empty()) { LittleFS.remove(CYCLE_LIST_FILE); return; }
+    File f = LittleFS.open(CYCLE_LIST_FILE, FILE_WRITE);
+    if (!f) return;
+    for (const String& n : cycleList) { f.print(n); f.print('\n'); }
+    f.close();
+}
+static void restoreCycleList() {
+    cycleList.clear();
+    if (!LittleFS.exists(CYCLE_LIST_FILE)) return;
+    File f = LittleFS.open(CYCLE_LIST_FILE, FILE_READ);
+    if (!f) return;
+    while (f.available()) {
+        String n = f.readStringUntil('\n');
+        if (n.length()) cycleList.push_back(n);
+    }
+    f.close();
+}
+
+// The shared cycle clock, in ms: real time when the device knows it (the app's sync sets the
+// system clock, and so does NTP on WiFi), so every device agrees whichever phone set it and a
+// phone connecting doesn't move it. Before any time is known, the frame clock (time since boot
+// until an app syncs), as cycling always used.
+static uint64_t cycleNowMs() {
+    struct timeval tv;
+    gettimeofday(&tv, nullptr);
+    if (tv.tv_sec > 1704067200) return (uint64_t)tv.tv_sec * 1000ULL + (uint64_t)(tv.tv_usec / 1000);
+    if (syncedEpochMs > 1704067200000ULL) return syncedEpochMs + (uint32_t)(millis() - syncedEpochLocalMs);
+    return (uint64_t)getSynchronizedTime();
+}
+
+// Keep showing what's on now until the next cycle boundary (a manual pick, or a library change
+// that would otherwise switch patterns mid-slot).
+static void holdCycleUntilNextBoundary() {
+    if (cyclingActive && cycleIntervalMs > 0) lastCycleSlot = (int64_t)(cycleNowMs() / cycleIntervalMs);
 }
 
 // How long the dissolve into the next pattern should last, in ms. Clamped to half the
@@ -2222,7 +2421,8 @@ void processReceivedCycleControl() {
     if (pendingCycleIntervalMs >= 1) cycleIntervalMs = pendingCycleIntervalMs;
     if (pendingCycleHasCrossfade) cycleCrossfadeMs = pendingCycleCrossfadeMs;
     cyclingActive = pendingCycleEnabled;
-    lastCycleIndex = -1; // re-apply on next updateCycle
+    lastCycleSlot = -1; // re-apply on next updateCycle
+    cycleSkip = 0;      // the app sets the cycle: line up with the other devices again
     saveCycleState();
     DiagLog::note("cycle %s %lums", cyclingActive ? "on" : "off", (unsigned long)cycleIntervalMs);
     Serial.printf("Cycle control: %s, %lu ms, crossfade %lu ms\n",
@@ -2230,37 +2430,83 @@ void processReceivedCycleControl() {
                   (unsigned long)effectiveCrossfadeMs());
 }
 
-// When cycling, advance through the name-sorted library on the SYNCED clock so every
-// connected device steps at the same wall-clock instant. Called every render tick.
+// Apply a cycle name list the app sent (see onCycleListChunk). Loop task: writes flash.
+void processCycleList() {
+    if (!newCycleListAvailable) return;
+    portENTER_CRITICAL(&cycleListMux);
+    uint8_t* buf = cycleListPending;
+    uint16_t len = cycleListPendingLen;
+    cycleListPending = nullptr;
+    cycleListPendingLen = 0;
+    newCycleListAvailable = false;
+    portEXIT_CRITICAL(&cycleListMux);
+    cycleList.clear();
+    size_t start = 0;
+    for (size_t i = 0; i <= len; i++) {
+        if (i == len || buf[i] == '\n') {
+            if (i > start) {
+                String n;
+                n.reserve(i - start);
+                for (size_t k = start; k < i; k++) n += (char)buf[k];
+                cycleList.push_back(n);
+            }
+            start = i + 1;
+        }
+    }
+    free(buf);
+    saveCycleList();
+    lastCycleSlot = -1; // show this slot's pattern from the new list now
+    DiagLog::note("cycle list %u", (unsigned)cycleList.size());
+    Serial.printf("Cycle list: %u name(s)\n", (unsigned)cycleList.size());
+}
+
+// When cycling, step through the cycle list (or, without one, the name-sorted library) on the
+// shared clock, so devices step together. Called every render tick.
 void updateCycle() {
-    if (!cyclingActive || patternRenderer == nullptr) return;
-    size_t count = libOrder.size();
-    if (count == 0 || cycleIntervalMs == 0) return;
-    unsigned long t = getSynchronizedTime();
-    int index = (int)((t / cycleIntervalMs) % (unsigned long)count);
-    if (index != lastCycleIndex) {
-        lastCycleIndex = index;
-        int fileIdx = libOrder[index];
-        // Arm the dissolve BEFORE loading: the renderer starts it when the new pattern
-        // lands, because that is when both graphs exist. Anchor it to the boundary we just
-        // crossed rather than to now — reading and parsing the pattern takes a different
-        // amount of time on every device, and anchoring to the boundary keeps devices
-        // sharing a clock in step through the fade instead of staggered by their flash.
-        uint32_t crossfadeMs = effectiveCrossfadeMs();
-        if (crossfadeMs > 0) {
-            unsigned long boundary = (t / cycleIntervalMs) * (unsigned long)cycleIntervalMs;
-            patternRenderer->armCrossfade(boundary, crossfadeMs);
+    if (!cyclingActive || patternRenderer == nullptr || cycleIntervalMs == 0) return;
+    const bool useList = !cycleList.empty();
+    const size_t count = useList ? cycleList.size() : libOrder.size();
+    if (count == 0) return;
+    const uint64_t now = cycleNowMs();
+    const int64_t slot = (int64_t)(now / cycleIntervalMs);
+    if (slot == lastCycleSlot) return;
+    lastCycleSlot = slot;
+    const int64_t pos = (((slot + cycleSkip) % (int64_t)count) + (int64_t)count) % (int64_t)count;
+    int fileIdx;
+    if (useList) {
+        fileIdx = libFind(cycleList[(size_t)pos]);
+        if (fileIdx < 0) {
+            // Not on this device: keep showing the previous pattern for this slot, so the
+            // devices that do have it stay in step and this one rejoins at the next slot.
+            DiagLog::note("cycle hold (no %.16s)", cycleList[(size_t)pos].c_str());
+            Serial.printf("Cycle hold: '%s' is not stored here\n", cycleList[(size_t)pos].c_str());
+            return;
         }
-        if (libLoadIndex(fileIdx)) {
-            libSaveCurrentName(libNames[fileIdx]);
-            DiagLog::note("cycle -> %.20s", libNames[fileIdx].c_str());
-            Serial.printf("Cycle -> '%s' (%d/%u) @ %lu ms%s\n", libNames[fileIdx].c_str(), index,
-                          (unsigned)count, t, crossfadeMs ? " (crossfading)" : "");
-        } else if (crossfadeMs > 0) {
-            // The load failed, so setPattern() never came — disarm, or the next pattern to
-            // arrive (a live push, say) would inherit a fade it never asked for.
-            patternRenderer->cancelCrossfade();
-        }
+    } else {
+        fileIdx = libOrder[(size_t)pos];
+    }
+    if (libNames[fileIdx] == patternRenderer->getCurrentPatternName()) return; // already on it
+    // Arm the dissolve BEFORE loading: the renderer starts it when the new pattern lands,
+    // because that is when both graphs exist. Anchor it to the boundary we just crossed rather
+    // than to now — reading and parsing the pattern takes a different amount of time on every
+    // device, and anchoring to the boundary keeps devices in step through the fade instead of
+    // staggered by their flash. The renderer counts in the frame clock, so the boundary is
+    // carried over into it.
+    uint32_t crossfadeMs = effectiveCrossfadeMs();
+    if (crossfadeMs > 0) {
+        uint64_t sinceBoundary = now - (uint64_t)slot * cycleIntervalMs;
+        unsigned long boundary = getSynchronizedTime() - (unsigned long)sinceBoundary;
+        patternRenderer->armCrossfade(boundary, crossfadeMs);
+    }
+    if (libLoadIndex(fileIdx)) {
+        libSaveCurrentName(libNames[fileIdx]);
+        DiagLog::note("cycle -> %.20s", libNames[fileIdx].c_str());
+        Serial.printf("Cycle -> '%s' (%d/%u)%s\n", libNames[fileIdx].c_str(), (int)pos,
+                      (unsigned)count, crossfadeMs ? " (crossfading)" : "");
+    } else if (crossfadeMs > 0) {
+        // The load failed, so setPattern() never came — disarm, or the next pattern to
+        // arrive (a live push, say) would inherit a fade it never asked for.
+        patternRenderer->cancelCrossfade();
     }
 }
 
@@ -2302,10 +2548,10 @@ static void storeLibraryPush(const uint8_t* buf, size_t size) {
         size_t before = libOrder.size();
         stored = libUpsert(name, buf, size);
         DiagLog::note("lib %s %.20s", stored ? "ok" : "FAIL", name.c_str());
-        if (stored && libOrder.size() != before && cyclingActive && cycleIntervalMs > 0) {
-            // A new member shifts which index the synced clock points at, and updateCycle would
-            // switch patterns right now. Hold the current one until the next boundary.
-            lastCycleIndex = (int)((getSynchronizedTime() / cycleIntervalMs) % (unsigned long)libOrder.size());
+        if (stored && libOrder.size() != before) {
+            // A new member can shift which pattern this slot points at: hold the current one
+            // until the next boundary rather than switching now.
+            holdCycleUntilNextBoundary();
         }
     }
     size_t n = name.length() > 180 ? 180 : name.length();
@@ -2357,10 +2603,7 @@ void processReceivedPattern() {
     bool success = patternRenderer->loadPatternFromMessagePack(buf, size);
     DiagLog::note(success ? "pat show %.20s" : "pat FAIL %.20s", patternRenderer->getCurrentPatternName());
     if (success) {
-        if (cyclingActive && cycleIntervalMs > 0 && !libOrder.empty()) {
-            // Don't let the next tick instantly override the manual pick.
-            lastCycleIndex = (int)((getSynchronizedTime() / cycleIntervalMs) % (unsigned long)libOrder.size());
-        }
+        holdCycleUntilNextBoundary(); // don't let the next tick instantly override the manual pick
         patternSaveIsLib = readPatternLibFlag(buf, size, true); // read before ownership transfer
         if (patternSaveBuf) free(patternSaveBuf);
         patternSaveBuf = buf;
@@ -2694,9 +2937,11 @@ void processLayoutGetRequest() {
 
 // A dump is served from loop(), not here: reading every pattern off the filesystem inside a
 // BLE callback would block the host task for as long as the flash takes.
+// Writing 0x01 asks for just the pattern on the LEDs (feat 11), framed the same way as index 0;
+// anything else, the whole library.
 static void onLibraryDumpWrite(const uint8_t* data, size_t len, Endpoints::Link& link) {
-    (void)data; (void)len; (void)link;
-    libraryDumpRequest = true;
+    (void)link;
+    libraryDumpRequest = (len >= 1 && data[0] == 0x01) ? 2 : 1;
 }
 
 // Respond to a LIBRARY_DUMP request: NOTIFY every stored pattern's MessagePack back to the app,
@@ -2714,6 +2959,7 @@ static const size_t LIB_DUMP_CHUNK = 180;
 static const uint32_t LIB_DUMP_GAP_MS = 8; // between notifications, so the BLE stack keeps up
 static struct {
     bool active = false;
+    bool currentOnly = false; // send just the pattern on the LEDs, as index 0
     size_t idx = 0;           // library index being sent
     uint8_t* data = nullptr;  // its msgpack, loaded when we reach it
     size_t len = 0, off = 0;
@@ -2742,13 +2988,43 @@ static uint8_t* libDumpLoad(size_t i, size_t* outLen) {
     return data;
 }
 
+// The pattern on the LEDs as msgpack: the Live push still held for saving, its library file, or
+// the saved power-on copy. nullptr if none of those is it.
+static uint8_t* currentDumpLoad(size_t* outLen) {
+    if (!patternRenderer) return nullptr;
+    String name = patternRenderer->getCurrentPatternName();
+    if (name.length() == 0) return nullptr;
+    if (patternSaveBuf && patternSaveSize > 0 && patternSaveSize <= 16384 && patternSaveName == name) {
+        uint8_t* d = (uint8_t*)malloc(patternSaveSize);
+        if (!d) return nullptr;
+        memcpy(d, patternSaveBuf, patternSaveSize);
+        *outLen = patternSaveSize;
+        return d;
+    }
+    int idx = libFind(name);
+    if (idx >= 0) return libDumpLoad((size_t)idx, outLen);
+    File f = LittleFS.open(BOOT_CURRENT_FILE, FILE_READ);
+    if (!f) return nullptr;
+    size_t total = f.size();
+    if (total == 0 || total > 16384) { f.close(); return nullptr; }
+    uint8_t* d = (uint8_t*)malloc(total);
+    if (!d) { f.close(); return nullptr; }
+    bool ok = f.readBytes((char*)d, total) == total;
+    f.close();
+    if (!ok || readPatternName(d, total) != name) { free(d); return nullptr; }
+    *outLen = total;
+    return d;
+}
+
 void processLibraryDumpRequest() {
     if (libraryDumpRequest) {
         // A new request (re)starts from the top; the app reassembles by index + offset.
-        libraryDumpRequest = false;
+        bool currentOnly = libraryDumpRequest == 2;
+        libraryDumpRequest = 0;
         if (libDump.data) free(libDump.data);
         libDump = {};
         libDump.active = true;
+        libDump.currentOnly = currentOnly;
     }
     if (!libDump.active) return;
     uint32_t now = millis();
@@ -2759,6 +3035,12 @@ void processLibraryDumpRequest() {
     // Find the next readable pattern. Bounds are re-checked every pass: the library can change
     // between chunks (a sync or delete), and the worst that does is a short or mixed listing.
     while (!libDump.data) {
+        if (libDump.currentOnly) {
+            if (libDump.idx == 0) libDump.data = currentDumpLoad(&libDump.len);
+            libDump.off = 0;
+            if (libDump.data) break;
+            libDump.idx = 255; // nothing (more) to send: the sentinel below
+        }
         if (libDump.idx >= libNames.size() || libDump.idx >= 255) {
             uint8_t done[5] = {0xFF, 0, 0, 0, 0};
             Endpoints::notify(CHARACTERISTIC_UUID_LIBRARY_DUMP, done, 5);
@@ -4725,6 +5007,7 @@ void setup() {
             // name) if present, else the first in sorted order. Restore cycle state too.
             libScan();
             restoreCycleState();
+            restoreCycleList();
             {
                 bool loaded = false;
                 // Not cycling → resume EXACTLY the last-shown pattern (which may be a Live /
@@ -5016,6 +5299,7 @@ void loop() {
     TIMED("pattern", processReceivedPattern());
     TIMED("flashsave", processPatternFlashSave());
     TIMED("cycle", processReceivedCycleControl());
+    processCycleList();
     TIMED("ledconfig", processReceivedLedConfig());
     TIMED("layout", processReceivedLayout());
     TIMED("layoutget", processLayoutGetRequest());
@@ -5033,6 +5317,7 @@ void loop() {
     processPowerConfig();
     processPower();
     watchPatternChange();
+    refreshAdvertisedState();
 
     // Take the render buffers back once an update is no longer in flight. Done here rather
     // than on each abort path because there are many ways for an update to end and only one

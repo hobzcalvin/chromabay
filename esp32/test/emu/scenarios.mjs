@@ -458,16 +458,19 @@ export const scenarios = [
 
   {
     name: 'playlist',
-    what: 'two library patterns, a timestamp sync and a 2 s playlist: the ring alternates between them on the synced clock\'s boundaries',
+    what: 'two library patterns, a timestamp sync and a 2 s playlist: the ring alternates between them on real-time boundaries (the epoch in the sync, not the app\'s frame clock)',
     async run() {
       const h = await handles(S3);
       const ps = need(h, 'PATTERN_SYNC'), T = need(h, 'TIMESTAMP_SYNC').handle;
       const A = solid('Cycle_A', 0), B = solid('Cycle_B', 160);
-      const TS = 5.0, FRAME_MS = 1000, INTERVAL = 2000;
+      // The frame clock is deliberately out of step with real time: the cycle must follow the
+      // epoch (1 s into a 2 s slot at the sync), whatever the app's page clock says.
+      const TS = 5.0, FRAME_MS = 777, INTERVAL = 2000, EPOCH_INTO_SLOT = 1000;
+      const EPOCH = Date.UTC(2026, 0, 1) + EPOCH_INTO_SLOT;
       const sc = new Script().connect(CONNECT).subscribe(3.05, ps.ccc).write(3.1, need(h, 'BRIGHTNESS').handle, [255]);
       pushPattern(sc, 3.2, h, A, true);
       pushPattern(sc, 3.2, h, B, true);
-      sc.write(TS, T, timestampSync(FRAME_MS)).write(TS + 0.1, need(h, 'PLAYLIST_SYNC').handle, playlistSync(true, INTERVAL, 0));
+      sc.write(TS, T, timestampSync(FRAME_MS, EPOCH)).write(TS + 0.1, need(h, 'PLAYLIST_SYNC').handle, playlistSync(true, INTERVAL, 0));
       const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 11.6 });
       checkHealthy(run);
 
@@ -477,7 +480,8 @@ export const scenarios = [
       const tSync = run.bleOf('written').find((w) => w.handle === T)?.t;
       check(tSync, 'timestamp write never completed', run);
 
-      // index = (synced ms / interval) % 2 with synced = FRAME_MS at tSync: A until synced 2000, then B, A, B.
+      // index = (epoch ms / interval) % 2; Date.UTC(2026, 0, 1) is an even number of 2 s slots, so
+      // A until the epoch reaches the next boundary (1 s after the sync), then B, A, B.
       const [ca, cb] = [(await expectedRing(A, 255))[0], (await expectedRing(B, 255))[0]];
       const tl = timeline(run, TS + 0.15, 11.6, 2).filter((r) => r.uniform);
       const story = () => `ring after the playlist started:\n${describeTimeline(timeline(run, TS + 0.15, 11.6, 2))}`;
@@ -486,12 +490,116 @@ export const scenarios = [
       for (const r of tl) { const w = which(r.uniform); if (w && seq.at(-1)?.w !== w) seq.push({ w, t: r.t0 }); }
       check(seq.map((s) => s.w).join('') === 'ABAB', () => `expected the ring to go A ${fmt(ca)}, B ${fmt(cb)}, A, B; saw ${seq.map((s) => s.w).join('') || 'neither'}\n${story()}`, run);
       for (let i = 1; i <= 3; i++) {
-        const synced = INTERVAL * i;                    // the boundary, on the synced clock
-        const at = tSync + (synced - FRAME_MS) / 1000;  // when the device's clock gets there
+        const at = tSync + (INTERVAL * i - EPOCH_INTO_SLOT) / 1000; // when real time crosses boundary i
         const got = seq[i].t;
         check(Math.abs(got - at) < 0.15,
-          () => `switch ${i} at t=${got.toFixed(3)}, expected t=${at.toFixed(3)} (synced clock ${synced} ms)\n${story()}`, run);
+          () => `switch ${i} at t=${got.toFixed(3)}, expected t=${at.toFixed(3)} (real-time boundary ${i})\n${story()}`, run);
       }
+    },
+  },
+
+  {
+    name: 'cycle-list',
+    what: 'an app-sent cycle list (A, C, B) on a device holding only A and B: it steps A → (C missing: keeps A) → B on real-time boundaries, and device info reports the cycle and what\'s playing',
+    async run() {
+      const h = await handles(S3);
+      const ps = need(h, 'PATTERN_SYNC'), T = need(h, 'TIMESTAMP_SYNC').handle, C = need(h, 'LIBRARY_CMD').handle, I = need(h, 'DEVICE_INFO').handle;
+      const A = solid('List_A', 0), B = solid('List_B', 160);
+      const TS = 5.0, INTERVAL = 2000, EPOCH = Date.UTC(2026, 0, 1) + 1000; // slot 0 (A) ends 1 s after the sync
+      const body = Buffer.from(['List_A', 'List_C', 'List_B'].join('\n'));
+      const chunk = (off, n) => { const b = Buffer.alloc(5 + n); b[0] = 2; b.writeUInt16LE(body.length, 1); b.writeUInt16LE(off, 3); body.copy(b, 5, off, off + n); return b; };
+      const sc = new Script().connect(CONNECT).mtu(3.05, 517).subscribe(3.1, ps.ccc).write(3.1, need(h, 'BRIGHTNESS').handle, [255]);
+      pushPattern(sc, 3.2, h, A, true);
+      pushPattern(sc, 3.2, h, B, true);
+      sc.awaitNotify(3.2, ps.handle, 2)
+        .write(TS, T, timestampSync(1, EPOCH))
+        .write(TS + 0.05, C, chunk(0, 8)).write(TS + 0.06, C, chunk(8, body.length - 8)) // two chunks
+        .write(TS + 0.1, need(h, 'PLAYLIST_SYNC').handle, playlistSync(true, INTERVAL, 0))
+        .readLong(TS + 0.5, I);
+      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 11.0 });
+      checkHealthy(run);
+      check(run.has('Cycle list: 3 name(s)'), 'the cycle list was not applied', run);
+      const info = json(run, oneRead(run, I, TS + 0.5), 'device info');
+      check(info.feat >= 11 && info.cyc === 1 && info.cyci === INTERVAL && info.pat === 'List_A' && info.live === 0,
+        () => `device info while cycling: ${JSON.stringify(info)}`, run);
+      const tSync = run.bleOf('written').find((w) => w.handle === T)?.t;
+      const [ca, cb] = [(await expectedRing(A, 255))[0], (await expectedRing(B, 255))[0]];
+      const which = (c) => (close(c, ca, 2) ? 'A' : close(c, cb, 2) ? 'B' : null);
+      const seq = [];
+      for (const r of timeline(run, TS + 0.2, 11.0, 2).filter((r) => r.uniform)) { const w = which(r.uniform); if (w && seq.at(-1)?.w !== w) seq.push({ w, t: r.t0 }); }
+      const story = () => `ring:\n${describeTimeline(timeline(run, TS + 0.2, 11.0, 2))}`;
+      // Slots from the sync: A (to +1 s), C (+1..+3: not stored, A stays), B (+3..+5), A (+5..).
+      check(seq.map((s) => s.w).join('') === 'ABA', () => `expected A, then A held through the missing C, then B, then A; saw ${seq.map((s) => s.w).join('')}\n${story()}`, run);
+      check(Math.abs(seq[1].t - (tSync + 3)) < 0.15, () => `B started at t=${seq[1].t.toFixed(3)}, expected ${(tSync + 3).toFixed(3)}\n${story()}`, run);
+      check(run.has("Cycle hold: 'List_C' is not stored here"), 'no hold logged for the missing pattern', run);
+    },
+  },
+
+  {
+    name: 'playing-state',
+    what: 'a Live pattern: device info says what is playing and that it is Live only, LIBRARY_DUMP 0x01 sends back just that pattern, and the advertisement carries its name hash (format 1)',
+    async run() {
+      const h = await handles(S3);
+      const D = need(h, 'LIBRARY_DUMP'), I = need(h, 'DEVICE_INFO').handle;
+      const live = solid('Live_Now', 90);
+      const sc = new Script().connect(CONNECT).mtu(3.05, 517).subscribe(3.1, D.ccc);
+      pushPattern(sc, 3.2, h, live, false);
+      // A rename re-advertises at once (the emulator can't disconnect on the S3), and the new
+      // advertisement must carry what's playing.
+      sc.readLong(3.8, I).write(3.9, D.handle, [1]).write(5.0, need(h, 'DEVICE_NAME').handle, Buffer.from('Lamp'));
+      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 6.5 });
+      checkHealthy(run);
+      const info = json(run, oneRead(run, I, 3.8), 'device info');
+      check(info.pat === 'Live_Now' && info.live === 1 && info.cyc === 0, () => `device info: ${JSON.stringify(info)}`, run);
+      const frames = run.bleOf('notify').filter((n) => n.handle === D.handle).map((n) => n.value);
+      check(frames.length >= 2 && frames.at(-1)[0] === 0xff, () => `current-pattern dump: ${frames.length} frames, no sentinel`, run);
+      const total = frames[0].readUInt16LE(1);
+      const buf = Buffer.alloc(total);
+      for (const f of frames.slice(0, -1)) { check(f[0] === 0, `current-pattern dump sent index ${f[0]}`, run); f.copy(buf, f.readUInt16LE(3), 5); }
+      check(Buffer.from(patternBytes(live, false)).equals(buf), () => `dumped current pattern differs:\n  sent ${Buffer.from(patternBytes(live, false)).toString('hex')}\n  got  ${buf.toString('hex')}`, run);
+      // FNV-1a 32 of the name, as the app computes it (advertState.ts).
+      let hash = 2166136261;
+      for (const b of Buffer.from('Live_Now')) { hash ^= b; hash = Math.imul(hash, 16777619) >>> 0; }
+      const want = Buffer.alloc(10);
+      want[0] = 9; want[1] = 0xff; want.writeUInt16LE(0xffff, 2); want[4] = 1; want[5] = 2; want.writeUInt32LE(hash, 6);
+      const ads = adverts(run, 5.0);
+      check(ads.length > 0, 'no advertisement after the rename', run);
+      check(ads.at(-1).data.includes(want.toString('hex')), () => `advert ${ads.at(-1).data} lacks manufacturer data ${want.toString('hex')} (format 1, Live, hash of Live_Now)`, run);
+      check(ads.at(-1).services.includes(SERVICE_UUID), 'advert lost the service UUID', run);
+    },
+  },
+
+  {
+    name: 'button-cycle',
+    what: 'the button (GPIO42 on the S3) while cycling: a double click moves the cycle on one pattern and keeps cycling; a long press turns cycling off; each notifies BUTTON_EVENT',
+    async run() {
+      const h = await handles(S3);
+      const ps = need(h, 'PATTERN_SYNC'), T = need(h, 'TIMESTAMP_SYNC').handle, E = need(h, 'BUTTON_EVENT'), I = need(h, 'DEVICE_INFO').handle;
+      const A = solid('Btn_A', 0), B = solid('Btn_B', 160);
+      const PIN = 'gpio 42';
+      const sc = new Script().at(0.5, `${PIN} 1`).connect(CONNECT).mtu(3.05, 517).subscribe(3.1, ps.ccc).subscribe(3.1, E.ccc)
+        .write(3.1, need(h, 'BRIGHTNESS').handle, [255]);
+      pushPattern(sc, 3.2, h, A, true);
+      pushPattern(sc, 3.2, h, B, true);
+      sc.awaitNotify(3.2, ps.handle, 2)
+        .write(5.0, T, timestampSync(1, Date.UTC(2026, 0, 1) + 1000))                 // slot 0 of a 60 s cycle: A
+        .write(5.1, need(h, 'PLAYLIST_SYNC').handle, playlistSync(true, 60000, 0))
+        .at(6.0, `${PIN} 0`).at(6.06, `${PIN} 1`).at(6.16, `${PIN} 0`).at(6.22, `${PIN} 1`) // double click
+        .at(7.5, `${PIN} 0`).at(8.6, `${PIN} 1`)                                          // long press
+        .readLong(9.0, I);
+      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 9.5 });
+      checkHealthy(run);
+      check(run.has('Button pin: 42'), 'the S3 build did not set up its default button on GPIO42', run);
+      const events = run.bleOf('notify').filter((n) => n.handle === E.handle).map((n) => n.value.toString('utf8'));
+      check(events.join(' ') === 'next cycle', `BUTTON_EVENT notifications: ${events.join(' ') || 'none'} (want "next cycle")`, run);
+      const [ca, cb] = [(await expectedRing(A, 255))[0], (await expectedRing(B, 255))[0]];
+      const story = () => `ring:\n${describeTimeline(timeline(run, 5.0, 9.5, 2))}`;
+      checkRing(run, ringMean(run, 5.5, 5.9, 'before the double click'), Array(RING_LEDS).fill(ca), 2, 'cycling, before the button (A)', 5.5, 5.9);
+      checkRing(run, ringMean(run, 6.6, 7.4, 'after the double click'), Array(RING_LEDS).fill(cb), 2, 'after a double click while cycling (B)', 6.6, 7.4);
+      check(run.has('Button: long press -> cycling OFF'), () => `the long press did not turn cycling off\n${story()}`, run);
+      const info = json(run, oneRead(run, I, 9.0), 'device info');
+      check(info.cyc === 0 && info.pat === 'Btn_B', () => `device info after the long press: ${JSON.stringify(info)}`, run);
+      check(!run.has('Button: brightness'), 'a click was also taken as a single click (brightness step)', run);
     },
   },
 

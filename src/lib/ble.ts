@@ -141,6 +141,13 @@ export interface DeviceInfo {
   glay?: number;
   glib?: number;
   bri?: number;             // live global brightness (feat>=9) — not part of "config changed"
+  // What it's playing (feat>=11): the pattern on the LEDs ('' = none), 1 if that's a Live
+  // pattern only (not in its library), and its cycle: on/off, interval and crossfade in ms.
+  pat?: string;
+  live?: number;
+  cyc?: number;
+  cyci?: number;
+  cycf?: number;
   audio?: number;           // 1 = audio reactivity: the AUDIO_CONFIG endpoint, audio automation and the Audio node
   motion?: number;          // 1 = motion reactivity: MOTION_CONFIG, motion automation, Motion/Sand/Fluid nodes
   power?: number;           // 1 = POWER_CONFIG: battery monitor + status light settings
@@ -976,12 +983,12 @@ export function getConnectedDeviceCount(): number {
 /** Start the link-independent session work after either BLE or Wi-Fi joins deviceStore. */
 export async function initializeConnectedDevice(deviceId: string): Promise<void> {
   startTimestampSync(deviceId);
-  console.log(`Syncing current pattern after ${deviceId} connected...`);
+  // Who takes on whose pattern and cycle: see deviceSession.ts.
   try {
-    await syncPatternToAllDevices();
-    console.log('Initial pattern sync completed');
+    const { onDeviceConnected } = await import('./deviceSession');
+    await onDeviceConnected(deviceId);
   } catch (error) {
-    console.error('Failed to sync initial pattern to device:', error);
+    console.error('Failed to settle the new device\'s pattern:', error);
     // The link is still valid; a later edit/tap retries the live sync.
   }
 }
@@ -1549,10 +1556,10 @@ function waitForOtaOutcome(deviceId: string, timeoutMs: number): Promise<'reboot
 /**
  * Sends a messagepack-encoded pattern to all connected devices
  */
-export async function syncPatternToAllDevices(): Promise<void> {
+export async function syncPatternToAllDevices(only?: string[]): Promise<void> {
   console.log('Syncing current pattern to all connected devices...');
   
-  const deviceIds = getConnectedDevices();
+  const deviceIds = only ?? getConnectedDevices();
   if (deviceIds.length === 0) {
     console.log('No devices connected, skipping pattern sync');
     return;
@@ -1729,6 +1736,43 @@ export async function deletePatternOnDevice(deviceId: string, name: string): Pro
   out[0] = 0x01;
   out.set(nameBytes, 1);
   await writeCharacteristicBinary(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_LIBRARY_CMD, new DataView(out.buffer));
+}
+
+/** Firmware that follows an app-sent cycle name list and reports what it's playing (feat 11). */
+export const PLAYING_STATE_FEAT = 11;
+
+/**
+ * The names a cycling device steps through, in order (firmware feat >= 11): every device the
+ * app sets cycling gets the same list, so they agree on each slot's pattern even when one of
+ * them lacks a pattern (it keeps showing its previous one for that slot). Sent over LIBRARY_CMD
+ * as [0x02][u16 totalLen][u16 offset][bytes] chunks of newline-separated names; an empty list
+ * goes back to the device's own library.
+ */
+export async function sendCycleList(deviceId: string, names: string[]): Promise<void> {
+  const body = new TextEncoder().encode(names.join('\n'));
+  if (body.length > 8192) throw new Error('cycle list too long');
+  const room = Math.max(16, Math.min(getTransport(deviceId).maxWriteLen, 500) - 5);
+  let offset = 0;
+  do {
+    const n = Math.min(room, body.length - offset);
+    const out = new Uint8Array(5 + n);
+    const dv = new DataView(out.buffer);
+    out[0] = 0x02;
+    dv.setUint16(1, body.length, true);
+    dv.setUint16(3, offset, true);
+    out.set(body.subarray(offset, offset + n), 5);
+    await writeCharacteristicBinary(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_LIBRARY_CMD, dv);
+    offset += n;
+  } while (offset < body.length);
+}
+
+/** The pattern on a device's LEDs, read off the device (feat >= 11); null if it has none. */
+export async function readCurrentPatternFromDevice(deviceId: string): Promise<import('./patternSerializer').SerializedPattern | null> {
+  const { patterns } = await pullDeviceLibrary(deviceId, 0x01);
+  const p = patterns[0];
+  if (!p) return null;
+  const { lib: _lib, ...rest } = p as any;
+  return rest;
 }
 
 /** Best-effort clear on every connected device. */
@@ -2368,6 +2412,7 @@ async function readLayoutChannelOnce(deviceId: string, code: number, idleMs: num
  */
 export async function pullDeviceLibrary(
   deviceId: string,
+  request = 0, // 0 = the whole library; 0x01 = only the pattern on the LEDs (feat >= 11)
 ): Promise<{ patterns: import('./patternSerializer').SerializedPattern[]; complete: boolean }> {
   // Track TRUE coverage per pattern (a set of chunk offsets + bytes actually filled), not just
   // a max-offset watermark: a dropped middle chunk would otherwise let `received` reach `total`
@@ -2419,7 +2464,7 @@ export async function pullDeviceLibrary(
     try {
       await startBinaryNotifications(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_LIBRARY_DUMP, onFrame);
       await writeCharacteristicBinary(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_LIBRARY_DUMP,
-        new DataView(new Uint8Array([0]).buffer));
+        new DataView(new Uint8Array([request]).buffer));
     } catch (err) {
       if (settle) { const s = settle; settle = null; s(results); }
       console.error('[LibDump] pull failed:', err);
