@@ -236,7 +236,6 @@
       </a>
     {/if}
   </div>
-  <h2 class="section">App build</h2>
   <ChannelSwitcher />
 </main>
 

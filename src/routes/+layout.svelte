@@ -9,7 +9,7 @@
   import { loadSerializedPattern, initializeDefaultPattern } from '$lib/flowStore';
   import { SvelteFlowProvider } from '@xyflow/svelte';
   import '$lib/patternSync'; // activates cloud library sync (inert unless signed in)
-  import { BUILD_CHANNEL, BUILD_CHANNEL_TITLE } from '$lib/channel';
+  import { BUILD_CHANNEL, BUILD_CHANNEL_TITLE, buildChannelEnded, fetchChannels, switchAppChannel } from '$lib/channel';
   import { initDeepLinks } from '$lib/deepLinks';
   import { prefetchLatestFirmwareSet } from '$lib/ble';
   import PreviewRenderHost from '$lib/components/PreviewRenderHost.svelte';
@@ -34,7 +34,30 @@
     }
   }
 
+  // Retired experimental channels (their branch was deleted; see $lib/channel.ts).
+  let channelEnded = false;
+  let channelSwitchError = '';
+  async function backToMain() {
+    channelSwitchError = await switchAppChannel('');
+  }
+  async function checkChannel() {
+    if (BUILD_CHANNEL) {
+      // This build's channel is gone: nothing will update it, so go back to main at launch.
+      // If that fails (offline), the banner says so and offers the way back.
+      if (await buildChannelEnded()) { channelEnded = true; await backToMain(); }
+      return;
+    }
+    // Main's app shell is what GitHub Pages serves for any missing path, including a retired
+    // channel's /x/<id>/… pages (a bookmark or an open tab reloaded): go to the same page on
+    // main, or to the channel's own start page if it's still live.
+    const m = /^\/x\/([a-z0-9-]+)(\/.*)?$/.exec(location.pathname);
+    if (!m) return;
+    const list = await fetchChannels();
+    location.replace(list?.some((c) => c.id === m[1]) ? `/x/${m[1]}/` : (m[2] || '/') + location.search);
+  }
+
   onMount(() => {
+    checkChannel();
     loadCurrentPatternIntoFlow();
     initDeepLinks(); // auth emails open the app via universal links (native only)
     maybeStartOnboarding(); // first visit only: welcome card + optional tour of the tabs
@@ -84,7 +107,11 @@
     <div class="content-area">
       {#if BUILD_CHANNEL}
         <!-- An experimental build (see $lib/channel.ts): say so, and the way back is in Settings. -->
-        <a class="channel-banner" href="{base}/settings">🧪 Experimental: {BUILD_CHANNEL_TITLE} · switch builds in Settings</a>
+        {#if channelEnded}
+          <button class="channel-banner" onclick={backToMain}>🧪 The experimental build “{BUILD_CHANNEL_TITLE}” has ended · {channelSwitchError ? 'couldn’t switch, tap to retry' : 'back to main'}</button>
+        {:else}
+          <a class="channel-banner" href="{base}/settings">🧪 Experimental: {BUILD_CHANNEL_TITLE} · switch builds in Settings</a>
+        {/if}
       {/if}
       <slot />
     </div>
@@ -184,7 +211,7 @@
 
   /* Content area - this will naturally size to fill available space */
   .channel-banner {
-    display: block; margin: 6px 8px 0; padding: 4px 10px; border-radius: 8px; text-align: center;
+    display: block; box-sizing: border-box; width: calc(100% - 16px); font-family: inherit; cursor: pointer; margin: 6px 8px 0; padding: 4px 10px; border-radius: 8px; text-align: center;
     font-size: 0.75rem; color: #fbbf24; background: #f59e0b1f; border: 1px solid #f59e0b55; text-decoration: none;
   }
   .content-area {

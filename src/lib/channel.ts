@@ -54,6 +54,16 @@ export async function fetchChannels(): Promise<Channel[] | null> {
   }
 }
 
+/**
+ * Whether this build's channel has been retired (its branch deleted, so no more updates and
+ * its files are gone). Only true when the list was fetched and lacks it; offline says false.
+ */
+export async function buildChannelEnded(): Promise<boolean> {
+  if (!BUILD_CHANNEL) return false;
+  const list = await fetchChannels();
+  return !!list && !list.some((c) => c.id === BUILD_CHANNEL);
+}
+
 // ---- Firmware channel ---------------------------------------------------------------------
 
 // Per app build: on the web every channel shares one origin, so one key would make the main
