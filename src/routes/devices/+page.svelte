@@ -1587,9 +1587,10 @@
   }
 
   .status-badge.available {
-    background: rgba(59, 130, 246, 0.2);
-    color: #3b82f6;
-    border: 1px solid rgba(59, 130, 246, 0.5);
+    /* Light text on a solid-ish blue: blue text on the purple page was unreadable. */
+    background: rgba(37, 99, 235, 0.55);
+    color: #eff6ff;
+    border: 1px solid rgba(147, 197, 253, 0.6);
   }
 
   .device-actions {
