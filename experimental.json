@@ -1,6 +1,0 @@
-{
-  "id": "board",
-  "title": "Controller board",
-  "description": "ChromaBay controller board: PDM mic, motion sensor (sand/fluid + motion automation), battery level, status LED. Includes audio reactivity.",
-  "firmware": true
-}
