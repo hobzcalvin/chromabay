@@ -1,7 +1,7 @@
 {
-  "version": "1.2.398",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.398.zip",
-  "buildDate": "2026-12-18T22:38:09Z",
-  "commitHash": "fd39bbd852d32086a7b34d6016a72192e3cf0021",
-  "commitMessage": "CLAUDE.md: work on main and always push"
+  "version": "1.2.399",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.399.zip",
+  "buildDate": "2026-12-18T23:03:39Z",
+  "commitHash": "da0efa066d5c6d60b48eee993fea86e6eff509b9",
+  "commitMessage": "Wi-Fi password show/hide eye; Wi-Fi devices the app can see go under Found"
 }
