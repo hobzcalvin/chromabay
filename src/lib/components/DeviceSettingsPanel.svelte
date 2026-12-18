@@ -1,9 +1,9 @@
 <script lang="ts">
   // All settings for a connected device (firmware feat>=2), organized into tabs. Reads/writes
-  // the COMM_CONFIG characteristic over whatever transport the device is currently on. ONE
-  // Save button writes everything in a single patch; picking a different transport (the
-  // Bluetooth/Wi-Fi radio) and saving reboots the device into it, so the link drops — we show
-  // clear feedback for that.
+  // the COMM_CONFIG characteristic over whatever transport the device is currently on.
+  // Everything applies as you change it (a small patch of just that tab's keys, a moment after
+  // you stop) EXCEPT moving the device to another transport or Wi-Fi network: that reboots it
+  // and drops the link, so it waits for an explicit Switch button on the Connection tab.
   import {
     RT_PROTO, RT_CAPS_LEGACY, readDeviceSettings, writeDeviceSettings, blinkPins, BLINK_PINS_FEAT,
     type DeviceSettings, type DeviceSettingsPatch, type DeviceInfo,
@@ -33,12 +33,11 @@
   let msg = $state('');
   let msgKind = $state<'ok' | 'err' | 'info'>('info');
   let tab = $state<'connection' | 'schedule' | 'audio' | 'motion' | 'power' | 'advanced'>('connection');
-  // Audio input has its own endpoint (and its own Save, with a live meter).
+  // Audio input has its own endpoint (applies as you change it, with a live meter).
   const hasAudio = $derived(deviceInfo?.audio === 1);
   // Likewise the motion sensor and battery / status light (each applies as you change it).
   const hasMotion = $derived(deviceInfo?.motion === 1);
   const hasPower = $derived(deviceInfo?.power === 1);
-  const liveTab = $derived(tab === 'audio' || tab === 'motion' || tab === 'power');
 
   // Form state
   let transport = $state<'ble' | 'wifi'>('ble');
@@ -60,7 +59,7 @@
   let schedOffStr = $state('06:00');
   let schedDays = $state(0x7F); // bit0=Sun..bit6=Sat
   const DAY_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
-  const toggleDay = (d: number) => { schedDays ^= (1 << d); };
+  const toggleDay = (d: number) => { schedDays ^= (1 << d); queue('schedule'); };
   const minToStr = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
   const strToMin = (s: string) => { const [h, m] = s.split(':').map(Number); return (((h || 0) * 60 + (m || 0)) % 1440 + 1440) % 1440; };
 
@@ -72,12 +71,11 @@
     { bit: RT_PROTO.SACN, label: 'sACN (E1.31)' },
     { bit: RT_PROTO.DDP, label: 'DDP' },
   ];
-  const toggleProto = (bit: number) => { rtProto ^= bit; };
+  const toggleProto = (bit: number) => { rtProto ^= bit; queue('advanced'); };
   // The universe field is DMX-only; DDP addresses pixels by byte offset.
   const usesUniverse = $derived((rtProto & (RT_PROTO.ARTNET | RT_PROTO.SACN)) !== 0);
 
-  // Blink Pins is a one-shot command, not a setting, so it goes out immediately rather than
-  // waiting for Save. Firmware that predates it has no such endpoint; a Wi-Fi device may not
+  // Blink Pins is a one-shot command, not a setting. Firmware that predates it has no such endpoint; a Wi-Fi device may not
   // have reported its level, in which case we just try.
   const canBlink = $derived(deviceInfo?.feat == null || deviceInfo.feat >= BLINK_PINS_FEAT);
   let blinkMsg = $state('');
@@ -142,65 +140,101 @@
 
   function setMsg(text: string, kind: 'ok' | 'err' | 'info' = 'info') { msg = text; msgKind = kind; }
 
-  async function save() {
-    if (saving) return;
-    if (transport === 'wifi' && !ssid.trim()) {
-      tab = 'connection';
-      setMsg('Enter a Wi-Fi network name to use Wi-Fi.', 'err');
-      return;
+  // ---- Apply-as-you-change: Schedule and Advanced ----------------------------------------
+  // Each tab sends only its own keys, ~600 ms after the last change (typing a number, dragging
+  // through a time), so the device writes flash once rather than per keystroke. The firmware
+  // treats every key as optional and only reboots for mode / Wi-Fi credentials, which these
+  // never carry.
+  type Group = 'schedule' | 'advanced' | 'fallback';
+  const pending = new Set<Group>();
+  let applyTimer: ReturnType<typeof setTimeout> | undefined;
+  let applying = false;
+  function queue(g: Group) {
+    pending.add(g);
+    clearTimeout(applyTimer);
+    applyTimer = setTimeout(flush, 600);
+  }
+  $effect(() => () => clearTimeout(applyTimer));
+
+  function patchFor(g: Group): DeviceSettingsPatch | string {
+    if (g === 'schedule') {
+      return { sen: schedEnable, son: strToMin(schedOnStr), sof: strToMin(schedOffStr),
+               sdw: schedDays & 0x7F, tz: -new Date().getTimezoneOffset() };
     }
+    if (g === 'fallback') return { fallback };
     const patch: DeviceSettingsPatch = {
-      mode: transport,
-      ssid: ssid.trim(),
-      fallback,
-      sleep: Math.max(0, Math.floor(sleepMin)),
+      sleep: Math.max(0, Math.floor(Number(sleepMin) || 0)),
       rgbtest: rgbTest,
-      sen: schedEnable, son: strToMin(schedOnStr), sof: strToMin(schedOffStr),
-      sdw: schedDays & 0x7F, tz: -new Date().getTimezoneOffset(),
-      rtproto: rtProto & rtCaps, rtuni: Math.max(0, Math.floor(rtUni)),
-      rtto: Math.max(1, Math.floor(rtTimeout)), rtlayout: rtLayout,
+      rtproto: rtProto & rtCaps, rtuni: Math.max(0, Math.floor(Number(rtUni) || 0)),
+      rtto: Math.max(1, Math.floor(Number(rtTimeout) || 1)), rtlayout: rtLayout,
     };
-    if (pass) patch.pass = pass; // password left blank = unchanged
     if (hasRelay) {
       // A cleared number input binds null (or '' in some browsers): both mean none.
       const p = relayPin == null || (relayPin as unknown) === '' ? -1 : Number(relayPin);
-      if (!Number.isInteger(p) || p < -1 || p > 48) {
-        tab = 'advanced';
-        setMsg('Relay pin must be a GPIO number from 0 to 48, or blank for none.', 'err');
-        return;
-      }
+      if (!Number.isInteger(p) || p < -1 || p > 48) return 'Relay pin must be a GPIO number from 0 to 48, or blank for none.';
       patch.rly = p;
       patch.rlyinv = relayInv;
     }
+    return patch;
+  }
 
-    const switching = transport !== activeMode;
-    const dest = transport === 'wifi' ? 'Wi-Fi' : 'Bluetooth';
-    saving = true;
-    setMsg(switching ? `Switching to ${dest}…` : 'Saving…', 'info');
+  async function flush() {
+    if (applying) { applyTimer = setTimeout(flush, 300); return; }
+    if (!pending.size) return;
+    const groups = [...pending];
+    pending.clear();
+    const patch: DeviceSettingsPatch = {};
+    for (const g of groups) {
+      const p = patchFor(g);
+      if (typeof p === 'string') { setMsg(p, 'err'); continue; }
+      Object.assign(patch, p);
+    }
+    if (!Object.keys(patch).length) return;
+    applying = true;
+    setMsg('Saving…', 'info');
     try {
       await writeSettingsFn(patch);
-      if (switching) {
-        if (transport === 'wifi' && deviceInfo?.name) rememberWifiDevice(deviceInfo.name);
-        setMsg(transport === 'wifi'
-          ? 'Restarting on Wi-Fi — it will reappear under Wi-Fi devices in a moment.'
-          : 'Restarting on Bluetooth — reconnect from the device list.', 'ok');
-      } else {
-        pass = '';
-        setMsg('Saved ✓', 'ok');
-        const s2 = await readSettingsFn().catch(() => null); // refresh pill / hasPass / clock
-        if (s2) settings = s2;
-      }
+      setMsg('Saved ✓', 'ok');
+      const s2 = await readSettingsFn().catch(() => null); // refresh clock / ip
+      if (s2) settings = s2;
     } catch (e: any) {
-      if (switching) {
-        // A dropped link right after the write is expected — the device rebooted.
-        if (transport === 'wifi' && deviceInfo?.name) rememberWifiDevice(deviceInfo.name);
-        setMsg(`Restarting on ${dest} — reconnect from the device list.`, 'ok');
-      } else {
-        setMsg('Couldn’t save: ' + (e?.message ?? e), 'err');
-      }
+      setMsg('Couldn’t save: ' + (e?.message ?? e), 'err');
+    } finally {
+      applying = false;
+    }
+  }
+
+  // ---- Connection: the one thing that waits for a button --------------------------------
+  // Changing transport, or the Wi-Fi network/password while on Wi-Fi, reboots the device.
+  const ssidChanged = $derived(ssid.trim() !== (settings?.ssid ?? ''));
+  const needsSwitch = $derived(transport !== activeMode || (transport === 'wifi' && (ssidChanged || !!pass)));
+  const switchLabel = $derived(transport !== activeMode
+    ? (transport === 'wifi' ? 'Switch to Wi-Fi' : 'Switch to Bluetooth')
+    : 'Join this network');
+
+  async function commitConnection() {
+    if (saving) return;
+    if (transport === 'wifi' && !ssid.trim()) {
+      setMsg('Enter a Wi-Fi network name to use Wi-Fi.', 'err');
+      return;
+    }
+    const patch: DeviceSettingsPatch = { mode: transport, ssid: ssid.trim(), fallback };
+    if (pass) patch.pass = pass; // password left blank = unchanged
+
+    const dest = transport === 'wifi' ? 'Wi-Fi' : 'Bluetooth';
+    saving = true;
+    setMsg(`Restarting on ${dest}…`, 'info');
+    try {
+      await writeSettingsFn(patch);
+    } catch {
+      // A dropped link right after the write is expected — the device rebooted.
     } finally {
       saving = false;
     }
+    if (transport === 'wifi' && deviceInfo?.name) rememberWifiDevice(deviceInfo.name);
+    setMsg(transport === 'wifi'
+      ? 'Restarting on Wi-Fi — it will show up under Found in a moment.'
+      : 'Restarting on Bluetooth — reconnect from the device list.', 'ok');
   }
 </script>
 
@@ -236,7 +270,7 @@
         </div>
         <p class="hint">
           Now on <strong>{activeMode === 'wifi' ? `Wi-Fi${settings?.ip ? ` · ${settings.ip}` : ''}` : 'Bluetooth'}</strong>.
-          {#if transport !== activeMode}Saving restarts the device onto {transport === 'wifi' ? 'Wi-Fi' : 'Bluetooth'} — the current connection will drop.{/if}
+          {#if needsSwitch}The device restarts to make this change, so the current connection will drop.{/if}
         </p>
 
         {#if transport === 'wifi'}
@@ -250,25 +284,31 @@
           </label>
           <label class="field row">
             <span>If Wi-Fi fails</span>
-            <select bind:value={fallback}>
+            <select bind:value={fallback} onchange={() => { if (!needsSwitch) queue('fallback'); }}>
               <option value={0}>Return to Bluetooth</option>
               <option value={1}>Start own hotspot</option>
             </select>
           </label>
         {/if}
+        {#if needsSwitch}
+          <div class="save-bar">
+            <button class="btn primary" disabled={saving} onclick={commitConnection}>{saving ? 'Switching…' : switchLabel}</button>
+            <button class="btn" disabled={saving} onclick={() => { if (settings) applySnapshot(settings); pass = ''; msg = ''; }}>Cancel</button>
+          </div>
+        {/if}
       {:else if tab === 'schedule'}
         <label class="field check">
-          <input type="checkbox" bind:checked={schedEnable} />
+          <input type="checkbox" bind:checked={schedEnable} onchange={() => queue('schedule')} />
           <span>Turn the lights on/off automatically</span>
         </label>
         {#if schedEnable}
           <label class="field row">
             <span>Turn on at</span>
-            <input type="time" bind:value={schedOnStr} />
+            <input type="time" bind:value={schedOnStr} onchange={() => queue('schedule')} />
           </label>
           <label class="field row">
             <span>Turn off at</span>
-            <input type="time" bind:value={schedOffStr} />
+            <input type="time" bind:value={schedOffStr} onchange={() => queue('schedule')} />
           </label>
           <div class="field row">
             <span>On these days</span>
@@ -293,19 +333,19 @@
       {:else}
         <label class="field row">
           <span>Sleep after (min, 0 = never)</span>
-          <input type="number" min="0" max="1440" bind:value={sleepMin} />
+          <input type="number" min="0" max="1440" bind:value={sleepMin} oninput={() => queue('advanced')} />
         </label>
         <label class="field check">
-          <input type="checkbox" bind:checked={rgbTest} />
+          <input type="checkbox" bind:checked={rgbTest} onchange={() => queue('advanced')} />
           <span>Startup R/G/B test flash</span>
         </label>
         {#if hasRelay}
           <label class="field row">
             <span>Relay pin (blank = none)</span>
-            <input type="number" min="0" max="48" placeholder="none" bind:value={relayPin} />
+            <input type="number" min="0" max="48" placeholder="none" bind:value={relayPin} oninput={() => queue('advanced')} />
           </label>
           <label class="field check">
-            <input type="checkbox" bind:checked={relayInv} />
+            <input type="checkbox" bind:checked={relayInv} onchange={() => queue('advanced')} />
             <span>Invert relay (active low)</span>
           </label>
           <p class="hint">Switched on while the LEDs are on and off when they're off or asleep, like WLED's relay. Use it for an LED power switch or a relay on the supply.</p>
@@ -330,16 +370,16 @@
           {#if usesUniverse}
             <label class="field row">
               <span>Start universe</span>
-              <input type="number" min="0" max="63999" bind:value={rtUni} />
+              <input type="number" min="0" max="63999" bind:value={rtUni} oninput={() => queue('advanced')} />
             </label>
           {/if}
           <label class="field row">
             <span>Revert after (s)</span>
-            <input type="number" min="1" max="120" bind:value={rtTimeout} />
+            <input type="number" min="1" max="120" bind:value={rtTimeout} oninput={() => queue('advanced')} />
           </label>
           <label class="field row">
             <span>Pixel mapping</span>
-            <select bind:value={rtLayout}>
+            <select bind:value={rtLayout} onchange={() => queue('advanced')}>
               <option value={false}>True pixels (physical order)</option>
               <option value={true}>Custom layout (reorder/skip)</option>
             </select>
@@ -359,11 +399,8 @@
       {/if}
     </div>
 
-    {#if !liveTab}
-    <div class="save-bar">
-      <button class="btn primary" disabled={saving} onclick={save}>{saving ? 'Saving…' : 'Save'}</button>
-      {#if msg}<span class="msg {msgKind}">{msg}</span>{/if}
-    </div>
+    {#if msg && (tab === 'connection' || tab === 'schedule' || tab === 'advanced')}
+      <span class="msg {msgKind}">{msg}</span>
     {/if}
   {/if}
 </div>

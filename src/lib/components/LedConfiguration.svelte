@@ -25,7 +25,7 @@
     wledWarnings = r?.warnings ?? [];
     const lay = layout ?? r?.layout;
     try {
-      if (r) await onSaveConfig(deviceId);
+      if (r) { await onSaveConfig(deviceId); lastSent = snapshot(settings.ledConfig); }
       if (lay) {
         await uploadStripLayout(deviceId, 0, lay);
         layoutJson[0] = JSON.stringify(lay);
@@ -36,7 +36,7 @@
       const what = [r ? describeWledImport(r) : '', !r && lay ? `layout ${lay.width}×${lay.height} on strip 1` : ''].filter(Boolean).join('');
       wledMsg = `Imported from ${from} and saved to the device: ${what}.`;
     } catch (err: any) {
-      wledMsg = `Filled in from ${from}, but saving failed (${err?.message ?? err}). Check the values, then Save Configuration.`;
+      wledMsg = `Filled in from ${from}, but saving failed (${err?.message ?? err}). Check the values; any change you make is sent again.`;
     }
   }
   async function onWledFile(e: Event) {
@@ -223,25 +223,64 @@
     })();
   });
 
-  // Save: a strip switched away from Custom layout drops the layout on the device too, or the
-  // device would keep using it over the strip/matrix settings.
-  // Same feedback as the device settings panel's Save: Saving… on the button, then
-  // Saved ✓ or the error beside it.
+  // ---- Apply as you change --------------------------------------------------------------
+  // There's no Save: every edit goes to the device ~700 ms after you stop (the firmware
+  // rebuilds the strips live, no reboot, and keeps the config), so you see chipset, pins, counts
+  // and layout on the LEDs as you tweak. While something is incomplete or unsafe (a blank count,
+  // a pin that can't drive LEDs) nothing is sent and the reason shows instead.
+  // Brightness is left out of the comparison: it has its own live slider, which also writes
+  // ledConfig.globalBrightness and must not trigger a whole-config write.
   let saving = $state(false);
   let saveMsg = $state('');
   let saveKind = $state<'ok' | 'err' | 'info'>('info');
-  async function save() {
-    if (saving) return;
-    saving = true;
-    saveMsg = 'Saving…'; saveKind = 'info';
-    try {
-      for (const [i, strip] of (settings.ledConfig?.strips ?? []).entries()) {
-        if (onDevice[i] && modeOf(i, strip) !== 'custom') await clearLayout(i);
+  let baselineCfg: unknown = null;   // the ledConfig object the baseline belongs to
+  let lastSent = '';
+  let applyTimer: ReturnType<typeof setTimeout> | undefined;
+  const snapshot = (cfg: any) => JSON.stringify(cfg?.strips ?? []);
+
+  function problem(): string | null {
+    const chip = settings.deviceInfo?.chip;
+    for (const [i, strip] of (settings.ledConfig?.strips ?? []).entries()) {
+      const n = `Strip ${i + 1}`;
+      if (!strip.numLeds || strip.numLeds < 1) return `${n} needs a LED count.`;
+      if (!Number.isInteger(strip.pin) || strip.pin < 0 || strip.pin > 48) return `${n} needs a data pin (0–48).`;
+      const dp = outputPinProblem(chip, strip.pin);
+      if (dp) return `${n}: GPIO ${strip.pin} ${dp}.`;
+      if (isFourWireChipset(strip.chipset)) {
+        if (!Number.isInteger(strip.clockPin) || strip.clockPin < 0 || strip.clockPin > 48) return `${n} needs a clock pin (0–48).`;
+        const cp = outputPinProblem(chip, strip.clockPin);
+        if (cp) return `${n}: GPIO ${strip.clockPin} ${cp}.`;
       }
-      await onSaveConfig(deviceId);
-      saveMsg = 'Saved ✓'; saveKind = 'ok';
+    }
+    return null;
+  }
+
+  $effect(() => {
+    const cfg = settings.ledConfig;
+    if (!cfg || settings.ledConfigLoading) return;
+    const cur = snapshot(cfg);
+    if (cfg !== baselineCfg) { baselineCfg = cfg; lastSent = cur; return; } // (re)loaded: not an edit
+    if (cur === lastSent) return;
+    clearTimeout(applyTimer);
+    const p = problem();
+    if (p) { saveMsg = `Not applied yet: ${p}`; saveKind = 'err'; return; }
+    saveMsg = ''; 
+    applyTimer = setTimeout(applyNow, 700);
+  });
+  $effect(() => () => clearTimeout(applyTimer));
+
+  async function applyNow() {
+    if (saving) { applyTimer = setTimeout(applyNow, 300); return; }
+    const cur = snapshot(settings.ledConfig);
+    if (cur === lastSent || problem()) return;
+    saving = true;
+    saveMsg = 'Applying…'; saveKind = 'info';
+    try {
+      await onSaveConfig(deviceId, 'led');
+      lastSent = cur;
+      saveMsg = 'Applied ✓'; saveKind = 'ok';
     } catch (e: any) {
-      saveMsg = 'Couldn’t save: ' + (e?.message ?? e); saveKind = 'err';
+      saveMsg = 'Couldn’t apply: ' + (e?.message ?? e); saveKind = 'err';
     } finally {
       saving = false;
     }
@@ -266,7 +305,8 @@
     layoutSupported?: boolean;
     onAddStrip: (deviceId: string) => void;
     onRemoveStrip: (deviceId: string, index: number) => void;
-    onSaveConfig: (deviceId: string) => void | Promise<void>;
+    /** Write to the device: everything (name, button pin, LEDs), or only the LED config. */
+    onSaveConfig: (deviceId: string, only?: 'led') => void | Promise<void>;
     onWledImport?: (deviceId: string, r: WledImport) => void;
   } = $props();
 
@@ -512,7 +552,7 @@
               <div class="custom-layout">
                 <p class="layout-hint">
                   Paste a layout map: <code>{'{ "width": W, "height": H, "map": [ledIndex per cell, -1 = gap] }'}</code>,
-                  or map it with the camera. Applied immediately and saved to the device — no need to Save Configuration.
+                  or map it with the camera. Applied immediately and saved to the device.
                   {#if (settings.deviceInfo?.feat ?? 0) < 2}
                     <strong>This device's firmware supports only ~250 cells; update it (Firmware Update above) for larger layouts.</strong>
                   {/if}
@@ -540,10 +580,11 @@
               {:else}
                 {#if onDevice[index]}
                   <p class="layout-hint">
-                    <strong>This strip has a custom layout on the device; Save Configuration removes it.</strong>
-                    Download it first to keep a copy you can apply again later.
+                    <strong>This strip still has a custom layout on the device, and it overrides these settings.</strong>
+                    Remove it to use them. Download it first to keep a copy you can apply again later.
                   </p>
                   <button class="btn secondary small" onclick={() => downloadLayout(index)}>⬇ Download current layout</button>
+                  <button class="btn danger small" onclick={() => clearLayout(index)}>Remove custom layout</button>
                   {#if layoutMsg[index]}<span class="layout-msg">{layoutMsg[index]}</span>{/if}
                 {:else if layoutMsg[index]}
                   <p class="layout-hint">{layoutMsg[index]}</p>
@@ -601,10 +642,8 @@
       </details>
 
       <div class="save-bar">
-        <button class="btn primary" onclick={save} disabled={saving || settings.ledConfigLoading}>
-          {saving ? 'Saving…' : 'Save Configuration'}
-        </button>
-        {#if saveMsg && !saving}<span class="msg {saveKind}">{saveMsg}</span>{/if}
+        {#if saveMsg}<span class="msg {saveKind}">{saveMsg}</span>
+        {:else}<span class="msg info">Changes apply to the device as you make them.</span>{/if}
       </div>
     </div>
   {:else}

@@ -593,7 +593,7 @@
   let renameValue: Record<string, string> = $state({});
   let buttonPinValue: Record<string, string> = $state({});
   // A WLED import (LedConfiguration → Import from WLED) also carries the device's name and
-  // button pin; put them in the form fields so the one Save Configuration writes them too.
+  // button pin; put them in the form fields, and the import's full write sends them too.
   function applyWledExtras(deviceId: string, r: { name?: string; buttonPin?: number }) {
     if (r.name) renameValue[deviceId] = r.name.slice(0, 31);
     if (r.buttonPin !== undefined && r.buttonPin >= 0 && r.buttonPin <= 48) buttonPinValue[deviceId] = String(r.buttonPin);
@@ -603,12 +603,12 @@
   // itself now — it steps through its own stored library. The app no longer pushes a
   // pattern back in response, so devices keep their independent local selection.)
 
-  // Single "Save Configuration" action. Name, button pin, and LED config are three
-  // separate BLE writes, but the user sets them all in one place — so one button pushes
-  // whatever's in the form. Everything is validated up front so we never half-apply a
-  // bad value, then the writes go out in sequence. Throws on a bad value or a failed write;
-  // the caller (LedConfiguration's Save bar) shows Saving… / Saved ✓ / the error.
-  async function saveConfiguration(deviceId: string) {
+  // Write the device's name, button pin and LED config: three separate writes. There's no
+  // Save button: LedConfiguration sends the LED config as you edit it (`only = 'led'`), the
+  // name and button pin go out when you leave their boxes (applyIdentity), and a WLED import
+  // sends all three. Everything is validated up front so we never half-apply a bad value.
+  // Throws on a bad value or a failed write; the caller shows the result.
+  async function saveConfiguration(deviceId: string, only?: 'led' | 'identity') {
     const settings = getDeviceSettings(deviceId);
 
     // --- Validate ---
@@ -618,7 +618,7 @@
       throw new Error('Button pin must be 0–48 (or blank for none).');
     }
     const name = (renameValue[deviceId] ?? settings.deviceInfo?.name ?? '').trim();
-    if (settings.ledConfig) {
+    if (settings.ledConfig && only !== 'identity') {
       for (const strip of settings.ledConfig.strips) {
         if (!strip.numLeds || strip.numLeds < 1) {
           throw new Error('Each strip needs a LED count before saving.');
@@ -633,8 +633,8 @@
     // --- Apply ---
     // (Not ledConfigLoading: that swaps the whole form for "Loading..." mid-save.)
     try {
-      // Name (skip if blank — never clear the device's name).
-      if (name) {
+      // Name (skip if blank — never clear the device's name — or unchanged).
+      if (only !== 'led' && name && name !== settings.deviceInfo?.name) {
         await setDeviceName(deviceId, name);
         if (settings.deviceInfo) settings.deviceInfo.name = name;
         connectedDevices.update(devices => {
@@ -644,9 +644,11 @@
           return next;
         });
       }
-      await setButtonPin(deviceId, pin);
-      settings.buttonPin = pin;
-      if (settings.ledConfig) {
+      if (only !== 'led' && pin !== (settings.buttonPin ?? null)) {
+        await setButtonPin(deviceId, pin);
+        settings.buttonPin = pin;
+      }
+      if (settings.ledConfig && only !== 'identity') {
         console.log(`[devices] 💾 saveConfiguration → ${deviceId}: ${settings.ledConfig.strips.length} strip(s)`, JSON.parse(JSON.stringify(settings.ledConfig)));
         await setLedConfiguration(deviceId, settings.ledConfig);
         recordDeviceConfig(deviceId, name || undefined, settings.ledConfig.strips);
@@ -656,6 +658,19 @@
       throw error;
     }
   }
+  // Name / button pin: applied when you leave the box (or press Return), not per keystroke —
+  // a rename re-advertises the device under the new name.
+  let identityMsg: Record<string, { text: string; err: boolean }> = $state({});
+  async function applyIdentity(deviceId: string) {
+    identityMsg[deviceId] = { text: 'Saving…', err: false };
+    try {
+      await saveConfiguration(deviceId, 'identity');
+      identityMsg[deviceId] = { text: 'Saved ✓', err: false };
+    } catch (e: any) {
+      identityMsg[deviceId] = { text: e?.message ?? String(e), err: true };
+    }
+  }
+
   // Device info + LED config, through deviceSync: read once per connection, and on firmware
   // that reports content generations the config isn't re-read at all when it hasn't changed.
   // `force` re-reads both (after a WLED import rewrote them).
@@ -832,7 +847,7 @@
   function handleBrightnessInput(deviceId: string, value: number) {
     batteryDim[deviceId] = null;
     const settings = getDeviceSettings(deviceId);
-    // Keep ledConfig in sync so a later "Save Configuration" persists the same value.
+    // Keep ledConfig in sync so the next LED config write carries the same value.
     if (settings.ledConfig) settings.ledConfig.globalBrightness = value;
     liveBrightness[deviceId] = value; // reactive, drives slider + readout in place
     sendBrightnessThrottled(deviceId, value);
@@ -1162,6 +1177,7 @@
                         placeholder="Device name"
                         value={renameValue[device.deviceId] ?? settings.deviceInfo.name ?? device.name}
                         oninput={(e) => (renameValue[device.deviceId] = e.currentTarget.value)}
+                        onchange={() => applyIdentity(device.deviceId)}
                       />
                     </div>
                     <div class="rename-row">
@@ -1174,8 +1190,12 @@
                         placeholder="none"
                         value={buttonPinValue[device.deviceId] ?? (settings.buttonPin ?? '')}
                         oninput={(e) => (buttonPinValue[device.deviceId] = e.currentTarget.value)}
+                        onchange={() => applyIdentity(device.deviceId)}
                       />
                     </div>
+                    {#if identityMsg[device.deviceId]}
+                      <p class="identity-msg" class:err={identityMsg[device.deviceId].err}>{identityMsg[device.deviceId].text}</p>
+                    {/if}
                     <div class="info-grid">
                       <div><strong>Firmware:</strong> {settings.deviceInfo.fw_ver}</div>
                       {#if settings.deviceInfo.board === 'cb-ctrl-a'}<div><strong>Board:</strong> ChromaBay controller</div>{/if}
@@ -1255,6 +1275,7 @@
                         placeholder="Device name"
                         value={renameValue[device.deviceId] ?? settings.deviceInfo.name ?? device.name}
                         oninput={(e) => (renameValue[device.deviceId] = e.currentTarget.value)}
+                        onchange={() => applyIdentity(device.deviceId)}
                       />
                     </div>
                     <div class="rename-row">
@@ -1267,8 +1288,12 @@
                         placeholder="none"
                         value={buttonPinValue[device.deviceId] ?? (settings.buttonPin ?? '')}
                         oninput={(e) => (buttonPinValue[device.deviceId] = e.currentTarget.value)}
+                        onchange={() => applyIdentity(device.deviceId)}
                       />
                     </div>
+                    {#if identityMsg[device.deviceId]}
+                      <p class="identity-msg" class:err={identityMsg[device.deviceId].err}>{identityMsg[device.deviceId].text}</p>
+                    {/if}
                     <div class="info-grid">
                       <div><strong>Firmware:</strong> {settings.deviceInfo.fw_ver}</div>
                       {#if settings.deviceInfo.board === 'cb-ctrl-a'}<div><strong>Board:</strong> ChromaBay controller</div>{/if}
@@ -1572,6 +1597,9 @@
     opacity: 0.7;
     font-family: monospace;
   }
+
+  .identity-msg { font-size: 0.8rem; margin: 0.25rem 0; color: #86efac; }
+  .identity-msg.err { color: #fca5a5; }
 
   .wifi-err { color: #fca5a5; font-size: 0.82rem; margin: 0.5rem 0 0; }
 
