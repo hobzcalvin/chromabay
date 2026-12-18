@@ -1,7 +1,7 @@
 {
-  "version": "1.2.402",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.402.zip",
-  "buildDate": "2026-12-18T23:36:22Z",
-  "commitHash": "ed489d4ee8f23002939d2423ff05d5a16c7cecce",
+  "version": "1.2.403",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.403.zip",
+  "buildDate": "2026-12-18T23:37:42Z",
+  "commitHash": "db46e476901800ff8e5f44449e63444f52d457b8",
   "commitMessage": "Merge remote-tracking branch 'origin/main'"
 }
