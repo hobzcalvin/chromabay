@@ -1,7 +1,7 @@
 {
-  "version": "1.2.401",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.401.zip",
-  "buildDate": "2026-12-18T23:20:02Z",
-  "commitHash": "530841c0cf58295aa6e77b163a2ad6fdc5466a73",
-  "commitMessage": "Devices: readable Available badge (light text on blue, not blue on purple)"
+  "version": "1.2.402",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.402.zip",
+  "buildDate": "2026-12-18T23:36:22Z",
+  "commitHash": "ed489d4ee8f23002939d2423ff05d5a16c7cecce",
+  "commitMessage": "Merge remote-tracking branch 'origin/main'"
 }
