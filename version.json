@@ -1,7 +1,7 @@
 {
-  "version": "1.2.395",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.395.zip",
-  "buildDate": "2026-12-18T21:55:12Z",
-  "commitHash": "e6abe426820550877940016ba1445b97335d199b",
-  "commitMessage": "Interact: LEDs grow to fill the space between them on sparse layouts"
+  "version": "1.2.396",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.396.zip",
+  "buildDate": "2026-12-18T21:57:55Z",
+  "commitHash": "c98adf57586adf0e5d82a1f4c77927c0ff1d1078",
+  "commitMessage": "Interact: every LED a square of one size, as big as fits without overlapping"
 }
