@@ -1,7 +1,7 @@
 {
-  "version": "1.2.399",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.399.zip",
-  "buildDate": "2026-12-18T23:03:39Z",
-  "commitHash": "da0efa066d5c6d60b48eee993fea86e6eff509b9",
-  "commitMessage": "Wi-Fi password show/hide eye; Wi-Fi devices the app can see go under Found"
+  "version": "1.2.400",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.400.zip",
+  "buildDate": "2026-12-18T23:17:44Z",
+  "commitHash": "c8d4cb1c75cc3c9febdb1f912ada40b0eb836727",
+  "commitMessage": "Show/hide eye on the sign-in passwords too, as one PasswordInput component"
 }
