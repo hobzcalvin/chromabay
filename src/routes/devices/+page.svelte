@@ -1271,7 +1271,7 @@
               <div class="device-info">
                 <h3>{d.name}</h3>
                 <p class="device-id">{d.host}</p>
-                <span class="status-badge available">Available · WiFi</span>
+                <span class="status-badge available">WiFi</span>
               </div>
               <div class="device-actions">
                 <button class="btn primary small" disabled={st?.state === 'connecting'} onclick={() => connectWifi(d.name, d.host).catch(() => {})}>

@@ -34,7 +34,8 @@ describe('advertised device state', () => {
     expect(s?.brightness).toBe(255);
     expect(describeAdvert(s, ['Fire', 'Rainbow'])).toBe('Playing Rainbow · 100% brightness');
     expect(describeAdvert(parseAdvertState(v2(1, 102, 'Fire')), ['Fire'])).toBe('Cycling · now Fire · 40% brightness');
-    expect(describeAdvert(parseAdvertState(v2(4, 0, '')), [])).toBe('Nothing playing · 0% brightness');
+    expect(describeAdvert(parseAdvertState(v2(4, 0, '')), [])).toBe('Off · 0% brightness');
+    expect(describeAdvert(parseAdvertState(v2(1, 0, 'Fire')), ['Fire'])).toBe('Off · 0% brightness');
   });
 
   it('ignores formats it does not know and other companies', () => {

@@ -70,6 +70,8 @@ export function advertPatternName(state: AdvertState, knownNames: Iterable<strin
 /** One line for a scan list: what the device is doing, as far as the app can tell. */
 export function describeAdvert(state: AdvertState | null | undefined, knownNames: Iterable<string>): string {
   if (!state) return '';
+  // Dark: what it would be playing doesn't matter.
+  if (state.brightness === 0) return 'Off · 0% brightness';
   const bri = state.brightness === null ? '' : ` · ${Math.round((state.brightness / 255) * 100)}% brightness`;
   if (state.empty) return 'Nothing playing' + bri;
   const name = advertPatternName(state, knownNames);
