@@ -1,7 +1,7 @@
 {
-  "version": "1.2.415",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.415.zip",
-  "buildDate": "2026-12-19T06:41:17Z",
-  "commitHash": "f1fe92206efada4fa936c0f2d9a19ec09d0dab7f",
-  "commitMessage": "Merge branch 'main' of https://github.com/hobzcalvin/chromabay"
+  "version": "1.2.416",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.416.zip",
+  "buildDate": "2026-12-19T07:01:09Z",
+  "commitHash": "a833594f4efd3230ed48982358bd15e77ba883ef",
+  "commitMessage": "Found devices: brightness 0 shows just '0% brightness'"
 }
