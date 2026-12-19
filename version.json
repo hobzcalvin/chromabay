@@ -1,7 +1,7 @@
 {
-  "version": "1.2.425",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.425.zip",
-  "buildDate": "2026-12-19T20:51:31Z",
-  "commitHash": "a8ee3319d2bd33be324a5f33b8080d27a07cb1bd",
-  "commitMessage": "Code node: the code is the state; inputs follow the code"
+  "version": "1.2.426",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.426.zip",
+  "buildDate": "2026-12-19T21:06:45Z",
+  "commitHash": "0ac63271b592d875d680954f01def10f3fba4423",
+  "commitMessage": "App: Add Networked strips, Find, and Play together settings"
 }
