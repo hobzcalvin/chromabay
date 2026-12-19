@@ -1,7 +1,7 @@
 {
-  "version": "1.2.432",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.432.zip",
-  "buildDate": "2026-12-19T21:52:15Z",
-  "commitHash": "61276490f4ec011efd3cb603669f47daf789e479",
-  "commitMessage": "Networked strips share a send budget; the app shows the total"
+  "version": "1.2.433",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.433.zip",
+  "buildDate": "2026-12-19T22:03:21Z",
+  "commitHash": "02d891c5f0a89e6b027263a8f1932fb47db369cf",
+  "commitMessage": "Devices: one card per Play together group; firmware reports group, role and leader"
 }
