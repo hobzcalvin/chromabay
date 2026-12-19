@@ -600,6 +600,18 @@
     }
   }
 
+  // "Upgrade firmware" beside Disconnect: shown when the registry has a different build for this
+  // device (the same test the Firmware section uses). It opens Settings at that section.
+  const firmwareUpgradable = (settings: any) =>
+    !!settings.latestFirmware && !settings.otaInProgress && !settings.otaSuccess &&
+    settings.deviceInfo?.fw_ver !== settings.latestFirmware.version;
+  let fwJump: Record<string, number> = $state({});
+  async function openFirmware(deviceId: string) {
+    const settings = getDeviceSettings(deviceId);
+    if (!settings.showSettings) await toggleSettings(deviceId);
+    fwJump[deviceId] = (fwJump[deviceId] ?? 0) + 1;
+  }
+
   async function toggleSettings(deviceId: string) {
     const settings = getDeviceSettings(deviceId);
     settings.showSettings = !settings.showSettings;
@@ -1090,7 +1102,7 @@
   </div>
 {/snippet}
 
-<!-- A connected device: name, live brightness, and (Show Settings) every setting in tabs. -->
+<!-- A connected device: name, live brightness, and (Settings ▸) every setting in tabs. -->
 {#snippet deviceCard(device: any, settings: any)}
   <div class="device-card connected">
     <div class="device-header">
@@ -1115,12 +1127,15 @@
         <button class="btn danger small" onclick={() => handleDisconnect(device.deviceId)} disabled={settings.otaInProgress}>
           Disconnect
         </button>
-        <button class="btn secondary small" onclick={() => toggleSettings(device.deviceId)}>
-          {settings.showSettings ? 'Hide Settings' : 'Show Settings'}
-        </button>
+        {#if firmwareUpgradable(settings)}
+          <button class="btn success small" onclick={() => openFirmware(device.deviceId)}>Upgrade firmware</button>
+        {/if}
       </div>
     </div>
 
+    <button class="settings-toggle" aria-expanded={!!settings.showSettings} onclick={() => toggleSettings(device.deviceId)}>
+      <span class="tri" class:open={settings.showSettings} aria-hidden="true">▶</span> Settings
+    </button>
     {#if settings.showSettings}
       {#snippet leds()}
         <LedConfigurationComponent
@@ -1156,7 +1171,7 @@
       {/snippet}
       <div class="device-settings">
         <DeviceSettingsPanel deviceId={device.deviceId} deviceInfo={settings.deviceInfo}
-          {leds} {nameField} {buttonPinField} {firmware} />
+          {leds} {nameField} {buttonPinField} {firmware} showFirmware={fwJump[device.deviceId] ?? 0} />
       </div>
     {/if}
   </div>
@@ -1492,9 +1507,15 @@
     align-items: center;
   }
 
+  .settings-toggle {
+    display: flex; align-items: center; gap: 0.5rem; width: 100%;
+    padding: 0.7rem 1rem; background: none; border: 0; border-top: 1px solid rgba(255, 255, 255, 0.1);
+    color: #fff; font-size: 1rem; font-weight: 700; text-align: left; cursor: pointer;
+  }
+  .settings-toggle .tri { display: inline-block; font-size: 0.75rem; transition: transform 0.15s ease; }
+  .settings-toggle .tri.open { transform: rotate(90deg); }
   .device-settings {
-    padding: 0.75rem 1rem 1.25rem;
-    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    padding: 0 1rem 1.25rem;
     background: rgba(255, 255, 255, 0.05);
   }
 

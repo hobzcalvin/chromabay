@@ -1,13 +1,14 @@
 <script lang="ts">
   // Every setting for a connected device, in tabs: LEDs, Connection, Behavior, Hardware
-  // (+ Audio / Motion on boards that have them), Firmware. The device page passes in the parts
+  // (+ Audio / Motion on boards that have them). Firmware is the last section of Hardware;
+  // bumping `showFirmware` opens that tab and scrolls to it (the card's Upgrade button). The device page passes in the parts
   // it owns (LED config, name, button pin, firmware update) as snippets; the rest reads/writes
   // the COMM_CONFIG characteristic (firmware feat>=2) over whatever link the device is on.
   // Everything applies as you change it (a small patch of just the changed group, a moment
   // after you stop; saveIndicator shows the spinner/check on the control) EXCEPT moving the
   // device to another transport or Wi-Fi network: that reboots it and drops the link, so it
   // waits for an explicit Switch button on the Connection tab.
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import { saveStart, saveDone, saveFail, showProblem, lastTouched, type SaveToken } from '$lib/saveIndicator';
   import {
     RT_PROTO, RT_CAPS_LEGACY, readDeviceSettings, writeDeviceSettings, blinkPins, BLINK_PINS_FEAT,
@@ -22,9 +23,11 @@
 
   // A device id is all this needs — the characteristic operations below go out over whatever
   // link that device is on, so there is nothing transport-shaped in this component.
-  let { deviceId, deviceInfo, leds, nameField, buttonPinField, firmware }: {
+  let { deviceId, deviceInfo, leds, nameField, buttonPinField, firmware, showFirmware = 0 }: {
     deviceId: string; deviceInfo: DeviceInfo | null;
     leds: Snippet; nameField: Snippet; buttonPinField: Snippet; firmware: Snippet;
+    /** Increment to jump to the Firmware section (Hardware tab). */
+    showFirmware?: number;
   } = $props();
 
   const readSettingsFn = (): Promise<DeviceSettings | null> => readDeviceSettings(deviceId);
@@ -40,8 +43,20 @@
   let saving = $state(false);
   let msg = $state('');
   let msgKind = $state<'ok' | 'err' | 'info'>('info');
-  type Tab = 'leds' | 'connection' | 'behavior' | 'hardware' | 'audio' | 'motion' | 'firmware';
+  type Tab = 'leds' | 'connection' | 'behavior' | 'hardware' | 'audio' | 'motion';
   let tab = $state<Tab>('leds');
+  let fwEl = $state<HTMLElement | null>(null);
+  let seenJump = 0;
+  $effect(() => {
+    if (!showFirmware || showFirmware === seenJump) return;
+    seenJump = showFirmware;
+    tab = 'hardware';
+    // Again once the Power section above has read the device and grown, or it pushes
+    // Firmware back down out of view.
+    const go = () => fwEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    tick().then(go);
+    setTimeout(go, 600);
+  });
   // Audio input has its own endpoint (applies as you change it, with a live meter).
   const hasAudio = $derived(deviceInfo?.audio === 1);
   // Likewise the motion sensor and battery / status light (each applies as you change it).
@@ -54,7 +69,6 @@
     { id: 'hardware', label: 'Hardware' },
     ...(hasAudio ? [{ id: 'audio' as Tab, label: 'Audio' }] : []),
     ...(hasMotion ? [{ id: 'motion' as Tab, label: 'Motion' }] : []),
-    { id: 'firmware', label: 'Firmware' },
   ]);
 
   // Form state
@@ -418,13 +432,13 @@
         <h5 class="sub">Power</h5>
         <PowerSettings {deviceId} chip={deviceInfo?.chip} />
       {/if}
+      <h5 class="sub fw-anchor" bind:this={fwEl}>Firmware</h5>
+      {@render firmware()}
 
     {:else if tab === 'audio'}
       <AudioSettings {deviceId} chip={deviceInfo?.chip} />
     {:else if tab === 'motion'}
       <MotionSettings {deviceId} chip={deviceInfo?.chip} />
-    {:else}
-      {@render firmware()}
     {/if}
   </div>
 </div>
@@ -442,6 +456,7 @@
 
   .tab-body { display: flex; flex-direction: column; gap: 0.6rem; min-height: 3rem; padding-top: 0.4rem; }
   .sub { margin: 0.8rem 0 0; font-size: 0.9rem; font-weight: 700; padding-top: 0.6rem; border-top: 1px solid rgba(255,255,255,0.1); }
+  .fw-anchor { scroll-margin-top: 1rem; }
   .sub.first { margin-top: 0; padding-top: 0; border-top: 0; }
 
   /* Fields */
