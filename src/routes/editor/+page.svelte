@@ -1,6 +1,9 @@
 <script lang="ts">
   import { NEW_NODE_PRESETS } from '$lib/nodePresets';
   import { tick, onMount, onDestroy } from 'svelte';
+  import { flushCodeSource } from '$lib/ble';
+  // Leaving the page: a Code node's source goes to the devices now, not after the idle wait.
+  onDestroy(() => { void flushCodeSource(); });
   import { SvelteFlow, Controls, Background, BaseEdge, MarkerType, Position, type Node, type Edge, type Connection, useSvelteFlow, useViewport, getOutgoers } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/style.css';
   import { flowNodes, flowEdges, nextNodeId, LANES, NODE_TYPES, createNodeFromType, getNodeDefinition, isValidConnectionWithBuffers, findFreeLaneY, applyScriptInteractive, initializeDefaultPattern, loadSerializedPattern, isDirty, forceSyncCurrentPattern, nodeParameters } from '$lib/flowStore';

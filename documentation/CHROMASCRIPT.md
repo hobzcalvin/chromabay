@@ -33,8 +33,11 @@ The app does all the work; the board only runs the result.
    unchanged. The source is kept in `src` for the app; **live pushes strip it**
    (`stripAppOnlyParams`). A pattern **saved to a board's library** carries it as the node-level
    `s`, which the firmware ignores but stores with the pattern, so pulling the library back
-   restores an editable program (`withScriptSourceForLibrary` / `restoreScriptSource`). If that
-   would pass the board's 16 KB pattern limit, the source is left out.
+   restores an editable program (`withScriptSourceForLibrary` / `restoreScriptSource`). Live
+   pushes (every slider move) leave it out, but once edits stop for 5 seconds, or you leave the
+   editor or Interact page, the pattern is pushed once more with the source; the board keeps
+   running it untouched (same operators, same bytecode), so its current pattern can be pulled
+   back as code too. If the source would pass the board's 16 KB pattern limit, it's left out.
 3. **The board runs it** in a tiny register VM (`native/ScriptVM.h`, header-only C++11), the same
    code the editor preview runs as WASM. The bytecode is verified when it loads (every opcode,
    register, jump and array index checked) and every section has an instruction budget, so a

@@ -1,5 +1,8 @@
 <script lang="ts">
-import { onMount, tick } from 'svelte';
+import { onMount, onDestroy, tick } from 'svelte';
+import { flushCodeSource } from '$lib/ble';
+// Leaving the page: a Code node's source goes to the devices now, not after the idle wait.
+onDestroy(() => { void flushCodeSource(); });
 import PatternRenderer from '$lib/components/PatternRenderer.svelte';
 import RotaryKnob from '$lib/components/RotaryKnob.svelte';
 import ColorWheel from '$lib/components/ColorWheel.svelte';

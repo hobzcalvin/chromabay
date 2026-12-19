@@ -1612,11 +1612,45 @@ export async function syncPatternToAllDevices(only?: string[]): Promise<void> {
     // Wait for all devices to complete
     await Promise.allSettled(syncPromises);
     console.log('Pattern sync completed for all devices');
+    scheduleSourceSettle(serializedPattern, deviceIds);
     
   } catch (error) {
     console.error('Error during pattern sync:', error);
     throw error;
   }
+}
+
+// ── Code node source on the device, once edits settle ───────────────────────────────────────
+// Live pushes leave each Code node's source out (they go out on every slider move). Once the
+// edits stop (SOURCE_SETTLE_MS without another push, or on leaving the editor / Interact page),
+// the same pattern goes out once more with the source attached (node-level `s`, which the
+// firmware ignores but keeps with the pattern), so the device's current pattern can be pulled
+// back as editable code. Same structure and bytecode, so the device keeps running it as is
+// (operators are reused, the program isn't reloaded): nothing visibly changes.
+const SOURCE_SETTLE_MS = 5000;
+let settleTimer: ReturnType<typeof setTimeout> | null = null;
+let settlePending: { pattern: any; deviceIds: string[] } | null = null;
+
+function scheduleSourceSettle(pattern: any, deviceIds: string[]): void {
+  if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+  const hasSource = pattern?.nodes?.some((n: any) => n?.t === 'script' && typeof n?.p?.src === 'string' && n.p.src);
+  settlePending = hasSource ? { pattern, deviceIds } : null;
+  if (settlePending) settleTimer = setTimeout(() => { void flushCodeSource(); }, SOURCE_SETTLE_MS);
+}
+
+/** Send the pending "with source" push now (no-op when there's none). */
+export async function flushCodeSource(): Promise<void> {
+  if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+  const pending = settlePending;
+  settlePending = null;
+  if (!pending) return;
+  const connected = new Set(getConnectedDevices());
+  const ids = pending.deviceIds.filter((id) => connected.has(id));
+  if (!ids.length) return;
+  const data = msgpackEncode({ ...withScriptSourceForLibrary(pending.pattern), lib: false }) as Uint8Array;
+  if (data.byteLength > DEVICE_PATTERN_MAX_BYTES) return; // the device keeps the bytecode-only version
+  bleEvent('pattern push (live, with source)', { bytes: data.byteLength, devices: ids.length }, { log: false });
+  await Promise.allSettled(ids.map((id) => sendPatternChunked(id, data)));
 }
 
 /**
