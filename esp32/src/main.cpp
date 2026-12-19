@@ -4570,8 +4570,9 @@ namespace RtStream {
                       proto, gSettings.rtUniverse, gSettings.rtTimeoutSec, gSettings.rtLayout);
     }
 
-    // Set one streamed pixel (global index across strips), honoring physical-vs-layout mode.
-    static inline void setGlobalPixel(uint32_t g, uint8_t r, uint8_t gc, uint8_t b) {
+    // Write one streamed pixel (global index across strips) to the strips, honoring
+    // physical-vs-layout mode.
+    static inline void paintGlobalPixel(uint32_t g, uint8_t r, uint8_t gc, uint8_t b) {
         for (size_t s = 0; s < ledMgr.getNumStrips(); s++) {
             LedConfig::LedBus* strip = ledMgr.getStrip((uint8_t)s);
             if (!strip) continue;
@@ -4584,6 +4585,87 @@ namespace RtStream {
             }
             g -= span;
         }
+    }
+
+    // ---- Whole frames ----------------------------------------------------------------
+    // A frame usually spans several packets (DDP carries 480 RGB pixels, a DMX universe 170).
+    // Painting each packet straight onto the strips showed torn frames: show() ran after
+    // whatever packets one loop pass had drained, so a frame split across two passes went out
+    // half old, half new. And a dithering strip transmits its target between frames on its
+    // own (ditherTick), so even holding back show() would not hide a half-written frame.
+    //
+    // So packets land in a STAGING frame (RGB per global pixel, plus a bit per pixel that
+    // arrived) and are committed to the strips in one go:
+    //  - at a frame marker, when the sender uses them: the DDP PUSH flag, an ArtSync, an sACN
+    //    sync packet. A sender that has sent a marker in the last SYNC_MODE_MS is in "sync
+    //    mode" and its data waits for the next marker (the Art-Net 4 rule; xLights, WLED and
+    //    Falcon set PUSH on the last packet of each DDP frame);
+    //  - otherwise at the end of the loop pass that drained the packets, as before;
+    //  - and a held frame whose marker never comes is shown after HOLD_MAX_MS anyway, so a
+    //    lost sync packet costs a short delay, not a frozen frame.
+    static const uint32_t SYNC_MODE_MS = 4000;
+    static const uint32_t HOLD_MAX_MS  = 500;
+    static std::vector<uint8_t> stage;   // 3 bytes per global pixel
+    static std::vector<uint8_t> touched; // 1 bit per global pixel: written since the last commit
+    static uint32_t stagedLo = UINT32_MAX, stagedHi = 0; // touched range, [lo, hi)
+    static uint32_t stageHeldSinceMs = 0;
+    static uint32_t ddpMarkMs = 0, artMarkMs = 0, sacnMarkMs = 0; // last frame marker per protocol (0 = never)
+
+    static inline bool inSyncMode(uint32_t markMs) { return markMs && (millis() - markMs) < SYNC_MODE_MS; }
+
+    // Pixels across every strip, in streaming order (the same walk as paintGlobalPixel).
+    static uint32_t globalSpan() {
+        uint32_t n = 0;
+        for (size_t s = 0; s < ledMgr.getNumStrips(); s++) {
+            LedConfig::LedBus* strip = ledMgr.getStrip((uint8_t)s);
+            if (!strip) continue;
+            n += (gSettings.rtLayout && strip->hasLayout()) ? (uint32_t)strip->layoutWidth() * strip->layoutHeight()
+                                                             : strip->getLength();
+        }
+        return n;
+    }
+
+    // Size the staging frame to the strips as configured now. Returns false when it can't be
+    // had (heap too tight); packets are then painted directly, the old way, torn or not.
+    static bool ensureStage() {
+        uint32_t n = globalSpan();
+        if (stage.size() == (size_t)n * 3) return n > 0;
+        stagedLo = UINT32_MAX; stagedHi = 0; // a reconfigure drops a half-staged frame
+        stage.clear(); stage.shrink_to_fit(); touched.clear(); touched.shrink_to_fit();
+        if (n == 0) return false;
+        if (ESP.getMaxAllocHeap() < n * 3 + n / 8 + 16384) return false; // keep headroom for the renderer
+        stage.assign((size_t)n * 3, 0);
+        touched.assign((n + 7) / 8, 0);
+        return true;
+    }
+
+    static inline void setGlobalPixel(uint32_t g, uint8_t r, uint8_t gc, uint8_t b) {
+        if (stage.empty() || g * 3 + 2 >= stage.size()) {
+            if (stage.empty()) paintGlobalPixel(g, r, gc, b);
+            return;
+        }
+        uint8_t* q = &stage[g * 3];
+        q[0] = r; q[1] = gc; q[2] = b;
+        if (stagedLo == UINT32_MAX) stageHeldSinceMs = millis();
+        touched[g >> 3] |= (uint8_t)(1u << (g & 7));
+        if (g < stagedLo) stagedLo = g;
+        if (g + 1 > stagedHi) stagedHi = g + 1;
+    }
+
+    static inline bool hasStaged() { return stagedLo != UINT32_MAX; }
+
+    // Copy the staged pixels to the strips and show them. Returns whether it showed anything.
+    static bool commit() {
+        if (!hasStaged()) return false;
+        for (uint32_t g = stagedLo; g < stagedHi; g++) {
+            if (!(touched[g >> 3] & (1u << (g & 7)))) continue;
+            const uint8_t* q = &stage[g * 3];
+            paintGlobalPixel(g, q[0], q[1], q[2]);
+        }
+        memset(touched.data() + (stagedLo >> 3), 0, ((stagedHi - 1) >> 3) - (stagedLo >> 3) + 1);
+        stagedLo = UINT32_MAX; stagedHi = 0;
+        ledMgr.show();
+        return true;
     }
 
     // `first` is the universe that lands on pixel 0.
@@ -4637,52 +4719,99 @@ namespace RtStream {
     }
 
     // Poll from loop() (WiFi mode). Lazily opens (and reopens) sockets so protocol/universe
-    // changes take effect without a reboot. Returns having applied any packets + refreshed the timeout.
+    // changes take effect without a reboot. Stages any packets (see "Whole frames") and shows
+    // each frame once it is complete.
     static void tick() {
         if (started && (gSettings.rtProto != startedProto || gSettings.rtUniverse != startedUni)) {
             artnet.stop(); sacn.stop(); ddp.stop();
             started = false;
+            stagedLo = UINT32_MAX; stagedHi = 0;
+            if (!touched.empty()) memset(touched.data(), 0, touched.size());
+            ddpMarkMs = artMarkMs = sacnMarkMs = 0;
         }
         if (gSettings.rtProto == DeviceSettings::RT_OFF) return;
         if (!started) begin();
-        bool got = false;
+        bool got = false;       // any pixel data arrived (keeps the stream alive)
+        bool showAtEnd = false; // data from a sender not in sync mode: show after this pass
+        bool shown = false;
+        uint32_t now = millis();
         int n;
         // Only poll the sockets begin() opened: parsePacket() on one that was never begun fails
         // with EBADF and logs "could not receive data: 9" on every loop pass (seen in esp32sim
         // with Art-Net + DDP on and sACN off).
         while ((startedProto & DeviceSettings::RT_ARTNET) && (n = artnet.parsePacket()) > 0) {
             int r = artnet.read(buf, sizeof(buf));
-            if (r >= 18 && memcmp(buf, "Art-Net", 7) == 0) {
+            ensureStage(); // sized on the first packet, so an idle listener holds no frame
+            if (r >= 10 && memcmp(buf, "Art-Net", 7) == 0) {
                 uint16_t op = (uint16_t)buf[8] | ((uint16_t)buf[9] << 8);
-                if (op == 0x5000) { // OpDmx
+                if (op == 0x5000 && r >= 18) { // OpDmx
                     uint16_t uni  = (uint16_t)buf[14] | ((uint16_t)buf[15] << 8);
                     uint16_t dlen = ((uint16_t)buf[16] << 8) | buf[17]; // big-endian
                     if (dlen > (uint16_t)(r - 18)) dlen = r - 18;
                     applyDmx(uni, gSettings.rtUniverse, buf + 18, dlen);
                     got = true;
+                    if (!inSyncMode(artMarkMs)) showAtEnd = true;
+                } else if (op == 0x5200) { // OpSync: the universes sent so far are one frame
+                    artMarkMs = now ? now : 1;
+                    shown |= commit();
                 }
             }
         }
         while ((startedProto & DeviceSettings::RT_SACN) && (n = sacn.parsePacket()) > 0) {
             int r = sacn.read(buf, sizeof(buf));
-            // E1.31: ACN PID at offset 4; universe at 113-114; DMP property count at 123-124
-            // (includes the 1-byte DMX start code at 125); channel data at 126. Only start code
-            // 0 is dimmer/pixel data; others (e.g. 0xDD per-address priority) are not pixels.
-            if (r >= 126 && memcmp(buf + 4, "ASC-E1.17", 9) == 0 && buf[125] == 0) {
+            ensureStage();
+            if (r < 22 || memcmp(buf + 4, "ASC-E1.17", 9) != 0) continue;
+            uint32_t rootVec = ((uint32_t)buf[18] << 24) | ((uint32_t)buf[19] << 16) | ((uint32_t)buf[20] << 8) | buf[21];
+            if (rootVec == 0x00000008) {
+                // E1.31 extended: framing vector 1 at 40-43 is a synchronization packet.
+                if (r >= 47 && buf[40] == 0 && buf[41] == 0 && buf[42] == 0 && buf[43] == 1) {
+                    sacnMarkMs = now ? now : 1;
+                    shown |= commit();
+                }
+                continue;
+            }
+            // E1.31 data: ACN PID at offset 4; sync address 109-110 (0 = the sender doesn't
+            // sync this universe); universe at 113-114; DMP property count at 123-124
+            // (includes the 1-byte DMX start code at 125); channel data at 126. Only start
+            // code 0 is dimmer/pixel data; others (e.g. 0xDD per-address priority) are not.
+            if (rootVec == 0x00000004 && r >= 126 && buf[125] == 0) {
+                uint16_t syncAddr = ((uint16_t)buf[109] << 8) | buf[110];
                 uint16_t uni  = ((uint16_t)buf[113] << 8) | buf[114];
                 uint16_t pcnt = ((uint16_t)buf[123] << 8) | buf[124];
                 uint16_t dlen = pcnt > 0 ? pcnt - 1 : 0;
                 if (dlen > (uint16_t)(r - 126)) dlen = r - 126;
                 applyDmx(uni, sacnFirstUniverse(), buf + 126, dlen);
                 got = true;
+                // Sync packets go to the sync universe's multicast group, which we may not
+                // have joined, so wait for one only once one has actually arrived.
+                if (syncAddr == 0 || !inSyncMode(sacnMarkMs)) showAtEnd = true;
             }
         }
         while ((startedProto & DeviceSettings::RT_DDP) && (n = ddp.parsePacket()) > 0) {
             int r = ddp.read(buf, sizeof(buf));
-            if (r > 0 && applyDdp(buf, r)) got = true;
+            if (r < 10) continue;
+            ensureStage();
+            bool painted = applyDdp(buf, r);
+            got |= painted;
+            // PUSH (flags bit 0) ends a frame: show it now, before this pass drains packets
+            // that already belong to the next one. A packet can be PUSH alone, with no data.
+            // Control channels (250-254) have their own PUSH semantics; not our frames.
+            bool push = (buf[0] & 0xC0) == 0x40 && (buf[0] & 0x01) && !(buf[0] & 0x0E)
+                        && (buf[3] < 250 || buf[3] == 255);
+            if (push) {
+                ddpMarkMs = now ? now : 1;
+                shown |= commit();
+                got = true;
+            } else if (painted && !inSyncMode(ddpMarkMs)) {
+                showAtEnd = true;
+            }
         }
-        if (got) {
-            ledMgr.show();
+        if (showAtEnd) shown |= commit();
+        // A marker that never came (lost packet, sender stopped mid-frame): don't hold forever.
+        if (hasStaged() && (uint32_t)(millis() - stageHeldSinceMs) >= HOLD_MAX_MS) shown |= commit();
+        // No staging buffer (heap too tight): packets were painted straight onto the strips.
+        if (got && stage.empty()) { ledMgr.show(); shown = true; }
+        if (got || shown) {
             if ((int32_t)(millis() - gRealtimeUntilMs) >= 0) DiagLog::note("stream on");
             gRealtimeUntilMs = millis() + (uint32_t)gSettings.rtTimeoutSec * 1000u;
             noteActivity();

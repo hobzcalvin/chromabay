@@ -107,10 +107,10 @@ function artnetDmx(universe, data) {
   Buffer.from(data).copy(b, 18);
   return b.toString('hex');
 }
-/** DDP push: flags V1|PUSH, type RGB 8-bit, id 1 (default output), byte offset and length BE. */
-function ddpPush(byteOffset, data) {
+/** DDP data: flags V1 (|PUSH unless push is false), type RGB 8-bit, id 1 (default output), byte offset and length BE. */
+function ddpPush(byteOffset, data, push = true) {
   const b = Buffer.alloc(10 + data.length);
-  b[0] = 0x41; b[2] = 0x0b; b[3] = 1;
+  b[0] = push ? 0x41 : 0x40; b[2] = 0x0b; b[3] = 1;
   b.writeUInt32BE(byteOffset, 4); b.writeUInt16BE(data.length, 8);
   Buffer.from(data).copy(b, 10);
   return b.toString('hex');
@@ -662,7 +662,7 @@ export const scenarios = [
 
   {
     name: 'stream',
-    what: 'over Wi-Fi (esp32sim\'s virtual AP), Art-Net and DDP frames reach a dithered strip as raw values scaled by global brightness, then the pattern resumes after the stream timeout (bug 1, streaming half)',
+    what: 'over Wi-Fi (esp32sim\'s virtual AP), Art-Net and DDP frames reach a dithered strip as raw values scaled by global brightness, a DDP frame split over two packets shows only once its PUSH arrives (never half old, half new), then the pattern resumes after the stream timeout (bug 1, streaming half)',
     async run() {
       const h = await handles(S3);
       const BRI = 128;
@@ -677,7 +677,14 @@ export const scenarios = [
       const T_ART = 11.0, T_DDP = 12.0, DDP_AT = 4;
       sc.at(T_ART, `udp 6454 ${artnetDmx(0, art.flat())}`);
       sc.at(T_DDP, `udp 4048 ${ddpPush(DDP_AT * 3, ddp.flat())}`);
-      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 15.5,
+      // One frame in two packets, 0.4 s apart: the first without PUSH must wait for the second.
+      // The sender set PUSH at T_DDP, so it is in sync mode; the device holds an unfinished
+      // frame up to 0.5 s.
+      const T_SPLIT = 12.6, T_PUSH = 13.0;
+      const splitA = [[255, 0, 0], [255, 0, 0], [255, 0, 0]], splitB = [[0, 0, 255], [0, 0, 255], [0, 0, 255]];
+      sc.at(T_SPLIT, `udp 4048 ${ddpPush(0, splitA.flat(), false)}`);
+      sc.at(T_PUSH, `udp 4048 ${ddpPush(3 * 3, splitB.flat())}`);
+      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 16.6,
                                  extra: ['--wifi', `ssid=${WIFI_SSID},psk=${WIFI_PASS}`] });
       checkHealthy(run, { expectedResets: 1 });
       for (const l of ['[WiFi] connected: 10.0.2.15', 'Transport: WiFi/TCP', '[RtStream] started proto=5']) {
@@ -688,11 +695,16 @@ export const scenarios = [
       const wire = (c) => onWire(scaledRgb(c, BRI));
       checkRing(run, ringMean(run, T_ART + 0.2, T_ART + 0.8, 'Art-Net'), art.map(wire), 1, 'Art-Net frame (raw x brightness, no gamma)', T_ART + 0.2, T_ART + 0.8);
       const afterDdp = art.map((c, i) => (i >= DDP_AT && i < DDP_AT + ddp.length ? ddp[i - DDP_AT] : c));
-      checkRing(run, ringMean(run, T_DDP + 0.2, T_DDP + 0.8, 'DDP'), afterDdp.map(wire), 1, `DDP frame at pixel ${DDP_AT}`, T_DDP + 0.2, T_DDP + 0.8);
+      checkRing(run, ringMean(run, T_DDP + 0.2, T_DDP + 0.55, 'DDP'), afterDdp.map(wire), 1, `DDP frame at pixel ${DDP_AT}`, T_DDP + 0.2, T_DDP + 0.55);
+      checkRing(run, ringMean(run, T_SPLIT + 0.05, T_SPLIT + 0.35, 'half a DDP frame'), afterDdp.map(wire), 1,
+                'the first packet of a split DDP frame stays hidden until its PUSH', T_SPLIT + 0.05, T_SPLIT + 0.35);
+      const afterSplit = afterDdp.map((c, i) => (i < 3 ? splitA[i] : i < 6 ? splitB[i - 3] : c));
+      checkRing(run, ringMean(run, T_PUSH + 0.2, T_PUSH + 0.8, 'the whole DDP frame'), afterSplit.map(wire), 1,
+                'both packets of the split frame show together at PUSH', T_PUSH + 0.2, T_PUSH + 0.8);
       // Before the stream, and rtto = 2 s after its last packet, the boot pattern plays.
       const pattern = await expectedRing(shown, BRI);
       checkRing(run, ringMean(run, T_ART - 1.0, T_ART - 0.2, 'before the stream'), pattern, 1.5, 'the boot pattern before streaming', T_ART - 1.0, T_ART - 0.2);
-      checkRing(run, ringMean(run, T_DDP + 2.6, T_DDP + 3.2, 'after the stream timeout'), pattern, 1.5, 'the pattern is back 2 s after the stream stops', T_DDP + 2.6, T_DDP + 3.2);
+      checkRing(run, ringMean(run, T_PUSH + 2.6, T_PUSH + 3.2, 'after the stream timeout'), pattern, 1.5, 'the pattern is back 2 s after the stream stops', T_PUSH + 2.6, T_PUSH + 3.2);
     },
   },
 
