@@ -290,7 +290,54 @@ too small, and direct painting if the heap can't spare that either). Commit happ
 
 ## Not built yet
 
-- **Frame timing**: show each DDP frame at `timecode + fixed delay` to smooth WiFi jitter, if
-  groups look jittery.
-- **ESP-NOW** would skip the AP hop, but needs everyone on the AP's channel and phones can't see
-  it.
+Ideas, not planned. Build them only if real groups show the need.
+
+### Frame timing (show each frame at a fixed delay)
+
+**Problem.** A follower shows a frame the moment it arrives. WiFi delivers unevenly (one frame
+5 ms after the leader renders it, the next 40 ms), so motion can stutter. The leader shows its
+own LEDs at once, so followers also trail it by that same varying amount.
+
+**Idea.** The leader stamps each frame with a show time a fixed delay ahead (say 50 ms), and
+everyone, the leader included, holds the frame until then. Needs:
+
+- **A shared clock.** Beacons could carry the leader's time, and followers keep an offset,
+  NTP-style, taking the lowest-delay samples.
+- **The stamp.** DDP has a timecode field (the T flag plus 4 bytes), so the stream format stays
+  standard. Art-Net and sACN have none, but Play together uses DDP.
+- **A buffer** of one or two frames per device. These could share the renderer's lane buffers,
+  as stream staging does.
+
+**Cost.** The whole group lags by the delay, slightly noticeable on sound-reactive patterns.
+Frames that arrive after their show time are shown at once (or dropped).
+
+**When.** Only if groups look choppy or out of step on real routers.
+
+### ESP-NOW
+
+**What.** Espressif's peer-to-peer frames: ESP32s send straight to each other, no router hop.
+A few milliseconds of latency, no competing with the router's other traffic, and **no WiFi
+network needed at all**, which suits outdoor and event installations.
+
+**Limits.**
+
+- **Packet size.** ESP-NOW v1 (our Arduino core 2.x / IDF 4.4) carries 250 bytes, about 80 RGB
+  pixels, so a 300-LED follower is 4 packets a frame. ESP-NOW v2 (IDF 5.4+) carries about 1470
+  bytes. Big groups would hit the send budget sooner.
+- **One channel.** Every device must be on the same WiFi channel. When joined to a router that's
+  the router's channel; without one, the group picks a fixed channel.
+- **Phones can't speak it.** The phone still controls the leader over BLE or WiFi.
+- No delivery guarantee or ordering beyond per-packet ACKs; frame markers (like DDP PUSH) still
+  needed.
+
+**The interesting version.** Play together on Bluetooth boots: the phone controls the leader
+over BLE, and the leader streams to followers over ESP-NOW, no router anywhere. That needs BLE
+and the WiFi radio (ESP-NOW only, no station) running in the same boot, which the firmware
+doesn't do today (`gWifiMode` picks one). BLE + ESP-NOW coexistence is supported by ESP-IDF, but
+costs heap and some radio time.
+
+## Waiting on an App Store release
+
+- The iOS Bonjour plugin (`ios/App/App/AppDelegate.swift`) now passes the TXT fields `id`,
+  `grp`, `role` and `lead`. Only the nearby list's *Leading “Home”* line uses them, and the app
+  works without them. Not yet compiled; it ships with the next native release.
