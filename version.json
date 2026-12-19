@@ -1,7 +1,7 @@
 {
-  "version": "1.2.413",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.413.zip",
-  "buildDate": "2026-12-19T06:38:28Z",
-  "commitHash": "496cf70b7a6aea33a9058c9f2a0a1eb02ef788b0",
-  "commitMessage": "Found devices: Bluetooth/WiFi icon before the name instead of a badge; Connect on the same row"
+  "version": "1.2.414",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.414.zip",
+  "buildDate": "2026-12-19T06:39:56Z",
+  "commitHash": "4092c58ec6157cbc34983f928681b29649f5370d",
+  "commitMessage": "iOS WiFi discovery: browse with NWBrowser so a pending/denied Local Network permission recovers instead of failing with -72000"
 }
