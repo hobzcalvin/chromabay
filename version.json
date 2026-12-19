@@ -1,7 +1,7 @@
 {
-  "version": "1.2.440",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.440.zip",
-  "buildDate": "2026-12-19T23:13:06Z",
-  "commitHash": "b7fa030dd43487c658b33b4f693ce29142555945",
-  "commitMessage": "Keep bottom nav behind the on-screen keyboard"
+  "version": "1.2.441",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.441.zip",
+  "buildDate": "2026-12-19T23:14:36Z",
+  "commitHash": "a954dcdbf2d08337990fdfa6d07b42fa8488faf1",
+  "commitMessage": "Firmware: loop task stack 8 → 12 KB"
 }
