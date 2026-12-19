@@ -3,7 +3,7 @@
   import { tick, onMount, onDestroy } from 'svelte';
   import { SvelteFlow, Controls, Background, BaseEdge, MarkerType, Position, type Node, type Edge, type Connection, useSvelteFlow, useViewport, getOutgoers } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/style.css';
-  import { flowNodes, flowEdges, nextNodeId, LANES, NODE_TYPES, createNodeFromType, getNodeDefinition, isValidConnectionWithBuffers, initializeDefaultPattern, loadSerializedPattern, isDirty, forceSyncCurrentPattern, nodeParameters } from '$lib/flowStore';
+  import { flowNodes, flowEdges, nextNodeId, LANES, NODE_TYPES, createNodeFromType, getNodeDefinition, isValidConnectionWithBuffers, findFreeLaneY, applyScriptInteractive, initializeDefaultPattern, loadSerializedPattern, isDirty, forceSyncCurrentPattern, nodeParameters } from '$lib/flowStore';
   import { liveNodeTypes } from '$lib/patternAudio';
   import PatternNode from '$lib/PatternNode.svelte';
   import LaneBackground from '$lib/components/LaneBackground.svelte';
@@ -357,8 +357,8 @@
       // Snap X coordinate to the nearest lane
       const nodeX = snapToLane(viewportCenterX);
       
-      // Use viewport center Y with slight random offset to avoid overlap
-      const nodeY = viewportCenterY + (Math.random() * 100 - 50); // ±50px random offset
+      // Nearest free spot in that lane: not on top of a node, nor on an edge (looks wired in)
+      const nodeY = findFreeLaneY($flowNodes, $flowEdges, nodeX, viewportCenterY - 25);
       
       // Create node using shared helper
       // A new node starts from its preset where it has one (nodePresets.ts).
@@ -366,6 +366,7 @@
       
       // Add new node to the store
       flowNodes.update(nodes => [...nodes, newNode]);
+      applyScriptInteractive(newId); // a Code node's params start on the Interact page
       
       return id + 1; // Increment for next node
     });

@@ -6,7 +6,7 @@
 // math for that sample. Along the way the lowering folds constants, shares repeated
 // subexpressions, and moves any pixel-block work that is the same for every pixel into the
 // `prep` section, which runs once per frame instead of once per pixel.
-import type { Expr, Stmt, Top, Span, Diagnostic } from './parser';
+import type { Expr, Stmt, Top, Span, Diagnostic, ParamEdit } from './parser';
 import { VReg, C, R, isConst, fold, OPS, type Operand, type Instr, type Level, type SectionName } from './ir';
 import { BUILTINS, builtinDoc, signature, type BuiltinDoc } from './builtins';
 
@@ -69,6 +69,10 @@ export interface ScriptParam {
   lo?: number;
   hi?: number;
   options?: string[];
+  /** On the Interact page (the default); `private` in the code turns it off. */
+  interactive: boolean;
+  /** Where its default / modifiers sit in the source (for rewriting it from the app). */
+  edit: ParamEdit;
   span: Span;
 }
 
@@ -409,7 +413,7 @@ class Lowerer {
           if (cSlot >= 4) this.err('Up to 4 color params', t.nameSpan);
           let hex = t.def.hex;
           if (hex.length === 4) hex = '#' + hex.slice(1).split('').map((c) => c + c).join('');
-          p = { name: t.name, label, kind: 'color', slot: `c${++cSlot}`, stored: hex.toLowerCase(), span: t.nameSpan };
+          p = { name: t.name, label, kind: 'color', slot: `c${++cSlot}`, stored: hex.toLowerCase(), interactive: !t.private, edit: t.edit, span: t.nameSpan };
           this.paramRegs.set(p.slot, [new VReg(3, 1, 'param')]);
         } else {
           if (pSlot >= 8) this.err('Up to 8 number, toggle and choice params (and 4 colors)', t.nameSpan);
@@ -421,11 +425,14 @@ class Lowerer {
             if (!(hi > lo)) this.err('The range must go from low to high, like in 0..10', t);
             if (value < lo || value > hi) this.warn(`The default ${value} is outside ${lo}..${hi}`, t);
             const stored = Math.max(0, Math.min(1, (value - lo) / (hi - lo)));
-            p = { name: t.name, label, kind: 'slider', slot, stored: Math.round(stored * 1e6) / 1e6, lo, hi, span: t.nameSpan };
+            p = { name: t.name, label, kind: 'slider', slot, stored: Math.round(stored * 1e6) / 1e6, lo, hi, interactive: !t.private, edit: t.edit, span: t.nameSpan };
           } else if (t.def.kind === 'toggle') {
-            p = { name: t.name, label, kind: 'toggle', slot, stored: t.def.value ? 1 : 0, span: t.nameSpan };
+            p = { name: t.name, label, kind: 'toggle', slot, stored: t.def.value ? 1 : 0, interactive: !t.private, edit: t.edit, span: t.nameSpan };
           } else {
-            p = { name: t.name, label, kind: 'choice', slot, stored: 0, options: t.def.options, span: t.nameSpan };
+            const d = t.def;
+            let k = d.value === undefined ? 0 : d.options.indexOf(d.value);
+            if (k < 0) { this.diagnostics.push({ ...d.valueSpan!, severity: 'error', message: `"${d.value}" isn't one of the choices: ${d.options.map((o) => JSON.stringify(o)).join(', ')}` }); k = 0; }
+            p = { name: t.name, label, kind: 'choice', slot, stored: k, options: d.options, interactive: !t.private, edit: t.edit, span: t.nameSpan };
           }
           this.paramRegs.set(slot, [new VReg(1, 1, 'param')]);
         }
@@ -1207,7 +1214,9 @@ class Lowerer {
         return this.mapv(v, (o) => o1('clamp', o, N(1), N(2)));
       }
       case 'mix': {
-        const [a, b] = this.compat(vals[0], vals[1], 'mix', span);
+        // Textures mix as their color at this pixel: mix(in1, in2, x).
+        const col = (v: Val, i: number): Val => (v.t === 'tex' ? { t: 'color', v: this.toColor(v, at(i)) } : v);
+        const [a, b] = this.compat(col(vals[0], 0), col(vals[1], 1), 'mix', span);
         const amt = vals[2];
         if (amt.t === 'num') return this.zip(a, b, (p, q) => o1('mix', p, q, amt.v));
         return this.mixVec(a, b, this.scalarish(amt, at(2)), span);

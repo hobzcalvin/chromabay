@@ -21,6 +21,7 @@ import { interactiveParameters, setParameterInteractive } from './stores/interac
 import { modulators, setModulator, modulatorSeedFor } from './stores/modulatorStore';
 import { get } from 'svelte/store';
 import { isDualInputType } from './operatorArity';
+import { SCRIPT_TYPE, scriptParams } from './script/nodeParams';
 
 /**
  * Compact representation of a node in the serialized pattern
@@ -923,7 +924,11 @@ export function deserializePattern(
     
     // Restore interactive parameters (global load only; previews must not touch
     // the shared interactiveParameters store).
-    if (sNode.x && applyInteractiveParameters) {
+    // A Code node with its source: the code says which params are interactive (`private` or not).
+    const scriptSrc = sNode.t === SCRIPT_TYPE ? currentParamsForNode.get('src') : undefined;
+    if (typeof scriptSrc === 'string' && applyInteractiveParameters) {
+      for (const sp of scriptParams(scriptSrc)) if (sp.interactive) setParameterInteractive(nodeId, sp.slot, true);
+    } else if (sNode.x && applyInteractiveParameters) {
       for (const paramName in sNode.x) {
         setParameterInteractive(nodeId, paramName, true);
       }

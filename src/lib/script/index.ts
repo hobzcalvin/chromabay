@@ -8,6 +8,8 @@ export type { Diagnostic } from './parser';
 export type { ScriptParam, SymbolInfo } from './lower';
 export type { CodeStats } from './codegen';
 export { FLAG } from './lower';
+export { codeFlags } from './codeHeader';
+import { codeFlags } from './codeHeader';
 
 export interface CompileResult {
   ok: boolean;
@@ -61,13 +63,5 @@ function compileUncached(src: string): CompileResult {
   }
 }
 
-/** Flags of compiled code (FLAG.*) without decoding the whole program: byte 2 of the header. */
-export function codeFlags(code: string | undefined | null): number {
-  if (!code || code.length < 4) return 0;
-  try {
-    const head = atob(code.slice(0, 4));
-    return head.charCodeAt(0) === 0xc5 ? head.charCodeAt(2) : 0;
-  } catch { return 0; }
-}
 export const codeUsesAudio = (code: string | undefined | null) => (codeFlags(code) & FLAG.AUDIO) !== 0;
 export const codeUsesMotion = (code: string | undefined | null) => (codeFlags(code) & FLAG.MOTION) !== 0;

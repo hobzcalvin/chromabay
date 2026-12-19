@@ -11,14 +11,13 @@
   import { basicSetup } from 'codemirror';
   import { indentWithTab } from '@codemirror/commands';
   import { startCompletion } from '@codemirror/autocomplete';
-  import { nodeParameters, setNodeParameter, flowNodes, flowEdges, nodeOutputs } from '$lib/flowStore';
+  import { nodeParameters, setNodeParameter, dropUnreadInputEdges, applyScriptInteractive, flowNodes, flowEdges, nodeOutputs } from '$lib/flowStore';
   import { renderConfig } from '$lib/renderConfig';
   import { getModulator, clearModulator } from '$lib/stores/modulatorStore';
-  import { getParameterInteractive, setParameterInteractive } from '$lib/stores/interactiveStore';
   import { compileScript, type CompileResult, type ScriptParam } from '$lib/script/index';
   import { BUILTINS, CATEGORIES, signature, type BuiltinDoc } from '$lib/script/builtins';
   import { EXAMPLES, STARTER } from '$lib/script/examples';
-  import { remapSlotValues, displaySlotValue } from '$lib/script/nodeParams';
+  import { remapSlotValues, displaySlotValue, scriptNodeValues, scriptParams, rewriteParamDefault, rewriteParamInteractive, formatSliderValue } from '$lib/script/nodeParams';
   import { disassemble, fromBase64 } from '$lib/script/codegen';
   import { chromaExtensions, chromaTheme, callAt, callHintHtml, docAt } from '$lib/script/editorSupport';
   import { ledToScreen } from '$lib/ledDisplay';
@@ -27,7 +26,18 @@
 
   // ── Source & compile ──────────────────────────────────────────────────────
   const nodeMap = () => get(nodeParameters).get(nodeId);
-  const appliedSrc = String(nodeMap()?.get('src') ?? '');
+  // The code is the node's state: open it with the node's current values written in as the
+  // params' defaults (normally already so; the popup and Interact page keep them in step).
+  const appliedSrc = (() => {
+    const nodeSrc = String(nodeMap()?.get('src') ?? '');
+    let baked = nodeSrc;
+    for (const p of scriptParams(nodeSrc)) {
+      const v = nodeMap()?.get(p.slot);
+      if (v !== undefined) baked = rewriteParamDefault(baked, p.slot, v);
+    }
+    if (baked !== nodeSrc) setNodeParameter(nodeId, 'src', baked);
+    return baked;
+  })();
   const fromDevice = !appliedSrc && !!nodeMap()?.get('code');
   let src = $state(appliedSrc || (fromDevice ? '// This program came from a device, which keeps only the compiled code.\n// Write a new one (or pick an example) to replace it.\n' : STARTER));
   let result: CompileResult = $derived(compileScript(src));
@@ -39,18 +49,10 @@
   let errors = $derived(result.diagnostics.filter((d) => d.severity === 'error'));
   let warnings = $derived(result.diagnostics.filter((d) => d.severity !== 'error'));
 
-  // Slot values for the program being edited: the node's own, carried over by param name.
-  let trial: Record<string, any> = $state({});
-  let trialFor = '';
-  $effect(() => {
-    if (!good || goodSrc === trialFor) return;
-    const prevFor = trialFor;
-    const prev = { ...trial };
-    trial = trialFor
-      ? remapSlotValues(prevFor, goodSrc, (slot) => prev[slot])
-      : remapSlotValues(appliedSrc, goodSrc, (slot) => nodeMap()?.get(slot));
-    trialFor = goodSrc;
-  });
+  // Slot values the preview runs with: the defaults written in the program.
+  let trial: Record<string, any> = $derived(goodSrc ? remapSlotValues('', goodSrc, () => undefined) : {});
+  // The param controls work on the code itself (only while it compiles).
+  let controlParams = $derived(result.ok ? result.params : (good?.params ?? []));
 
   // ── CodeMirror ────────────────────────────────────────────────────────────
   let host: HTMLDivElement;
@@ -111,6 +113,20 @@
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: 0 } });
     view.focus();
   }
+  /** Replace the document with `text`, as the smallest edit (keeps the cursor and scroll). */
+  function patchDoc(text: string) {
+    if (!view) { src = text; return; }
+    const cur = view.state.doc.toString();
+    if (cur === text) return;
+    let a = 0;
+    while (a < cur.length && a < text.length && cur[a] === text[a]) a++;
+    let b = 0;
+    while (b < cur.length - a && b < text.length - a && cur[cur.length - 1 - b] === text[text.length - 1 - b]) b++;
+    view.dispatch({ changes: { from: a, to: cur.length - b, insert: text.slice(a, text.length - b) } });
+  }
+  const setDefault = (slot: string, v: any) => { if (result.ok) patchDoc(rewriteParamDefault(src, slot, v)); };
+  const toggleInteractive = (p: ScriptParam) => { if (result.ok) patchDoc(rewriteParamInteractive(src, p.slot, !p.interactive)); };
+
   function insert(text: string) {
     if (!view) return;
     const r = view.state.selection.main;
@@ -129,19 +145,18 @@
     if (!result.ok) { if (errors[0]) goTo(errors[0].from); return; }
     const before = new Map(compileScript(appliedSrc).params.map((p) => [p.slot, p]));
     const after = new Map(result.params.map((p) => [p.slot, p]));
-    // The values tried in the editor (carried over from the node by param name).
-    const slots = trialFor === src ? trial : remapSlotValues(appliedSrc, src, (slot) => nodeMap()?.get(slot));
-    const values: Record<string, any> = { src, code: result.code, ...slots };
-    for (const [k, v] of Object.entries(values)) setNodeParameter(nodeId, k, v);
-    // Automation / Interact on a slot follows the param's name: if the slot now holds a
-    // different param (or none), drop it rather than drive the wrong control.
+    // The program's defaults are the node's values (src first, so the slots then match it).
+    for (const [k, v] of Object.entries(scriptNodeValues(src))) setNodeParameter(nodeId, k, v);
+    dropUnreadInputEdges(nodeId); // inputs the new code no longer reads disappear
+    // Automation on a slot follows the param's name: if the slot now holds a different param
+    // (or none), drop it rather than drive the wrong control.
     for (let i = 1; i <= 12; i++) {
       const slot = i <= 8 ? `p${i}` : `c${i - 8}`;
       const a = before.get(slot), b = after.get(slot);
       if (a && b && a.name === b.name && a.kind === b.kind) continue;
       if (getModulator(nodeId, slot)) clearModulator(nodeId, slot);
-      if (getParameterInteractive(nodeId, slot)) setParameterInteractive(nodeId, slot, false);
     }
+    applyScriptInteractive(nodeId); // Interact page: every param not marked `private`
     onClose();
   }
   function close() {
@@ -301,26 +316,28 @@
             {#if !result.ok && good}<span class="muted">showing the last version that compiled</span>{/if}
           </div>
         </div>
-        {#if good && good.params.length}
-          <div class="ce-controls">
-            {#each good.params as p (p.slot)}
-              <label class="ce-control">
+        {#if controlParams.length}
+          <div class="ce-controls" class:ce-stale={!result.ok}>
+            {#each controlParams as p (p.slot)}
+              <div class="ce-control">
+                <button class="ce-hand" class:on={p.interactive} disabled={!result.ok} onclick={() => toggleInteractive(p)}
+                  title={p.interactive ? 'On the Interact page. Tap to mark it private' : 'Private: not on the Interact page. Tap to show it there'}>✋</button>
                 <span class="ce-control-name" title={`${p.name} (${kindLabel(p)})`}>{p.label}</span>
                 {#if p.kind === 'slider'}
-                  <input type="range" min="0" max="1" step="0.001" value={Number(trial[p.slot] ?? p.stored)}
-                    oninput={(e) => (trial[p.slot] = parseFloat(e.currentTarget.value))} />
-                  <span class="ce-control-val">{displaySlotValue({ scaled: { lo: p.lo!, hi: p.hi! } }, Number(trial[p.slot] ?? p.stored)).toFixed(2)}</span>
+                  <input type="range" min="0" max="1" step="0.001" value={Number(p.stored)} disabled={!result.ok}
+                    oninput={(e) => setDefault(p.slot, parseFloat(e.currentTarget.value))} />
+                  <span class="ce-control-val">{formatSliderValue(displaySlotValue({ scaled: { lo: p.lo!, hi: p.hi! } }, Number(p.stored)), p.lo!, p.hi!)}</span>
                 {:else if p.kind === 'toggle'}
-                  <input type="checkbox" checked={Number(trial[p.slot] ?? p.stored) !== 0}
-                    onchange={(e) => (trial[p.slot] = e.currentTarget.checked ? 1 : 0)} />
+                  <input type="checkbox" checked={Number(p.stored) !== 0} disabled={!result.ok}
+                    onchange={(e) => setDefault(p.slot, e.currentTarget.checked ? 1 : 0)} />
                 {:else if p.kind === 'choice'}
-                  <select value={String(trial[p.slot] ?? 0)} onchange={(e) => (trial[p.slot] = parseInt(e.currentTarget.value, 10))}>
+                  <select value={String(p.stored)} disabled={!result.ok} onchange={(e) => setDefault(p.slot, parseInt(e.currentTarget.value, 10))}>
                     {#each p.options ?? [] as o, i}<option value={String(i)}>{o}</option>{/each}
                   </select>
                 {:else}
-                  <input type="color" value={String(trial[p.slot] ?? p.stored)} oninput={(e) => (trial[p.slot] = e.currentTarget.value)} />
+                  <input type="color" value={String(p.stored)} disabled={!result.ok} oninput={(e) => setDefault(p.slot, e.currentTarget.value)} />
                 {/if}
-              </label>
+              </div>
             {/each}
           </div>
         {/if}
@@ -431,10 +448,13 @@
   .ce-preview-info .warn { color: #ffd27a; }
   .ce-preview-info .err { color: #ff8b8b; }
   .ce-controls { flex: 1 1 220px; max-height: clamp(90px, 24vh, 240px); overflow: auto; display: flex; flex-direction: column; gap: 4px; }
-  .ce-control { display: grid; grid-template-columns: minmax(60px, 34%) 1fr auto; align-items: center; gap: 6px; font-size: 12px; }
+  .ce-control { display: grid; grid-template-columns: auto minmax(60px, 30%) 1fr auto; align-items: center; gap: 6px; font-size: 12px; }
+  .ce-hand { background: none; border: 1px solid #2a3140; border-radius: 4px; padding: 0 3px; font-size: 12px; line-height: 18px; opacity: 0.35; filter: grayscale(1); cursor: pointer; }
+  .ce-hand.on { opacity: 1; filter: none; border-color: #3b82f6; }
+  .ce-stale { opacity: 0.6; }
   .ce-control-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b8c1cd; }
   .ce-control-val { font-family: ui-monospace, monospace; color: #8b95a5; min-width: 3.5em; text-align: right; }
-  .ce-control select, .ce-control input[type='color'] { grid-column: 2 / 4; }
+  .ce-control select, .ce-control input[type='color'] { grid-column: 3 / 5; }
   .ce-editor { flex: 1; min-height: 120px; overflow: hidden; }
   .ce-editor :global(.cm-editor) { height: 100%; }
   .ce-editor :global(.cm-editor.cm-focused) { outline: none; }
@@ -470,9 +490,9 @@
     .ce-preview { flex: 0 0 42%; min-width: 0; }
     .ce-preview canvas { height: 15vh; }
     .ce-controls { flex: 1 1 auto; min-width: 0; max-height: calc(15vh + 22px); }
-    .ce-control { grid-template-columns: 1fr auto; }
-    .ce-control input[type='range'] { grid-column: 1 / 3; grid-row: 2; }
-    .ce-control select, .ce-control input[type='color'] { grid-column: 1 / 3; }
+    .ce-control { grid-template-columns: auto 1fr auto; }
+    .ce-control input[type='range'] { grid-column: 1 / 4; grid-row: 2; }
+    .ce-control select, .ce-control input[type='color'] { grid-column: 1 / 4; }
     .ce-preview-info span:nth-child(3) { display: none; }
     .ce-editor :global(.cm-editor) { font-size: 13px; }
   }

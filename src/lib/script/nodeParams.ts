@@ -35,7 +35,7 @@ export function slotParameter(p: ScriptParam): SlotParameter {
     case 'toggle':
       return { label: p.label, name: p.slot, type: 'boolean', default: p.stored, min: 0, max: 1 };
     case 'choice':
-      return { label: p.label, name: p.slot, type: 'select', default: 0,
+      return { label: p.label, name: p.slot, type: 'select', default: p.stored,
         options: (p.options ?? []).map((o, i) => ({ value: String(i), label: o })) };
     case 'color':
     default:
@@ -107,3 +107,77 @@ export function stripAppOnlyParams<P extends { nodes?: any[] }>(pattern: P): P {
     }),
   };
 }
+
+// ── The code is the state ───────────────────────────────────────────────────────────────────
+// A param's default in the source IS its value: moving a slider (node popup, Interact page)
+// rewrites the number in the code, and the Interact hand toggles `private`. These rewrite only
+// the one span they own, and leave the text alone when it already says the same thing.
+
+/** A slider's real value as source text, precise enough for its range and free of float noise. */
+export function formatSliderValue(real: number, lo: number, hi: number): string {
+  const span = Math.abs(hi - lo) || 1;
+  const decimals = Math.max(0, Math.min(6, Math.ceil(3 - Math.log10(span))));
+  const v = Number(real.toFixed(decimals));
+  return String(Object.is(v, -0) ? 0 : v);
+}
+
+const splice = (src: string, from: number, to: number, text: string) => src.slice(0, from) + text + src.slice(to);
+
+/** `src` with the default of the param in `slot` set to the stored node value `stored`. */
+export function rewriteParamDefault(src: string, slot: string, stored: any): string {
+  const p = scriptParams(src).find((q) => q.slot === slot);
+  if (!p) return src;
+  const at = p.edit.value;
+  const cur = at ? src.slice(at.from, at.to) : null;
+  let text: string;
+  switch (p.kind) {
+    case 'slider': {
+      const lo = p.lo!, hi = p.hi!;
+      const v = Math.max(0, Math.min(1, Number(stored)));
+      if (!Number.isFinite(v)) return src;
+      text = formatSliderValue(lo + v * (hi - lo), lo, hi);
+      if (cur !== null && formatSliderValue(Number(cur), lo, hi) === text) return src;
+      break;
+    }
+    case 'toggle':
+      text = stored === true || Number(stored) >= 0.5 ? 'true' : 'false';
+      break;
+    case 'color': {
+      const hex = String(stored ?? '').toLowerCase();
+      if (!/^#[0-9a-f]{6}$/.test(hex) || hex === p.stored) return src;
+      text = hex;
+      break;
+    }
+    case 'choice': {
+      const n = p.options?.length ?? 0;
+      const k = Math.max(0, Math.min(n - 1, Math.round(Number(stored)) || 0));
+      if (k === p.stored) return src;
+      text = JSON.stringify(p.options![k]);
+      if (!at) return p.edit.choiceAt === undefined ? src : splice(src, p.edit.choiceAt, p.edit.choiceAt, `${text} in `);
+      break;
+    }
+    default:
+      return src;
+  }
+  if (!at || cur === text) return src;
+  return splice(src, at.from, at.to, text);
+}
+
+/** `src` with the param in `slot` on the Interact page (`on`) or marked `private`. */
+export function rewriteParamInteractive(src: string, slot: string, on: boolean): string {
+  const p = scriptParams(src).find((q) => q.slot === slot);
+  if (!p || p.interactive === on) return src;
+  if (!on) return splice(src, p.edit.end, p.edit.end, ' private');
+  const priv = p.edit.private!;
+  let from = priv.from;
+  while (from > 0 && (src[from - 1] === ' ' || src[from - 1] === '\t')) from--;
+  return splice(src, from, priv.to, '');
+}
+
+/** Slot → whether the program puts it on the Interact page. */
+export function scriptInteractiveSlots(src: string | undefined | null): Map<string, boolean> {
+  return new Map(scriptParams(src).map((p) => [p.slot, p.interactive]));
+}
+
+/** Whether a node parameter name is one of the Code node's param slots. */
+export const isScriptSlot = (name: string) => /^(p[1-8]|c[1-4])$/.test(name);

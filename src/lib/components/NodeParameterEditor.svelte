@@ -1,8 +1,8 @@
 <script lang="ts">
   import { neutralValue } from '$lib/paramNeutral';
   import { onMount, onDestroy, tick } from 'svelte';
-  import { getNodeDefinitionFor, setNodeParameter, getNodeParameter, deleteNode, nodeParameters, type Parameter } from '../flowStore';
-  import { getParameterInteractive, setParameterInteractive, MAX_INTERACTIVE_PARAMS, interactiveParameters } from '../stores/interactiveStore';
+  import { getNodeDefinitionFor, setNodeParameter, setParamInteractive, getNodeParameter, deleteNode, nodeParameters, type Parameter } from '../flowStore';
+  import { getParameterInteractive, MAX_INTERACTIVE_PARAMS, interactiveParameters } from '../stores/interactiveStore';
   import { modulators, getModulator, setModulator, clearModulator, modulatorSeedFor, SHAPES, CLOCK_SHAPES, FIRST_MOTION_SHAPE, isAudioShape, isAudioLevelShape, isBeatLockedShape, isMotionShape, periodLabel, periodSuffix, type ModulatorConfig, type ModField } from '../stores/modulatorStore';
   import { flattenSvgPath, encodedToPath, PRESETS } from '../svgFlatten';
   import ColorWheel from './ColorWheel.svelte';
@@ -330,7 +330,7 @@
     const checkbox = event.target as HTMLInputElement;
     const wantsInteractive = checkbox.checked;
 
-    const success = setParameterInteractive(node.id, param.name, wantsInteractive);
+    const success = setParamInteractive(node.id, param.name, wantsInteractive); // a Code node writes it into its code
 
     if (!success) {
       // Revert the checkbox state
@@ -395,7 +395,7 @@
     if (!getModulator(node.id, param.name)) {
       const { lo, hi } = paramRange(param);
       setModulator(node.id, param.name, { shape: 0, min: lo, max: hi, period: 5 });
-      if (getParameterInteractive(node.id, param.name)) setParameterInteractive(node.id, param.name, false); // exclusive
+      if (getParameterInteractive(node.id, param.name)) setParamInteractive(node.id, param.name, false); // exclusive
     }
     automating = param;
   }

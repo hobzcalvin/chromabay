@@ -53,6 +53,7 @@ const parser: StreamParser<LexState> = {
       state.afterDot = false;
       state.afterDecl = w === 'fn' || w === 'let' || w === 'var' || w === 'param';
       if (wasDecl) return w === 'fn' ? 'keyword' : 'definition';
+      if (w === 'private') return 'keyword'; // contextual: after a param
       if (KEYWORDS.has(w)) return w === 'true' || w === 'false' ? 'atom' : 'keyword';
       if (wasDot) return METHOD_NAMES.has(w) ? 'method' : 'property';
       const isCall = /^\s*\(/.test(stream.string.slice(stream.pos));

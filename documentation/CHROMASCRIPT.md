@@ -84,7 +84,8 @@ or a texture (sampled at this pixel).
 param speed = 0.5 in 0..2 "Speed"   // slider (range and label optional)
 param mirror = false                // toggle
 param tint = #ff8800                // color picker
-param style = choice("Waves", "Rings")   // menu; compare: style == "Rings"
+param style = "Rings" in choice("Waves", "Rings")   // menu; compare: style == "Rings"
+param seed = 7 in 0..100 private    // private: not on the Interact page
 
 var phase = 0                       // state that persists between frames
 var heat = array(count)             // one number per pixel, any display
@@ -100,10 +101,19 @@ frame { phase += dt * speed }       // once per frame
 pixel { return hsv(phase + x, 1, ring(0.5, 0.1)) }
 ```
 
-**Params become the node's controls** (in the node popover, on the Interact page with 🖐️, and
-automatable with 🔄), up to 8 sliders/toggles/menus and 4 colors. Editing the program keeps each
-control's value as long as the param keeps its name; a slider whose range changes keeps its real
-value.
+**Params become the node's controls** (sliders in the node popover, automatable with 🔄), up to
+8 sliders/toggles/menus and 4 colors. A `choice(...)` without a default starts on its first option.
+
+**The code is the state.** A param's default *is* its value: move the slider in the node popover,
+on the Interact page or in the editor's preview, and the number in the code changes with it (to
+a precision that suits the range). Params are on the **Interact page by default**; the 🖐️ button
+toggles a trailing `private` in the code, which keeps that param off it (automating a param marks
+it `private` too, since a param is either automated or interactive). The Interact page holds 6
+controls in all; a param that doesn't fit is written as `private`.
+
+**The node's inputs follow the code**: a Code node shows an input only for `in1` / `in2` if the
+program reads it, so a generator script has none; applying code that stops reading an input
+disconnects it.
 
 ### Statements and operators
 

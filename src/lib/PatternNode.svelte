@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { Handle, Position, type NodeProps } from '@xyflow/svelte';
+  import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/svelte';
   import { onMount, onDestroy } from 'svelte';
-  import { flowNodes, flowEdges, nodeOutputs, getNodeDefinition, globalStartTime, disableIndividualAnimation, type RenderContext } from '$lib/flowStore';
-  import { operatorInputCount, isDualInputType } from '$lib/operatorArity';
+  import { flowNodes, flowEdges, nodeOutputs, nodeParameters, getNodeDefinition, globalStartTime, disableIndividualAnimation, type RenderContext } from '$lib/flowStore';
+  import { isDualInputType, nodeInputHandles, handleLeft } from '$lib/operatorArity';
   import { renderConfig } from '$lib/renderConfig';
   
   let { data, id, type, ...nodeProps }: NodeProps & { type: string } = $props();
@@ -152,7 +152,10 @@
   
   const isBlendNode = isDualInputType(nodeType);
   const isOutputNode = nodeType === 'output';
-  const inputCount = operatorInputCount(nodeType);
+  // Code nodes show only the inputs their program reads; xyflow must re-measure when that changes.
+  const inputHandles = $derived(nodeInputHandles(nodeType, nodeType === 'script' ? $nodeParameters.get(id)?.get('code') : undefined));
+  const updateNodeInternals = useUpdateNodeInternals();
+  $effect(() => { inputHandles.join(','); updateNodeInternals(id); });
   
   // Debug parameter availability
   $effect(() => {
@@ -183,12 +186,9 @@
     {data.label}
   </div>
   
-  {#if inputCount === 2}
-    <Handle type="target" position={Position.Top} id="input-1" style="left: 30%" />
-    <Handle type="target" position={Position.Top} id="input-2" style="left: 70%" />
-  {:else if inputCount === 1}
-    <Handle type="target" position={Position.Top} id="input" style="left: 50%" />
-  {/if}
+  {#each inputHandles as handle, i (handle)}
+    <Handle type="target" position={Position.Top} id={handle} style="left: {handleLeft(i, inputHandles.length)}" />
+  {/each}
   
   {#if !isOutputNode}
     <Handle type="source" position={Position.Bottom} id="output" style="left: 50%" />

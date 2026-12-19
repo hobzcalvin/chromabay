@@ -34,10 +34,22 @@ export type ParamDefault =
   | { kind: 'slider'; value: number }
   | { kind: 'toggle'; value: boolean }
   | { kind: 'color'; hex: string }
-  | { kind: 'choice'; options: string[] };
+  | { kind: 'choice'; options: string[]; value?: string; valueSpan?: Span };
+
+/** Where a param declaration's parts sit in the source, so the app can rewrite them. */
+export interface ParamEdit {
+  /** The default value's text (number with its sign, true/false, #color, or a choice's "Option"). */
+  value: Span | null;
+  /** Old-style `choice(...)` with no default written: where to insert `"Option" in `. */
+  choiceAt?: number;
+  /** The `private` modifier, if present. */
+  private?: Span;
+  /** End of the declaration (where a modifier is appended). */
+  end: number;
+}
 
 export type Top =
-  | ({ k: 'param'; name: string; nameSpan: Span; def: ParamDefault; lo?: number; hi?: number; label?: string } & Span)
+  | ({ k: 'param'; name: string; nameSpan: Span; def: ParamDefault; lo?: number; hi?: number; label?: string; private: boolean; edit: ParamEdit } & Span)
   | ({ k: 'var'; name: string; nameSpan: Span; e: Expr } & Span)
   | ({ k: 'fn'; name: string; nameSpan: Span; params: { name: string; span: Span }[]; body: Stmt[]; doc?: string } & Span)
   | ({ k: 'frame'; body: Stmt[] } & Span)
@@ -258,15 +270,10 @@ export function parse(src: string): { program: Top[]; diagnostics: Diagnostic[] 
     expect('=', "'=' and a default value (param speed = 0.5)");
     let def: ParamDefault;
     const d = peek();
-    if (d.kind === 'num' || (is('-') && peek(1).kind === 'num')) {
-      let sign = 1;
-      if (is('-')) { next(); sign = -1; }
-      def = { kind: 'slider', value: sign * next().num! };
-    } else if (is('true') || is('false')) {
-      def = { kind: 'toggle', value: next().value === 'true' };
-    } else if (d.kind === 'color') {
-      def = { kind: 'color', hex: next().value };
-    } else if (is('choice')) {
+    let value: Span | null = { from: d.from, to: d.to };
+    let choiceAt: number | undefined;
+    const choiceList = (): string[] => {
+      const at = peek();
       next();
       expect('(');
       const options: string[] = [];
@@ -278,12 +285,35 @@ export function parse(src: string): { program: Top[]; diagnostics: Diagnostic[] 
         break;
       }
       expect(')', "')' or ','");
-      if (options.length < 2) fail('A choice needs at least two options', d);
-      def = { kind: 'choice', options };
+      if (options.length < 2) fail('A choice needs at least two options', at);
+      return options;
+    };
+    if (d.kind === 'num' || (is('-') && peek(1).kind === 'num')) {
+      let sign = 1;
+      if (is('-')) { next(); sign = -1; }
+      const n = next();
+      value = { from: d.from, to: n.to };
+      def = { kind: 'slider', value: sign * n.num! };
+    } else if (is('true') || is('false')) {
+      def = { kind: 'toggle', value: next().value === 'true' };
+    } else if (d.kind === 'color') {
+      def = { kind: 'color', hex: next().value };
+    } else if (is('choice')) {
+      // choice("A", "B"): defaults to the first option
+      value = null;
+      choiceAt = d.from;
+      def = { kind: 'choice', options: choiceList() };
+    } else if (d.kind === 'str') {
+      // "B" in choice("A", "B")
+      next();
+      if (!is('in') || !is('choice', peek(1))) fail('A text default picks from a choice: param style = "B" in choice("A", "B")');
+      next();
+      def = { kind: 'choice', options: choiceList(), value: d.value, valueSpan: { from: d.from, to: d.to } };
     } else {
-      return fail('A param default is a number (slider), true/false (toggle), a #color, or choice("A", "B")');
+      return fail('A param default is a number (slider), true/false (toggle), a #color, or "B" in choice("A", "B")');
     }
     let lo: number | undefined, hi: number | undefined, label: string | undefined;
+    let priv: Span | undefined;
     const num = (): number => {
       let sign = 1;
       if (is('-')) { next(); sign = -1; }
@@ -299,10 +329,19 @@ export function parse(src: string): { program: Top[]; diagnostics: Diagnostic[] 
       expect('..', "'..' (in 0..10)");
       hi = num();
     }
-    if (peek().kind === 'str') label = next().value;
+    // Trailing: an optional "Label" and an optional `private` (kept off the Interact page).
+    for (let i = 0; i < 2; i++) {
+      const m = peek();
+      if (m.kind === 'str' && label === undefined) { label = next().value; continue; }
+      if (m.kind === 'ident' && m.value === 'private' && !priv) { next(); priv = { from: m.from, to: m.to }; continue; }
+      break;
+    }
     const end = tokens[p - 1].to;
     endStmt();
-    return { k: 'param', name: name.value, nameSpan: { from: name.from, to: name.to }, def, lo, hi, label, from: t.from, to: end };
+    return {
+      k: 'param', name: name.value, nameSpan: { from: name.from, to: name.to }, def, lo, hi, label,
+      private: !!priv, edit: { value, choiceAt, private: priv, end }, from: t.from, to: end,
+    };
   }
 
   function top(): Top {

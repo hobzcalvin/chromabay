@@ -50,3 +50,63 @@ test('audio and motion marks follow what the code reads', () => {
   expect(patternUsesMotion(mk('pixel { return gray(gravX) }'))).toBe(true);
   expect(patternUsesAudio(mk('pixel { return x }'))).toBe(false);
 });
+
+test('a Code node shows only the inputs its program reads', async () => {
+  const { nodeInputHandles } = await import('../operatorArity');
+  const h = (src: string) => nodeInputHandles('script', compileScript(src).code);
+  expect(h('pixel { return hsv(x, 1, 1) }')).toEqual([]);
+  expect(h('pixel { return in1 }')).toEqual(['input-1']);
+  expect(h('pixel { return in2 }')).toEqual(['input-2']);
+  expect(h('pixel { return mix(in1, in2, x) }')).toEqual(['input-1', 'input-2']);
+  expect(nodeInputHandles('blend')).toEqual(['input-1', 'input-2']);
+  expect(nodeInputHandles('plasma')).toEqual([]);
+  expect(nodeInputHandles('blur')).toEqual(['input']);
+});
+
+test('a new node lands in free space in its lane, not on a node or an edge', async () => {
+  const { findFreeLaneY } = await import('../flowStore');
+  const n = (id: string, x: number, y: number) => ({ id, position: { x, y }, data: {} }) as any;
+  const nodes = [n('a', 25, 0), n('b', 25, 300), n('c', 175, 150)];
+  const edges = [{ id: 'e', source: 'a', target: 'b' }] as any;
+  const y = findFreeLaneY(nodes, edges, 25, 150);
+  expect(y < -74 || y > 374).toBe(true);           // off the a→b edge span
+  expect(findFreeLaneY(nodes, [], 25, 150)).toBe(150); // gap between a and b is free without the edge
+  expect(findFreeLaneY(nodes, edges, 325, 150)).toBe(150); // other lane unaffected
+});
+
+test('the code is the state: control changes rewrite the params\' defaults', async () => {
+  const { rewriteParamDefault, rewriteParamInteractive, scriptParams } = await import('../script/nodeParams');
+  const src = 'param speed = 0.5 in 0..2 "Speed"  // how fast\nparam on = true\nparam tint = #ff8800\nparam style = choice("A", "B", "C")\npixel { return x * speed }';
+  // slider: stored 0..1 → real value, tidy precision, comment untouched
+  let s = rewriteParamDefault(src, 'p1', 0.6);
+  expect(s.split('\n')[0]).toBe('param speed = 1.2 in 0..2 "Speed"  // how fast');
+  expect(rewriteParamDefault(src, 'p1', 0.25 + 1e-9)).toBe(src);  // same value: text untouched
+  expect(rewriteParamDefault(src, 'p1', 1 / 3)).toContain('param speed = 0.667 in');
+  s = rewriteParamDefault(src, 'p2', 0);
+  expect(s).toContain('param on = false');
+  s = rewriteParamDefault(src, 'c1', '#00FF00');
+  expect(s).toContain('param tint = #00ff00');
+  // choice: the old form gains a default; then it's replaced in place
+  s = rewriteParamDefault(src, 'p3', 2);
+  expect(s).toContain('param style = "C" in choice("A", "B", "C")');
+  expect(scriptParams(s).find((p) => p.slot === 'p3')!.stored).toBe(2);
+  expect(rewriteParamDefault(s, 'p3', 1)).toContain('param style = "B" in choice(');
+  // interactive by default; the hand toggles `private`
+  expect(scriptParams(src).every((p) => p.interactive)).toBe(true);
+  s = rewriteParamInteractive(src, 'p1', false);
+  expect(s.split('\n')[0]).toBe('param speed = 0.5 in 0..2 "Speed" private  // how fast');
+  expect(scriptParams(s)[0].interactive).toBe(false);
+  expect(rewriteParamInteractive(s, 'p1', true)).toBe(src);
+  expect(compileScript(s).ok).toBe(true);
+});
+
+test('choice defaults must be one of the options', () => {
+  const r = compileScript('param style = "D" in choice("A", "B")\npixel { return style }');
+  expect(r.ok).toBe(false);
+  expect(r.diagnostics[0].message).toContain('isn\'t one of the choices');
+  expect(compileScript('param style = "B" in choice("A", "B")\npixel { return style }').params[0].stored).toBe(1);
+});
+
+test('mix() mixes textures as colors', () => {
+  expect(compileScript('pixel { return mix(in1, in2, x) }').ok).toBe(true);
+});

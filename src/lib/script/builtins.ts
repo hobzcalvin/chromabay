@@ -30,7 +30,8 @@ export const CATEGORIES = [
 
 export const BUILTINS: BuiltinDoc[] = [
   // ── Language ────────────────────────────────────────────────────────────
-  { name: 'param', kind: 'keyword', category: 'Language', doc: 'Declares a control shown on the node and in Interact. The default picks the kind: a number is a slider, true/false a toggle, a #color a color picker, choice("A", "B") a menu. Sliders take an optional range and every param an optional label.', example: 'param speed = 0.5 in 0..2 "Speed"\nparam tint = #ff8800\nparam mirror = false\nparam style = choice("Waves", "Rings")' },
+  { name: 'param', kind: 'keyword', category: 'Language', doc: 'Declares a control on the node, also on the Interact page unless marked private. The default picks the kind: a number is a slider, true/false a toggle, a #color a color picker, "B" in choice("A", "B") a menu. Sliders take an optional range, every param an optional label. The default is the live value: moving the control rewrites it in the code.', example: 'param speed = 0.5 in 0..2 "Speed"\nparam tint = #ff8800\nparam mirror = false\nparam style = "Rings" in choice("Waves", "Rings")\nparam seed = 7 in 0..100 private' },
+  { name: 'private', kind: 'keyword', category: 'Language', doc: 'Written after a param: keeps it off the Interact page (it stays on the node). Without it a param is interactive. The 🖐️ button adds or removes it.', example: 'param seed = 7 in 0..100 "Seed" private' },
   { name: 'var', kind: 'keyword', category: 'Language', doc: 'A top-level variable that keeps its value from frame to frame (state). Set once when the code loads. `var name = array(n)` makes an array.', example: 'var pos = 0\nframe { pos = fract(pos + dt * 0.2) }' },
   { name: 'let', kind: 'keyword', category: 'Language', doc: 'Names a value. Inside a block it is a local variable. At the top level it is a named formula, worked out wherever it is used (so it may use x, y and other per-pixel values).', example: 'let wobble = sin(t * 2) * 0.1' },
   { name: 'fn', kind: 'keyword', category: 'Language', doc: 'Defines a function. Calls are inlined by the compiler, so functions cost nothing at run time (no recursion). A function can take and return numbers, vec2s, colors and textures.', example: 'fn ring(r, width) {\n  return 1 - smoothstep(0, width, abs(dist - r))\n}' },
@@ -42,7 +43,7 @@ export const BUILTINS: BuiltinDoc[] = [
   { name: 'return', kind: 'keyword', category: 'Language', doc: 'Gives a function its value; in pixel, sets the pixel color and finishes the pixel.' },
   { name: 'break', kind: 'keyword', category: 'Language', doc: 'Leaves the innermost loop.' },
   { name: 'continue', kind: 'keyword', category: 'Language', doc: 'Skips to the next turn of the innermost loop.' },
-  { name: 'choice', kind: 'keyword', category: 'Language', doc: 'A param with a menu of options. Its value is the option number (0, 1, …); compare it with an option name: `style == "Rings"`.', example: 'param style = choice("Waves", "Rings")\npixel { return style == "Rings" ? gray(wave(dist * 4)) : gray(wave(x)) }' },
+  { name: 'choice', kind: 'keyword', category: 'Language', doc: 'A param with a menu of options; write the default before it ("Rings" in choice(...)), or leave it out for the first. Its value is the option number (0, 1, …); compare it with an option name: `style == "Rings"`.', example: 'param style = "Rings" in choice("Waves", "Rings")\npixel { return style == "Rings" ? gray(wave(dist * 4)) : gray(wave(x)) }' },
 
   // ── Pixel ───────────────────────────────────────────────────────────────
   { name: 'x', kind: 'variable', category: 'Pixel', returns: 'num', doc: 'Pixel position across the display, 0 at the left edge to 1 at the right.' },
@@ -93,7 +94,7 @@ export const BUILTINS: BuiltinDoc[] = [
   { name: 'max', kind: 'function', category: 'Math', args: [n('a'), n('b')], returns: 'any', doc: 'The larger of a and b (per component).' },
   { name: 'mod', kind: 'function', category: 'Math', args: [n('a'), n('b')], returns: 'any', doc: 'Remainder that is never negative for a positive b (also written a % b).' },
   { name: 'clamp', kind: 'function', category: 'Math', args: [n('v'), n('lo', 0), n('hi', 1)], minArgs: 1, returns: 'any', doc: 'Keeps v between lo and hi (0 and 1 if left out).' },
-  { name: 'mix', kind: 'function', category: 'Math', args: [{ name: 'a', type: 'any' }, { name: 'b', type: 'any' }, n('amount')], returns: 'any', doc: 'Blends from a (amount 0) to b (amount 1). Works on numbers, vec2s and colors.', example: 'mix(#ff0000, #0000ff, x)' },
+  { name: 'mix', kind: 'function', category: 'Math', args: [{ name: 'a', type: 'any' }, { name: 'b', type: 'any' }, n('amount')], returns: 'any', doc: 'Blends from a (amount 0) to b (amount 1). Works on numbers, vec2s and colors; textures mix as their color at this pixel, e.g. mix(in1, in2, x).', example: 'mix(#ff0000, #0000ff, x)' },
   { name: 'map', kind: 'function', category: 'Math', args: [n('v'), n('inLo'), n('inHi'), n('outLo'), n('outHi')], returns: 'num', doc: 'Re-scales v from the range inLo..inHi to outLo..outHi (not clamped).' },
 
   // ── Shaping ─────────────────────────────────────────────────────────────

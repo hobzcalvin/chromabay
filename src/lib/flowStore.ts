@@ -1,10 +1,10 @@
 import { writable, get } from 'svelte/store';
 import type { Node, Edge, Connection } from '@xyflow/svelte';
-import { clearNodeInteractiveParameters } from './stores/interactiveStore';
-import { getModulator, modulatorSeedFor } from './stores/modulatorStore';
+import { clearNodeInteractiveParameters, setParameterInteractive } from './stores/interactiveStore';
+import { getModulator, clearModulator, modulatorSeedFor } from './stores/modulatorStore';
 import { renderConfig, type RenderConfig } from './renderConfig';
-import { operatorInputCount, isDualInputType } from './operatorArity';
-import { SCRIPT_TYPE, scriptSlotParameters } from './script/nodeParams';
+import { operatorInputCount, isDualInputType, nodeInputHandles } from './operatorArity';
+import { SCRIPT_TYPE, scriptSlotParameters, scriptParams, rewriteParamDefault, rewriteParamInteractive, isScriptSlot } from './script/nodeParams';
 import { screenScratch } from './ledDisplay';
 const nodeThumbToScreen = screenScratch();
 
@@ -119,13 +119,66 @@ export function setNodeParameter(nodeId: string, paramName: string, value: any):
     if (!params.has(nodeId)) {
       params.set(nodeId, new Map());
     }
-    params.get(nodeId)!.set(paramName, value);
+    const p = params.get(nodeId)!;
+    p.set(paramName, value);
+    // A Code node's code is its state: the param's default in the source follows the value.
+    const src = p.get('src');
+    if (typeof src === 'string' && isScriptSlot(paramName)) {
+      const next = rewriteParamDefault(src, paramName, value);
+      if (next !== src) p.set('src', next);
+    }
     return params;
   });
   
 // Auto-save: Save current pattern whenever a parameter changes
 // We use a debounced approach to avoid too many saves during rapid changes
 triggerAutoSave('parameter change');
+}
+
+/**
+ * Put a param on / take it off the Interact page. For a Code node this also writes it into the
+ * code (`private` marks a param kept off the page). Returns false if the page is full.
+ */
+export function setParamInteractive(nodeId: string, name: string, on: boolean): boolean {
+  if (!setParameterInteractive(nodeId, name, on)) return false;
+  const src = get(nodeParameters).get(nodeId)?.get('src');
+  if (typeof src === 'string' && isScriptSlot(name)) {
+    const next = rewriteParamInteractive(src, name, on);
+    if (next !== src) nodeParameters.update((params) => { params.get(nodeId)?.set('src', next); return params; });
+  }
+  return true;
+}
+
+/**
+ * A Code node's Interact flags from its code: params are on the Interact page unless marked
+ * `private`. One the page has no room for is marked `private` in the code instead, so the code
+ * keeps telling the truth.
+ */
+export function applyScriptInteractive(nodeId: string): void {
+  const src = get(nodeParameters).get(nodeId)?.get('src');
+  if (typeof src !== 'string') return;
+  const params = scriptParams(src);
+  const used = new Set(params.map((p) => p.slot));
+  for (let i = 1; i <= 12; i++) {
+    const slot = i <= 8 ? `p${i}` : `c${i - 8}`;
+    if (!used.has(slot)) setParameterInteractive(nodeId, slot, false);
+  }
+  for (const p of params) {
+    // Interactive and automated are exclusive; the code saying "interactive" wins.
+    if (p.interactive && getModulator(nodeId, p.slot)) clearModulator(nodeId, p.slot);
+    if (!setParamInteractive(nodeId, p.slot, p.interactive)) setParamInteractive(nodeId, p.slot, false);
+  }
+}
+
+/** Drop edges into a Code node's inputs that its (new) program no longer reads. */
+export function dropUnreadInputEdges(nodeId: string): void {
+  const node = get(flowNodes).find((n) => n.id === nodeId);
+  if (node?.data.type !== SCRIPT_TYPE) return;
+  const handles = nodeInputHandles(SCRIPT_TYPE, get(nodeParameters).get(nodeId)?.get('code'));
+  flowEdges.update((edges) => {
+    const kept = edges.filter((e) => e.target !== nodeId || handles.includes(e.targetHandle ?? ''));
+    return kept.length === edges.length ? edges : kept;
+  });
 }
 
 // Helper function to ensure all parameters are initialized for a node
@@ -749,6 +802,27 @@ export function getNodeDefinitionFor(nodeId: string, type: string,
   return { ...def, params: scriptSlotParameters(src) as Parameter[] };
 }
 
+/**
+ * A y for a new node in the lane at `laneX`, as near `wantY` as possible, that neither overlaps a
+ * node in that lane nor sits on a same-lane edge (a node dropped onto an edge looks wired in).
+ */
+export function findFreeLaneY(nodes: Node[], edges: Edge[], laneX: number, wantY: number, nodeH = 50, gap = 24): number {
+  const inLane = (n: Node) => Math.abs(n.position.x - laneX) < 75;
+  const blocked: [number, number][] = nodes.filter(inLane).map((n) => [n.position.y - nodeH - gap, n.position.y + nodeH + gap]);
+  for (const e of edges) {
+    const a = nodes.find((n) => n.id === e.source), b = nodes.find((n) => n.id === e.target);
+    if (!a || !b || !inLane(a) || !inLane(b)) continue;
+    const lo = Math.min(a.position.y, b.position.y), hi = Math.max(a.position.y, b.position.y);
+    blocked.push([lo - nodeH - gap, hi + nodeH + gap]);
+  }
+  const free = (y: number) => blocked.every(([lo, hi]) => y <= lo || y >= hi);
+  for (let d = 0; d < 4000; d += 10) {
+    if (free(wantY + d)) return wantY + d;
+    if (free(wantY - d)) return wantY - d;
+  }
+  return Math.max(wantY, ...blocked.map(([, hi]) => hi));
+}
+
 // Define the 3 vertical lanes for node snapping
 const LANES = {
   LEFT: 25,
@@ -816,6 +890,10 @@ export function isValidConnectionWithBuffers(connection: Edge | Connection, node
   // Generators (arity 0) have no input — nothing can feed them. (They render no input handle
   // now, so this mainly guards programmatic/legacy edges.)
   if (operatorInputCount(target.data.type as string) === 0) return false;
+
+  // A Code node only offers the inputs its program reads.
+  if (target.data.type === SCRIPT_TYPE &&
+      !nodeInputHandles(SCRIPT_TYPE, get(nodeParameters).get(target.id)?.get('code')).includes(connection.targetHandle ?? '')) return false;
 
   // Check buffer constraints first
   if (!validateBufferConnection(connection, nodes, edges)) return false;
