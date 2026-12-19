@@ -42,9 +42,11 @@ export interface ParamEdit {
   value: Span | null;
   /** Old-style `choice(...)` with no default written: where to insert `"Option" in `. */
   choiceAt?: number;
-  /** The `private` modifier, if present. */
+  /** The `private` modifier in front of `param`, if present. */
   private?: Span;
-  /** End of the declaration (where a modifier is appended). */
+  /** Where the `param` keyword starts (where `private ` is inserted). */
+  start: number;
+  /** End of the declaration. */
   end: number;
 }
 
@@ -264,7 +266,7 @@ export function parse(src: string): { program: Top[]; diagnostics: Diagnostic[] 
     return { k: 'if', c, then, else: els, from: t.from, to: c.to };
   }
 
-  function paramDecl(): Top {
+  function paramDecl(priv?: Span): Top {
     const t = next();
     const name = ident('a parameter name');
     expect('=', "'=' and a default value (param speed = 0.5)");
@@ -313,7 +315,6 @@ export function parse(src: string): { program: Top[]; diagnostics: Diagnostic[] 
       return fail('A param default is a number (slider), true/false (toggle), a #color, or "B" in choice("A", "B")');
     }
     let lo: number | undefined, hi: number | undefined, label: string | undefined;
-    let priv: Span | undefined;
     const num = (): number => {
       let sign = 1;
       if (is('-')) { next(); sign = -1; }
@@ -329,24 +330,25 @@ export function parse(src: string): { program: Top[]; diagnostics: Diagnostic[] 
       expect('..', "'..' (in 0..10)");
       hi = num();
     }
-    // Trailing: an optional "Label" and an optional `private` (kept off the Interact page).
-    for (let i = 0; i < 2; i++) {
-      const m = peek();
-      if (m.kind === 'str' && label === undefined) { label = next().value; continue; }
-      if (m.kind === 'ident' && m.value === 'private' && !priv) { next(); priv = { from: m.from, to: m.to }; continue; }
-      break;
-    }
+    if (peek().kind === 'str') label = next().value;
+    const m = peek();
+    if (m.kind === 'ident' && m.value === 'private') fail('Write private in front: private param ' + name.value + ' = …');
     const end = tokens[p - 1].to;
     endStmt();
     return {
       k: 'param', name: name.value, nameSpan: { from: name.from, to: name.to }, def, lo, hi, label,
-      private: !!priv, edit: { value, choiceAt, private: priv, end }, from: t.from, to: end,
+      private: !!priv, edit: { value, choiceAt, private: priv, start: t.from, end }, from: priv?.from ?? t.from, to: end,
     };
   }
 
   function top(): Top {
     const t = peek();
     if (is('param')) return paramDecl();
+    // `private param …`: a param kept off the Interact page (`private` is only special here).
+    if (t.kind === 'ident' && t.value === 'private' && is('param', peek(1))) {
+      next();
+      return paramDecl({ from: t.from, to: t.to });
+    }
     if (is('var')) {
       next();
       const name = ident('a variable name');

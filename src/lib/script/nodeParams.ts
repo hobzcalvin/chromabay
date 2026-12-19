@@ -167,11 +167,11 @@ export function rewriteParamDefault(src: string, slot: string, stored: any): str
 export function rewriteParamInteractive(src: string, slot: string, on: boolean): string {
   const p = scriptParams(src).find((q) => q.slot === slot);
   if (!p || p.interactive === on) return src;
-  if (!on) return splice(src, p.edit.end, p.edit.end, ' private');
+  if (!on) return splice(src, p.edit.start, p.edit.start, 'private ');
   const priv = p.edit.private!;
-  let from = priv.from;
-  while (from > 0 && (src[from - 1] === ' ' || src[from - 1] === '\t')) from--;
-  return splice(src, from, priv.to, '');
+  let to = priv.to;
+  while (to < src.length && (src[to] === ' ' || src[to] === '\t')) to++;
+  return splice(src, priv.from, to, '');
 }
 
 /** Slot → whether the program puts it on the Interact page. */

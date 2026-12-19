@@ -85,7 +85,7 @@ param speed = 0.5 in 0..2 "Speed"   // slider (range and label optional)
 param mirror = false                // toggle
 param tint = #ff8800                // color picker
 param style = "Rings" in choice("Waves", "Rings")   // menu; compare: style == "Rings"
-param seed = 7 in 0..100 private    // private: not on the Interact page
+private param seed = 7 in 0..100    // private: not on the Interact page
 
 var phase = 0                       // state that persists between frames
 var heat = array(count)             // one number per pixel, any display
@@ -107,7 +107,7 @@ pixel { return hsv(phase + x, 1, ring(0.5, 0.1)) }
 **The code is the state.** A param's default *is* its value: move the slider in the node popover,
 on the Interact page or in the editor's preview, and the number in the code changes with it (to
 a precision that suits the range). Params are on the **Interact page by default**; the 🖐️ button
-toggles a trailing `private` in the code, which keeps that param off it (automating a param marks
+toggles `private` in front of the param in the code, which keeps that param off it (automating a param marks
 it `private` too, since a param is either automated or interactive). The Interact page holds 6
 controls in all; a param that doesn't fit is written as `private`.
 

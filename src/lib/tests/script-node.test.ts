@@ -94,7 +94,7 @@ test('the code is the state: control changes rewrite the params\' defaults', asy
   // interactive by default; the hand toggles `private`
   expect(scriptParams(src).every((p) => p.interactive)).toBe(true);
   s = rewriteParamInteractive(src, 'p1', false);
-  expect(s.split('\n')[0]).toBe('param speed = 0.5 in 0..2 "Speed" private  // how fast');
+  expect(s.split('\n')[0]).toBe('private param speed = 0.5 in 0..2 "Speed"  // how fast');
   expect(scriptParams(s)[0].interactive).toBe(false);
   expect(rewriteParamInteractive(s, 'p1', true)).toBe(src);
   expect(compileScript(s).ok).toBe(true);
@@ -109,4 +109,14 @@ test('choice defaults must be one of the options', () => {
 
 test('mix() mixes textures as colors', () => {
   expect(compileScript('pixel { return mix(in1, in2, x) }').ok).toBe(true);
+});
+
+test('private goes in front of param', () => {
+  const r = compileScript('private param seed = 7 in 0..100\npixel { return x * seed }');
+  expect(r.ok).toBe(true);
+  expect(r.params[0].interactive).toBe(false);
+  const bad = compileScript('param seed = 7 in 0..100 private\npixel { return x * seed }');
+  expect(bad.diagnostics[0].message).toContain('Write private in front');
+  // `private` stays an ordinary name elsewhere
+  expect(compileScript('let private = 0.5\npixel { return x * private }').ok).toBe(true);
 });
