@@ -1,4 +1,4 @@
-# Web access to Wi-Fi devices
+# Web access to WiFi devices
 
 ## Decision
 
@@ -7,7 +7,7 @@ Use Chrome's Local Network Access (LNA) permission for the deployed
 open ChromaBay's existing cleartext socket at `ws://device.local:8080` after the user chooses
 **Allow** in the browser prompt. The firmware does not need TLS or a second protocol.
 
-The devices page exposes its Wi-Fi controls when either:
+The devices page exposes its WiFi controls when either:
 
 - it is running on local HTTP development, where local sockets already work; or
 - it is running on HTTPS in Chrome/Chromium 147 or newer.

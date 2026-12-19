@@ -1,7 +1,7 @@
 # ChromaBay
 
 **Design LED light patterns on your phone or in the browser, and play them on ESP32-powered
-lights over Bluetooth or Wi-Fi.**
+lights over Bluetooth or WiFi.**
 
 ChromaBay has three parts:
 
@@ -28,11 +28,11 @@ iPhone or iPad, get it from the [App Store](https://apps.apple.com/us/app/chroma
 - **Multi-device control.** Every connected device mirrors the pattern you're editing. In
   **Cycle** mode, devices play through their own on-device libraries in sync on a shared clock,
   with a crossfade between patterns.
-- **Bluetooth LE and Wi-Fi.** Use the same protocol over either transport. Wi-Fi devices are
+- **Bluetooth LE and WiFi.** Use the same protocol over either transport. WiFi devices are
   discovered automatically (Bonjour/mDNS) on iOS.
 - **Arbitrary LED layouts.** Use strips, matrices and multiple outputs. Auto-layout can build a
   2D map of your LEDs from a camera capture.
-- **Realtime streaming.** Wi-Fi devices can take Art-Net, sACN (E1.31) and DDP from lighting
+- **Realtime streaming.** WiFi devices can take Art-Net, sACN (E1.31) and DDP from lighting
   software such as xLights.
 - **Firmware management.** Flash a blank ESP32 from the browser over USB, convert an existing
   WLED device, or update over the air (OTA images are signed with ECDSA P-256).

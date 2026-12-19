@@ -1,7 +1,7 @@
 // One wire-level interface for talking to a ChromaBay device, whatever the link.
 //
 // The protocol is singular. Bluetooth defines it: a set of characteristics you read, write,
-// and subscribe to. Wi-Fi is not a second protocol — it is the same characteristics carried
+// and subscribe to. WiFi is not a second protocol — it is the same characteristics carried
 // over a WebSocket. So everything above this file (all of ble.ts's high-level operations, the
 // whole devices UI, the Sentry relay, OTA) is written once against `Transport` and works over
 // either link with the same bytes, the same chunking, and the same ordering.
@@ -10,7 +10,7 @@
 // If a capability needs a transport-specific fast path, it belongs *inside* an implementation
 // of this interface, behind an op that both can honour.
 
-/** A characteristic address. `service` is carried for BLE's sake; Wi-Fi ignores it. */
+/** A characteristic address. `service` is carried for BLE's sake; WiFi ignores it. */
 export interface CharRef {
   service: string;
   characteristic: string;
@@ -48,9 +48,9 @@ export interface Transport {
   disconnect(): Promise<void>;
 }
 
-// --- Wi-Fi framing -------------------------------------------------------------------
+// --- WiFi framing -------------------------------------------------------------------
 // A WebSocket binary message is [u8 channel][u8 op][payload]. The op byte mirrors the three
-// things BLE can do to a characteristic, so the firmware routes a Wi-Fi message into exactly
+// things BLE can do to a characteristic, so the firmware routes a WiFi message into exactly
 // the same handler its BLE characteristic would have called.
 export const OP = {
   WRITE: 0x00, // app → device: the bytes a BLE write would have carried
@@ -59,21 +59,21 @@ export const OP = {
 } as const;
 
 /**
- * The Wi-Fi channel for a characteristic is *derived*, never assigned: it is the low byte of
+ * The WiFi channel for a characteristic is *derived*, never assigned: it is the low byte of
  * the first UUID group. Every ChromaBay characteristic is `a0be83XX-8dc9-47f0-ab40-b19721d20ed1`,
  * so XX identifies it uniquely and both ends compute the same number from the same string.
  *
- * This is the whole reason Wi-Fi inherits new characteristics for free. A hand-maintained
+ * This is the whole reason WiFi inherits new characteristics for free. A hand-maintained
  * channel table is a second source of truth, and the historical bug was exactly that: 22
  * characteristics against 11 hand-mirrored channels, with every gap silently unreachable over
- * Wi-Fi. There is nothing to forget to update here.
+ * WiFi. There is nothing to forget to update here.
  */
 export function channelForUuid(characteristic: string): number {
   const m = /^a0be83([0-9a-f]{2})-8dc9-47f0-ab40-b19721d20ed1$/i.exec(characteristic.trim());
   if (!m) {
     throw new Error(
       `characteristic ${characteristic} is not a ChromaBay UUID (a0be83XX-8dc9-47f0-ab40-b19721d20ed1), ` +
-      `so it has no Wi-Fi channel. Keep new characteristics in that range.`
+      `so it has no WiFi channel. Keep new characteristics in that range.`
     );
   }
   return parseInt(m[1], 16);
@@ -107,7 +107,7 @@ export const hostFromWifiId = (id: string): string => id.slice(WIFI_ID_PREFIX.le
 export function getTransport(deviceId: string): Transport {
   const t = transports.get(deviceId);
   if (t) return t;
-  if (isWifiId(deviceId)) throw new Error(`Wi-Fi device ${hostFromWifiId(deviceId)} is not connected`);
+  if (isWifiId(deviceId)) throw new Error(`WiFi device ${hostFromWifiId(deviceId)} is not connected`);
   if (!bleFallback) throw new Error('BLE transport not initialised');
   return bleFallback(deviceId);
 }

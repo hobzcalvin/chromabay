@@ -41,7 +41,7 @@
       target: 'devices',
       route: '/devices',
       title: 'Connect your lights',
-      body: () => 'Find ChromaBay controllers over Bluetooth or Wi-Fi, set up your LED strips and update firmware. No controller yet? Install ChromaBay on an ESP32 over USB, or convert a WLED device, further down this page.',
+      body: () => 'Find ChromaBay controllers over Bluetooth or WiFi, set up your LED strips and update firmware. No controller yet? Install ChromaBay on an ESP32 over USB, or convert a WLED device, further down this page.',
       task: {
         target: () => q('[data-tour-target="connect"]'),
         text: () => isNative()
@@ -264,7 +264,7 @@
         {#each Array(12) as _, i}<span style="--i:{i}"></span>{/each}
       </div>
       <h2 id="ob-welcome-title">Welcome to ChromaBay</h2>
-      <p>Design LED patterns on your phone or in the browser, then play them on ESP32-powered lights over Bluetooth or Wi-Fi.</p>
+      <p>Design LED patterns on your phone or in the browser, then play them on ESP32-powered lights over Bluetooth or WiFi.</p>
       <p class="ob-muted">No hardware yet? You can still browse, preview and build patterns. Everything here runs without a device or an account.</p>
       <div class="ob-actions">
         <button class="ob-btn ghost" onclick={closeOnboarding}>Skip</button>

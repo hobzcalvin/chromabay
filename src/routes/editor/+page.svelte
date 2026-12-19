@@ -520,7 +520,7 @@
       {#if $previewAudioError}<span class="audio-err">{$previewAudioError}</span>{/if}
     {/if}
     {#if patternUsesMotion}
-      <button class="interact-btn audio-btn" class:live={$previewMotionSource === 'phone'}
+      <button class="interact-btn audio-btn" style:right={patternUsesAudio ? '46px' : '0'} class:live={$previewMotionSource === 'phone'}
         title={$previewMotionSource === 'phone'
           ? "Preview follows this phone's motion sensor. Click to go back to the simulated rocking display."
           : "Preview is rocking a simulated display. Click to use this phone's motion sensor instead (the device always uses its own)."}
@@ -528,13 +528,11 @@
       {#if $previewMotionError}<span class="audio-err" style:top="72px">{$previewMotionError}</span>{/if}
     {/if}
 
-    <div class="header-actions">
-      <PatternActions
-        bind:showAddNodeDropdown
-        bind:addNodeDropdownRef
-        {handleAddNode}
-      />
-    </div>
+    <PatternActions
+      bind:showAddNodeDropdown
+      bind:addNodeDropdownRef
+      {handleAddNode}
+    />
   </div>
   
   <!-- PatternSerializationPanel is hidden for now -->
@@ -618,22 +616,21 @@
     box-sizing: border-box;
   }
   
-  /* Title on the left (same as every tab, see .page-title), its buttons in a row on the right. */
+  /* Centered title (.page-title, as on every tab), 🖐️ in the top-left corner and the
+     audio/motion preview toggles in the top-right. */
   .header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
+    text-align: center;
     color: white;
     flex-shrink: 0;
     margin-bottom: 1rem;
     position: relative;
   }
-  .header .page-title { flex: 1; min-width: 0; }
-  .header-actions { flex-basis: 100%; text-align: center; }
 
   /* Jump to the Interact page for the current pattern (mirrors the 🖐️ on Patterns). */
   .interact-btn {
+    position: absolute;
+    left: 0;
+    top: 0;
     background: rgba(0, 0, 0, 0.3);
     border: 1px solid rgba(255, 255, 255, 0.2);
     border-radius: 10px;
@@ -643,6 +640,7 @@
     cursor: pointer;
   }
   .interact-btn:hover { background: rgba(0, 0, 0, 0.5); }
+  .audio-btn { left: auto; right: 0; }
   .audio-btn.live { border-color: #22d3ee; box-shadow: 0 0 0 1px #22d3ee inset; }
   .audio-err { position: absolute; right: 0; top: 46px; font-size: 0.75rem; color: #fca5a5; }
 

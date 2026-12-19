@@ -63,6 +63,7 @@
   import DeviceSettingsPanel from '$lib/components/DeviceSettingsPanel.svelte';
   import { firmwareChannel, setFirmwareChannel, firmwareRegistryUrl, firmwareVersionChannel, fetchChannels, MAIN_CHANNEL, type Channel } from '$lib/channel';
   import WifiDevices from '$lib/components/WifiDevices.svelte';
+  import WledImportPanel from '$lib/components/WledImportPanel.svelte';
   import { saveStart, saveDone, saveFail, showProblem } from '$lib/saveIndicator';
   import { checkForAppUpdate } from '$lib/appUpdate';
   import { connectWifi, wifiDevices, wifiStatus } from '$lib/stores/wifiDeviceStore';
@@ -133,8 +134,8 @@
   // the boot itself, then the reconnect backoff. Keep its card (showing "restarting…") meanwhile.
   const REBOOT_GRACE_MS = 45000;
   const shownList = $derived(Object.values(shown));
-  // Wi-Fi devices the app can see right now (Bonjour, iOS): listed under Found next to Bluetooth
-  // ones. The Wi-Fi section below keeps only remembered hosts that aren't visible.
+  // WiFi devices the app can see right now (Bonjour, iOS): listed under Found next to Bluetooth
+  // ones. The WiFi section below keeps only remembered hosts that aren't visible.
   const nearbyWifi = $derived($wifiDevices.filter((d) => d.discovered && !$connectedDevices.has(wifiIdFor(d.host))));
 
   function removeShown(id: string) {
@@ -792,7 +793,7 @@
     if (isWifiId(deviceId)) void reconnectWifiAfterReboot(deviceId, name);
   }
 
-  // BLE devices auto-reconnect (ble.ts scheduleReconnect); Wi-Fi ones don't, so retry here.
+  // BLE devices auto-reconnect (ble.ts scheduleReconnect); WiFi ones don't, so retry here.
   async function reconnectWifiAfterReboot(deviceId: string, name: string) {
     const host = hostFromWifiId(deviceId);
     const deadline = Date.now() + REBOOT_GRACE_MS;
@@ -1040,12 +1041,12 @@
     {:else}
       {#if settings.latestFirmware && settings.deviceInfo?.fw_ver === settings.latestFirmware.version}
         <p>Firmware is up to date - Current: {settings.deviceInfo.fw_ver}
-          {#if settings.firmwareChoice?.recommended?.wifi === false}<span class="fw-variant">(no-Wi-Fi build)</span>{/if}
+          {#if settings.firmwareChoice?.recommended?.wifi === false}<span class="fw-variant">(no-WiFi build)</span>{/if}
         </p>
       {:else if settings.latestFirmware}
         <div class="update-available">
           <p>Latest firmware: <strong>{settings.latestFirmware.version}</strong>
-            {#if settings.latestFirmware.wifi !== undefined}<span class="fw-variant">{settings.latestFirmware.wifi ? 'Wi-Fi build' : 'no-Wi-Fi build'}</span>{/if}
+            {#if settings.latestFirmware.wifi !== undefined}<span class="fw-variant">{settings.latestFirmware.wifi ? 'WiFi build' : 'no-WiFi build'}</span>{/if}
             (current: {settings.deviceInfo?.fw_ver || 'unknown'})</p>
           <div class="update-actions">
             <button class="btn success" onclick={() => handlePerformOTAUpdate(device.deviceId)}>
@@ -1057,9 +1058,9 @@
         <p>No firmware available in the registry yet.</p>
       {/if}
       {#if settings.firmwareChoice?.wifi && !settings.firmwareChoice.wifiFits}
-        <p class="fw-note">📶 A Wi-Fi build is available but is larger than this device's current
+        <p class="fw-note">📶 A WiFi build is available but is larger than this device's current
           partition, so it can't be installed over the air. Flash it via USB (repartitions the
-          device) to enable Wi-Fi / streaming.</p>
+          device) to enable WiFi / streaming.</p>
       {/if}
 
       <!-- Manual "install from a file" — a specific ChromaBay build, or another firmware
@@ -1145,11 +1146,10 @@
           onAddStrip={addLedStrip}
           onRemoveStrip={removeLedStrip}
           onSaveConfig={saveConfiguration}
-          onWledImport={applyWledExtras}
         />
       {/snippet}
       {#snippet nameField()}
-        <label class="field-row">
+        <label class="stack">
           <span>Name</span>
           <input type="text" maxlength="31" placeholder="Device name"
             value={renameValue[device.deviceId] ?? settings.deviceInfo?.name ?? device.name}
@@ -1158,7 +1158,7 @@
         </label>
       {/snippet}
       {#snippet buttonPinField()}
-        <label class="field-row">
+        <label class="stack">
           <span>Button pin</span>
           <input type="number" min="0" max="48" placeholder="none"
             value={buttonPinValue[device.deviceId] ?? (settings.buttonPin ?? '')}
@@ -1168,6 +1168,7 @@
       {/snippet}
       {#snippet firmware()}
         {@render firmwareSection(device, settings)}
+        <WledImportPanel {settings} deviceId={device.deviceId} onSaveConfig={saveConfiguration} onWledImport={applyWledExtras} />
       {/snippet}
       <div class="device-settings">
         <DeviceSettingsPanel deviceId={device.deviceId} deviceInfo={settings.deviceInfo}
@@ -1194,39 +1195,39 @@
 <main>
   <header>
     <h1 class="page-title">ChromaBay</h1>
-    <p class="page-subtitle">by <a href="https://revoltlabs.co" target="_blank" rel="noopener">ReVolt Labs</a></p>
+    <p class="page-subtitle byline">by <a href="https://revoltlabs.co" target="_blank" rel="noopener">ReVolt Labs</a></p>
   </header>
 
-  <!-- Bluetooth: scanning (native, always on), the picker button (web), or why neither. -->
-  <section class="controls" data-tour-target="connect">
-    {#if isWeb}
-      {#if bleSupported}
-        <button class="btn primary" onclick={handleStartScan}>Select ESP32 Device</button>
-      {:else}
-        <p class="scan-status">This browser can't use Bluetooth. Use Chrome or Edge, or the ChromaBay app.</p>
-      {/if}
-    {:else if blePermissionDenied}
-      <p class="scan-status">ChromaBay isn't allowed to use Bluetooth, so it can't find devices.</p>
-      <button class="btn primary small" onclick={openBleAppSettings}>Open Settings</button>
-    {:else if !bleSupported}
-      <p class="scan-status">Bluetooth isn't available on this device.</p>
-    {:else if !bleEnabled}
-      <p class="scan-status">Bluetooth is off, so ChromaBay can't find devices.{#if !isAndroid} Turn it on in Control Center or Settings.{/if}</p>
-      {#if isAndroid}<button class="btn primary small" onclick={handleEnableBle}>Turn on Bluetooth</button>{/if}
-    {:else if scanning}
-      <p class="scan-status"><span aria-hidden="true">🔍</span> Scanning…</p>
-    {:else}
-      <p class="scan-status">Not scanning for Bluetooth devices.</p>
-      <button class="btn primary small" onclick={handleStartScan}>Scan again</button>
-    {/if}
-    {#if notice}
-      <p class="notice">{notice} <button class="link-btn" onclick={() => (notice = '')} aria-label="Dismiss">✕</button></p>
-    {/if}
-  </section>
 
   <!-- Devices List -->
   <section class="devices">
     <h2 class="page-section">Devices</h2>
+    <!-- Bluetooth: scanning (native, always on), the picker button (web), or why neither. -->
+    <div class="controls" data-tour-target="connect">
+      {#if isWeb}
+        {#if bleSupported}
+          <button class="btn primary" onclick={handleStartScan}>Select ESP32 Device</button>
+        {:else}
+          <p class="scan-status">This browser can't use Bluetooth. Use Chrome or Edge, or the ChromaBay app.</p>
+        {/if}
+      {:else if blePermissionDenied}
+        <p class="scan-status">ChromaBay isn't allowed to use Bluetooth, so it can't find devices.</p>
+        <button class="btn primary small" onclick={openBleAppSettings}>Open Settings</button>
+      {:else if !bleSupported}
+        <p class="scan-status">Bluetooth isn't available on this device.</p>
+      {:else if !bleEnabled}
+        <p class="scan-status">Bluetooth is off, so ChromaBay can't find devices.{#if !isAndroid} Turn it on in Control Center or Settings.{/if}</p>
+        {#if isAndroid}<button class="btn primary small" onclick={handleEnableBle}>Turn on Bluetooth</button>{/if}
+      {:else if scanning}
+        <p class="scan-status"><span aria-hidden="true">🔍</span> Scanning…</p>
+      {:else}
+        <p class="scan-status">Not scanning for Bluetooth devices.</p>
+        <button class="btn primary small" onclick={handleStartScan}>Scan again</button>
+      {/if}
+      {#if notice}
+        <p class="notice">{notice} <button class="link-btn" onclick={() => (notice = '')} aria-label="Dismiss">✕</button></p>
+      {/if}
+    </div>
 
     <div class="device-list">
       <!-- Connected devices (and ones still handshaking) first. -->
@@ -1271,7 +1272,7 @@
               <div class="device-info">
                 <h3>{d.name}</h3>
                 <p class="device-id">{d.host}</p>
-                <span class="status-badge available">Available · Wi-Fi</span>
+                <span class="status-badge available">Available · WiFi</span>
               </div>
               <div class="device-actions">
                 <button class="btn primary small" disabled={st?.state === 'connecting'} onclick={() => connectWifi(d.name, d.host).catch(() => {})}>
@@ -1326,6 +1327,8 @@
   header {
     margin-bottom: 1rem;
   }
+  /* The byline belongs to the (centered) title, not to the page body. */
+  header .byline { text-align: center; }
 
   .controls {
     margin-bottom: 1rem;
@@ -1474,12 +1477,24 @@
     font-family: monospace;
   }
 
-  .field-row { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; font-size: 0.85rem; }
-  .field-row > span { opacity: 0.8; }
-  .field-row input { padding: 0.4rem 0.55rem; border-radius: 8px; border: 1px solid rgba(255,255,255,0.15);
-    background: rgba(255,255,255,0.06); color: inherit; font-size: 0.9rem; }
-  .field-row input[type=number] { max-width: 6rem; }
-  .field-row input[type=text] { flex: 1; max-width: 16rem; }
+  /* One look for every field in a device's settings, whichever panel draws it (LEDs, Connection,
+     Behavior, Hardware, Audio, Motion, Power): the same box as the LED pin/count fields. The
+     LED panel sets the same values itself. Pin fields sit in a two-column grid with the label
+     above (.pin-grid / .stack), like Color Order and Pin. */
+  .device-settings :global(:is(input[type=text], input[type=number], input[type=time], select, .pw-input)) {
+    box-sizing: border-box;
+    padding: 0.45rem 0.55rem;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.25);
+    color: #fff;
+    font-size: 0.9rem;
+  }
+  .device-settings :global(:is(input, .pw-input)::placeholder) { color: rgba(255, 255, 255, 0.55); }
+  .device-settings :global(.pw-input) { padding-right: 2.4rem; }
+  .device-settings :global(.pin-grid) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem 1rem; }
+  .device-settings :global(.stack) { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; font-size: 0.85rem; }
+  .device-settings :global(.stack > :is(input, select)) { width: 100%; max-width: none; }
 
   .wifi-err { color: #fca5a5; font-size: 0.82rem; margin: 0.5rem 0 0; }
 

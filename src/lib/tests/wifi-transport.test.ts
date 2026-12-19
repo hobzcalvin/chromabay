@@ -1,4 +1,4 @@
-// The Wi-Fi carriage, checked against the framing the firmware parses.
+// The WiFi carriage, checked against the framing the firmware parses.
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { WifiTransport } from '$lib/wifiTransport';
 import { OP, channelForUuid } from '$lib/transport';
@@ -70,7 +70,7 @@ describe('WifiTransport framing', () => {
     const t = await connected();
     const p = t.read(SERVICE, DEVICE_INFO, 60_000);
     sock.close();
-    await expect(p).rejects.toThrow('Wi-Fi link closed');
+    await expect(p).rejects.toThrow('WiFi link closed');
   });
 
   it('an unsolicited VALUE goes to the notify sink, not to a read', async () => {
@@ -104,6 +104,6 @@ describe('WifiTransport framing', () => {
   it('refuses a characteristic that has no channel rather than sending a wrong one', async () => {
     const t = await connected();
     await expect(t.write(SERVICE, '0000180f-0000-1000-8000-00805f9b34fb',
-      new DataView(new ArrayBuffer(1)))).rejects.toThrow(/no Wi-Fi channel/);
+      new DataView(new ArrayBuffer(1)))).rejects.toThrow(/no WiFi channel/);
   });
 });

@@ -1,13 +1,13 @@
-// Devices reachable over Wi-Fi.
+// Devices reachable over WiFi.
 //
 // This store's only job is *finding* them. The iOS app browses `_chromabay._tcp` with Bonjour;
 // browsers cannot browse mDNS, so there we keep a small remembered list of `<name>.local`
-// hosts (populated when you switch a device to Wi-Fi, or when you add one by host).
+// hosts (populated when you switch a device to WiFi, or when you add one by host).
 //
-// Connecting is deliberately NOT special. A connected Wi-Fi device is registered as a
+// Connecting is deliberately NOT special. A connected WiFi device is registered as a
 // transport and put into the SAME `connectedDevices` store a Bluetooth device lands in, with
 // the id `wifi:<host>`. From that moment the devices page, the settings panel, OTA, the LED
-// editor and the crash relay all treat it as an ordinary device — there is no Wi-Fi branch
+// editor and the crash relay all treat it as an ordinary device — there is no WiFi branch
 // anywhere above this file.
 import { derived, writable, get } from 'svelte/store';
 import { browser } from '$app/environment';

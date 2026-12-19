@@ -6,7 +6,7 @@
 // tapping the version on the Devices page (`manual`), which also reports "up to date".
 //
 // We ask rather than auto-apply because applying restarts the app: anything typed but not yet
-// sent (a Wi-Fi password, a half-entered LED count) would be lost without warning.
+// sent (a WiFi password, a half-entered LED count) would be lost without warning.
 import { Capacitor } from '@capacitor/core';
 import { dev } from '$app/environment';
 

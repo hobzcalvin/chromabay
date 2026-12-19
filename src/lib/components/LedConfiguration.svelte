@@ -7,70 +7,6 @@
   import AutoLayoutModal from './AutoLayoutModal.svelte';
   import { recordStripLayout, shapeFromConfig, cellMap, stripRotation, applyStripRotation, type StripKind } from '$lib/stores/deviceLayoutStore';
   import { syncLayouts } from '$lib/deviceSync';
-  import { wledConfigToChromaBay, wledLedmapToLayout, describeWledImport, loadSavedWledImport, clearSavedWledImport, type WledImport, type WledLayout } from '$lib/wledImport';
-
-  // Import LED settings from WLED: its cfg.json and/or ledmap.json (pick both at once), or the
-  // config the converter saved before flashing. Most conversions don't need this: the app
-  // applies WLED's settings by itself on first connect (wledMigration.ts). Picking files is an
-  // explicit request, so it's written to the device right away, layout included.
-  let wledSaved = $state(loadSavedWledImport());
-  let wledMsg = $state('');
-  let wledWarnings = $state<string[]>([]);
-  async function applyWled(r: WledImport | null, layout: WledLayout | null | undefined, from: string) {
-    if (!settings.ledConfig) return;
-    if (r) {
-      settings.ledConfig.strips = r.config.strips.map((s) => ({ ...s }));
-      settings.ledConfig.globalBrightness = r.config.globalBrightness;
-      onWledImport?.(deviceId, r);
-    }
-    wledWarnings = r?.warnings ?? [];
-    const lay = layout ?? r?.layout;
-    try {
-      if (r) { await onSaveConfig(deviceId); lastSent = snapshot(settings.ledConfig); }
-      if (lay) {
-        await uploadStripLayout(deviceId, 0, lay);
-        layoutJson[0] = JSON.stringify(lay);
-        onDevice[0] = true; stripMode[0] = 'custom';
-        recordStripLayout(deviceId, 0, lay);
-        layoutMsg[0] = `Applied ${lay.width}×${lay.height} from WLED`;
-      }
-      const what = [r ? describeWledImport(r) : '', !r && lay ? `layout ${lay.width}×${lay.height} on strip 1` : ''].filter(Boolean).join('');
-      wledMsg = `Imported from ${from} and saved to the device: ${what}.`;
-    } catch (err: any) {
-      wledMsg = `Filled in from ${from}, but saving failed (${err?.message ?? err}). Check the values; any change you make is sent again.`;
-    }
-  }
-  async function onWledFile(e: Event) {
-    const input = e.currentTarget as HTMLInputElement;
-    const files = [...(input.files ?? [])];
-    input.value = '';
-    if (!files.length) return;
-    let cfgText: string | null = null, ledmapText: string | null = null;
-    for (const f of files) {
-      const t = await f.text();
-      let j: any = null; try { j = JSON.parse(t); } catch { /* reported below */ }
-      if (j?.hw?.led) cfgText = t; else if (Array.isArray(j?.map)) ledmapText = t;
-    }
-    const names = files.map((f) => f.name).join(' + ');
-    try {
-      if (cfgText) await applyWled(wledConfigToChromaBay(cfgText, ledmapText ?? undefined), null, names);
-      else if (ledmapText) {
-        const s0 = settings.ledConfig?.strips?.[0];
-        const lay = wledLedmapToLayout(ledmapText, s0?.width && s0?.height ? { width: s0.width, height: s0.height } : undefined);
-        if (!lay) throw new Error("That ledmap.json couldn't be read.");
-        await applyWled(null, lay, names);
-      } else throw new Error("Those files aren't WLED's cfg.json or ledmap.json.");
-    } catch (err: any) {
-      wledWarnings = [];
-      wledMsg = err?.message ?? String(err);
-    }
-  }
-  function applySavedWled() {
-    if (!wledSaved) return;
-    applyWled(wledSaved.result, null, 'the WLED device you converted');
-    clearSavedWledImport();
-    wledSaved = null;
-  }
 
   let autoLayoutStrip: number | null = $state(null);
 
@@ -294,11 +230,10 @@
     settings,
     deviceId,
     idPrefix = '', // '' for mobile, 'web-' for web
-    layoutSupported = true, // custom-layout upload/download needs the BLE layout chars (no Wi-Fi channel yet)
+    layoutSupported = true, // custom-layout upload/download needs the BLE layout chars (no WiFi channel yet)
     onAddStrip,
     onRemoveStrip,
-    onSaveConfig,
-    onWledImport
+    onSaveConfig
   }: {
     settings: any;
     deviceId: string;
@@ -308,7 +243,6 @@
     onRemoveStrip: (deviceId: string, index: number) => void;
     /** Write to the device: everything (name, button pin, LEDs), or only the LED config. */
     onSaveConfig: (deviceId: string, only?: 'led') => void | Promise<void>;
-    onWledImport?: (deviceId: string, r: WledImport) => void;
   } = $props();
 
   // Build ID with prefix
@@ -464,16 +398,15 @@
                   {isFourWireChipset(strip.chipset) ? 'Data Pin:' : 'Pin:'}
                   <input id={buildId('pin', index)} name="pin" type="number" min="0" max="48" bind:value={strip.pin} />
                 </label>
-                {#if isFourWireChipset(strip.chipset)}
+              </div>
+              {#if isFourWireChipset(strip.chipset)}
+                <!-- 4-wire strips: the clock pin and its speed, side by side like color order + pin. -->
+                <div class="control-row">
                   <label>
                     Clock Pin:
                     <input id={buildId('clockpin', index)} name="clockpin" type="number" min="0" max="48" bind:value={strip.clockPin} />
                   </label>
-                {/if}
-              </div>
-              {#if isFourWireChipset(strip.chipset)}
-                <div class="control-row">
-                  <label class="full" title="The SPI clock rate for this strip. Lower it if the far end of a long strip shows wrong colors or nothing.">
+                  <label title="The SPI clock rate for this strip. Lower it if the far end of a long strip shows wrong colors or nothing.">
                     Clock Speed:
                     <select id={buildId('spikhz', index)} name="spikhz" value={(strip.spiKhz ?? 0).toString()}
                       onchange={(e) => { strip.spiKhz = parseInt(e.currentTarget.value); }}>
@@ -625,21 +558,6 @@
         {/each}
       </div>
 
-      <details class="sub-section wled-import" open={!!wledSaved}>
-        <summary>Import from WLED</summary>
-        {#if wledSaved}
-          <p class="wled-note">Settings saved from a WLED device before it was converted: {describeWledImport(wledSaved.result)}.</p>
-          <button class="btn primary small" onclick={applySavedWled}>Use these settings</button>
-          <button class="btn secondary small" onclick={() => { clearSavedWledImport(); wledSaved = null; }}>Discard</button>
-        {/if}
-        <p class="wled-note">A board converted from WLED brings its settings over by itself when you first connect. To import by hand, pick WLED's <code>cfg.json</code> (Config → Security &amp; Updates → Backup configuration) and/or its <code>ledmap.json</code>: outputs, pins, LED counts, chipset, color order, matrix size, gamma, brightness, name, button and layout are saved to the device straight away.</p>
-        <label class="btn secondary small file-btn">
-          Choose cfg.json / ledmap.json…
-          <input type="file" accept=".json,application/json" multiple onchange={onWledFile} hidden />
-        </label>
-        {#if wledMsg}<p class="wled-note msg">{wledMsg}</p>{/if}
-        {#each wledWarnings as w}<p class="wled-note warn">⚠ {w}</p>{/each}
-      </details>
 
     </div>
   {:else}
@@ -657,7 +575,6 @@
 {/if}
 
 <style>
-  .wled-import { margin: 0.75rem 0; }
   /* Strip / Matrix / Custom layout: a segmented choice. */
   .shape-choice {
     display: flex;
@@ -678,10 +595,6 @@
   .shape-choice button + button { border-left: 1px solid rgba(255, 255, 255, 0.3); }
   .shape-choice button.selected { background: rgba(59, 130, 246, 0.6); font-weight: 600; }
   .custom-layout { margin-bottom: 0.75rem; }
-  .wled-note { font-size: 0.85rem; margin: 0.4rem 0; opacity: 0.9; }
-  .wled-note.msg { font-weight: 600; }
-  .wled-note.warn { color: #fbbf24; }
-  .file-btn { display: inline-block; cursor: pointer; }
   /* Buttons match the devices page. Svelte scopes styles per-file, so this component
      needs its own copy of the .btn rules (the page's don't reach in here). Keep in sync
      with the .btn block in src/routes/devices/+page.svelte. */
@@ -815,10 +728,12 @@
     width: 100%;
     min-width: 0;
     box-sizing: border-box;
-    padding: 0.4rem;
-    border: 1px solid rgba(255, 255, 255, 0.3);
-    border-radius: 4px;
-    background: rgba(0, 0, 0, 0.3);
+    /* The device-settings field look; the same values are applied to every other panel's
+       fields from the devices page (.device-settings rules there). */
+    padding: 0.45rem 0.55rem;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.25);
     color: white;
     font-size: 0.9rem;
   }

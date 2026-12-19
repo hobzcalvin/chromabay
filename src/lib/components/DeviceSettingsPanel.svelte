@@ -6,7 +6,7 @@
   // the COMM_CONFIG characteristic (firmware feat>=2) over whatever link the device is on.
   // Everything applies as you change it (a small patch of just the changed group, a moment
   // after you stop; saveIndicator shows the spinner/check on the control) EXCEPT moving the
-  // device to another transport or Wi-Fi network: that reboots it and drops the link, so it
+  // device to another transport or WiFi network: that reboots it and drops the link, so it
   // waits for an explicit Switch button on the Connection tab.
   import { tick, type Snippet } from 'svelte';
   import { saveStart, saveDone, saveFail, showProblem, lastTouched, type SaveToken } from '$lib/saveIndicator';
@@ -34,7 +34,7 @@
   const writeSettingsFn = (patch: DeviceSettingsPatch): Promise<void> => writeDeviceSettings(deviceId, patch);
   const key = $derived(deviceId);
 
-  // Wi-Fi only exists on feat>=2 firmware, so reaching a device over Wi-Fi implies supported.
+  // WiFi only exists on feat>=2 firmware, so reaching a device over WiFi implies supported.
   const supported = $derived(isWifiId(deviceId) || (deviceInfo?.feat ?? 1) >= 2);
 
   let settings = $state<DeviceSettings | null>(null);
@@ -107,7 +107,7 @@
   // The universe field is DMX-only; DDP addresses pixels by byte offset.
   const usesUniverse = $derived((rtProto & (RT_PROTO.ARTNET | RT_PROTO.SACN)) !== 0);
 
-  // Blink Pins is a one-shot command, not a setting. Firmware that predates it has no such endpoint; a Wi-Fi device may not
+  // Blink Pins is a one-shot command, not a setting. Firmware that predates it has no such endpoint; a WiFi device may not
   // have reported its level, in which case we just try.
   const canBlink = $derived(deviceInfo?.feat == null || deviceInfo.feat >= BLINK_PINS_FEAT);
   let blinkMsg = $state('');
@@ -175,7 +175,7 @@
   // ---- Apply-as-you-change: Schedule and Advanced ----------------------------------------
   // Each tab sends only its own keys, ~600 ms after the last change (typing a number, dragging
   // through a time), so the device writes flash once rather than per keystroke. The firmware
-  // treats every key as optional and only reboots for mode / Wi-Fi credentials, which these
+  // treats every key as optional and only reboots for mode / WiFi credentials, which these
   // never carry.
   type Group = 'schedule' | 'behavior' | 'relay' | 'stream' | 'fallback';
   const pending = new Set<Group>();
@@ -235,23 +235,23 @@
   }
 
   // ---- Connection: the one thing that waits for a button --------------------------------
-  // Changing transport, or the Wi-Fi network/password while on Wi-Fi, reboots the device.
+  // Changing transport, or the WiFi network/password while on WiFi, reboots the device.
   const ssidChanged = $derived(ssid.trim() !== (settings?.ssid ?? ''));
   const needsSwitch = $derived(transport !== activeMode || (transport === 'wifi' && (ssidChanged || !!pass)));
   const switchLabel = $derived(transport !== activeMode
-    ? (transport === 'wifi' ? 'Switch to Wi-Fi' : 'Switch to Bluetooth')
+    ? (transport === 'wifi' ? 'Switch to WiFi' : 'Switch to Bluetooth')
     : 'Join this network');
 
   async function commitConnection() {
     if (saving) return;
     if (transport === 'wifi' && !ssid.trim()) {
-      setMsg('Enter a Wi-Fi network name to use Wi-Fi.', 'err');
+      setMsg('Enter a WiFi network name to use WiFi.', 'err');
       return;
     }
     const patch: DeviceSettingsPatch = { mode: transport, ssid: ssid.trim(), fallback };
     if (pass) patch.pass = pass; // password left blank = unchanged
 
-    const dest = transport === 'wifi' ? 'Wi-Fi' : 'Bluetooth';
+    const dest = transport === 'wifi' ? 'WiFi' : 'Bluetooth';
     saving = true;
     setMsg(`Restarting on ${dest}…`, 'info');
     try {
@@ -263,7 +263,7 @@
     }
     if (transport === 'wifi' && deviceInfo?.name) rememberWifiDevice(deviceInfo.name);
     setMsg(transport === 'wifi'
-      ? 'Restarting on Wi-Fi — it will show up under Found in a moment.'
+      ? 'Restarting on WiFi — it will show up under Found in a moment.'
       : 'Restarting on Bluetooth — reconnect from the device list.', 'ok');
   }
 </script>
@@ -290,7 +290,7 @@
     {:else if tab === 'connection'}
       {@render nameField()}
       {#if !supported}
-        <p class="hint">Update this device's firmware to unlock Wi-Fi and streaming.</p>
+        <p class="hint">Update this device's firmware to unlock WiFi and streaming.</p>
       {:else if loading && !settings}
         <p class="hint">Reading settings…</p>
       {:else}
@@ -298,17 +298,17 @@
           <span class="lbl">Connect over</span>
           <div class="seg" role="group" aria-label="Transport">
             <button type="button" class:on={transport === 'ble'} aria-pressed={transport === 'ble'} onclick={() => (transport = 'ble')}>Bluetooth</button>
-            <button type="button" class:on={transport === 'wifi'} aria-pressed={transport === 'wifi'} onclick={() => (transport = 'wifi')}>Wi-Fi</button>
+            <button type="button" class:on={transport === 'wifi'} aria-pressed={transport === 'wifi'} onclick={() => (transport = 'wifi')}>WiFi</button>
           </div>
         </div>
         <p class="hint">
-          Now on <strong>{activeMode === 'wifi' ? `Wi-Fi${settings?.ip ? ` · ${settings.ip}` : ''}` : 'Bluetooth'}</strong>.
+          Now on <strong>{activeMode === 'wifi' ? `WiFi${settings?.ip ? ` · ${settings.ip}` : ''}` : 'Bluetooth'}</strong>.
           {#if needsSwitch}The device restarts to make this change, so the current connection will drop.{/if}
         </p>
 
         {#if transport === 'wifi'}
           <label class="field">
-            <span>Wi-Fi network</span>
+            <span>WiFi network</span>
             <input type="text" bind:value={ssid} placeholder="SSID" autocomplete="off" />
           </label>
           <label class="field">
@@ -316,7 +316,7 @@
             <PasswordInput bind:value={pass} placeholder={settings?.hasPass ? '•••••• (unchanged)' : ''} autocomplete="off" />
           </label>
           <label class="field row">
-            <span>If Wi-Fi fails</span>
+            <span>If WiFi fails</span>
             <select bind:value={fallback} onchange={() => { if (!needsSwitch) queue('fallback'); }}>
               <option value={0}>Return to Bluetooth</option>
               <option value={1}>Start own hotspot</option>
@@ -333,7 +333,7 @@
 
         <h5 class="sub">Realtime streaming</h5>
         {#if activeMode === 'ble'}
-          <p class="hint">Art-Net, sACN and DDP arrive over Wi-Fi, so they do nothing while this device is on Bluetooth. (Settings already chosen are kept.)</p>
+          <p class="hint">Art-Net, sACN and DDP arrive over WiFi, so they do nothing while this device is on Bluetooth. (Settings already chosen are kept.)</p>
         {/if}
         <fieldset class="rt" disabled={activeMode === 'ble'}>
         {#each RT_OPTIONS as opt (opt.bit)}
@@ -399,9 +399,9 @@
             </div>
           </div>
           {#if settings && settings.clk === 0}
-            <p class="hint warn">This device doesn't know the time yet, so the schedule can't run. It learns the time from the app on connect, or from the internet on Wi-Fi.</p>
+            <p class="hint warn">This device doesn't know the time yet, so the schedule can't run. It learns the time from the app on connect, or from the internet on WiFi.</p>
           {/if}
-          <p class="hint">Uses your phone's time zone. On power loss it forgets the time and the schedule pauses until the app connects (or automatically on Wi-Fi). "Off" means brightness 0 — turn brightness up any time to override until the next scheduled change.</p>
+          <p class="hint">Uses your phone's time zone. On power loss it forgets the time and the schedule pauses until the app connects (or automatically on WiFi). "Off" means brightness 0 — turn brightness up any time to override until the next scheduled change.</p>
         {/if}
 
         <h5 class="sub">Sleep and startup</h5>
@@ -416,12 +416,16 @@
       {/if}
 
     {:else if tab === 'hardware'}
-      {@render buttonPinField()}
+      <div class="pin-grid">
+        {@render buttonPinField()}
+        {#if supported && hasRelay}
+          <label class="stack">
+            <span>Relay pin</span>
+            <input type="number" min="0" max="48" placeholder="none" bind:value={relayPin} oninput={() => queue('relay')} />
+          </label>
+        {/if}
+      </div>
       {#if supported && hasRelay}
-        <label class="field row">
-          <span>Relay pin (blank = none)</span>
-          <input type="number" min="0" max="48" placeholder="none" bind:value={relayPin} oninput={() => queue('relay')} />
-        </label>
         <label class="field check">
           <input type="checkbox" bind:checked={relayInv} onchange={() => queue('relay')} />
           <span>Invert relay (active low)</span>
@@ -465,10 +469,7 @@
   .field.check { flex-direction: row; align-items: center; gap: 0.5rem; }
   .field > span, .lbl { opacity: 0.8; }
   .lbl { font-size: 0.85rem; }
-  input[type=text], input[type=number], input[type=time], select, .field :global(.pw-input) {
-    padding: 0.4rem 0.55rem; border-radius: 8px; border: 1px solid rgba(255,255,255,0.15);
-    background: rgba(255,255,255,0.06); color: inherit; font-size: 0.9rem;
-  }
+  /* Field boxes are styled for every panel at once by the devices page (.device-settings). */
   input[type=number] { max-width: 6rem; }
 
   /* Segmented control — shared by the transport radio and the day toggles */

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Finding devices on Wi-Fi — and nothing else.
+  // Finding devices on WiFi — and nothing else.
   //
   // iOS browses `_chromabay._tcp` and adds nearby devices to this list automatically. A
   // browser cannot browse mDNS, so there this is the manual half of discovery: remembered
@@ -22,7 +22,7 @@
   import { wifiIdFor } from '$lib/transport';
   import { canUseWebWifi } from '$lib/localNetworkAccess';
 
-  // Wi-Fi needs the Local Network Privacy keys (NSLocalNetworkUsageDescription +
+  // WiFi needs the Local Network Privacy keys (NSLocalNetworkUsageDescription +
   // NSBonjourServices) in the native build; iOS silently blocks LAN on builds without them.
   // Those keys shipped in the 1.1.0 store build, so store builds need >= 1.1.0. But LOCAL dev
   // builds carry MARKETING_VERSION 0.0.1 (kept below the hot-update line so they always update)
@@ -104,17 +104,14 @@
 
 {#if available}
 <details class="wifi-section">
-  <summary class="wifi-title">Wi-Fi devices{others.length ? ` (${others.length})` : ''}</summary>
-  <p class="wifi-intro">
-    Connect one and it joins the list above — same card, same settings as Bluetooth.
-  </p>
+  <summary class="wifi-title">WiFi Devices ({others.length})</summary>
   {#if usesBrowserPermission}
     <p class="wifi-intro lna-note">
       Chrome will ask for Local Network Access the first time you connect. Choose Allow.
     </p>
   {:else if usesBonjourDiscovery}
     <p class="wifi-intro lna-note">
-      Nearby ChromaBay devices appear automatically under Found. Below are ones you’ve used before that aren’t showing up right now, or add one by name or IP.
+      You've connected to these WiFi devices before but they aren't discoverable on your current network.
     </p>
   {/if}
   {#if discoveryError}
@@ -144,7 +141,7 @@
     </div>
     {#if st?.state === 'error' && !isConnected}
       <p class="err">
-        Couldn’t connect: {st.error}. Is the device on Wi-Fi and on this network?
+        Couldn’t connect: {st.error}. Is the device on WiFi and on this network?
         {#if usesBrowserPermission} Also check that Local Network Access is allowed in Chrome’s site settings.{/if}
       </p>
     {/if}

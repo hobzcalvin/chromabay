@@ -62,7 +62,7 @@
     initDeepLinks(); // auth emails open the app via universal links (native only)
     maybeStartOnboarding(); // first visit only: welcome card + optional tour of the tabs
     // Start immediately and independently of the Devices page / BLE connection. This caches
-    // signed Wi-Fi + no-Wi-Fi images for every supported chip while internet is available,
+    // signed WiFi + no-WiFi images for every supported chip while internet is available,
     // so opening the app once is sufficient preparation for fully offline OTA later.
     prefetchLatestFirmwareSet().catch((e) => console.warn('[OTA] startup prefetch failed:', e));
 
@@ -152,9 +152,9 @@
 
 <style>
   /* One look for every tab's title, subtitle and section headings (Devices, Patterns, Edit,
-     Settings): left-aligned, the same sizes. Pages use these classes rather than styling
-     their own h1/h2, so they can't drift apart again. */
-  :global(.page-title) { margin: 0; font-size: 1.75rem; font-weight: 700; line-height: 1.2; color: #fff; text-align: left; }
+     Settings): the title centered, everything under it left-aligned, the same sizes. Pages use
+     these classes rather than styling their own h1/h2, so they can't drift apart again. */
+  :global(.page-title) { margin: 0; font-size: 1.75rem; font-weight: 700; line-height: 1.2; color: #fff; text-align: center; }
   :global(.page-subtitle) { margin: 0.25rem 0 0; font-size: 0.9rem; color: rgba(255, 255, 255, 0.8); text-align: left; }
   :global(.page-subtitle a) { color: inherit; }
   :global(.page-section) { margin: 1.5rem 0 0.75rem; font-size: 1.2rem; font-weight: 700; color: #fff; text-align: left; }
