@@ -1,6 +1,6 @@
 # Network output and device groups
 
-Status: **built** (firmware feature level 12), except the items under *Not built yet*.
+Status: **built** (firmware feature levels 12 and 13), except the items under *Not built yet*.
 
 There are two ways to light LEDs on another device over WiFi. They share one mechanism:
 
@@ -52,11 +52,16 @@ own canvas and layout, exactly as the follower would.
   added to the list. Picking a row fills the target and protocol (Art-Net nodes get Art-Net at
   their universe, the rest DDP at pixel 0) and copies the shape from a ChromaBay or WLED.
   Nothing standard announces DDP or sACN receivers by mDNS, so those are typed in.
-- **Copy shape from target** sets LED count and matrix size from a ChromaBay's layout document
-  (§2) or a WLED's `/json/info` (`leds.count`, `leds.matrix.w/h`).
+- **Copy shape from target** copies the target's strips: LED count, matrix size, and a custom
+  layout when it has one. From a ChromaBay it reads the layout document (§2); from a WLED, its
+  `/json/info` (`leds.count`, `leds.matrix.w/h`) and `/ledmap.json`. With DDP and a target of
+  several strips, the extra strips are added as networked strips after this one, each at the
+  next start pixel, so the target's whole layout is covered. Layouts are uploaded once the
+  config is saved.
 - **Picking a ChromaBay** reminds you to tick the protocol under its Realtime streaming, or it
   keeps playing its own pattern.
-- **Status line**, from the LED config read-back: *Sending to host (IP) · N frames*, *Looking up
+- **Status line**, from the LED config read-back: *Sending to host (IP) · N frames* (plus *· 30
+  a second (over the WiFi budget)* when capped, below), *Looking up
   host…*, *Can't find host on the device's network*, or, on a Bluetooth boot, *Not sending: the
   device is on Bluetooth*.
 - Pin, color order, gamma, white point and dither are not on the card: the target applies its
@@ -126,6 +131,14 @@ retries, and every station has to receive them.
 **Bandwidth.** About 1 Mbit/s per 1,000 px at 40 fps, and every byte crosses the air twice
 (sender → AP → target). A few thousand pixels per sender is realistic.
 
+**Bandwidth.** Under the strip list, *Networked: 4,800 LEDs ≈ 3.5 Mbit/s at 30 frames a
+second*. All networked strips together (wired ones don't count, and the leader's runtime strips
+for Play together do) share a budget of 160,000 pixels a second (`SEND_BUDGET_PX_PER_S`), about
+4,000 LEDs at 40 fps. Over it, every networked strip drops to 30, 20 or 10 frames a second, the
+first tier that fits. They send on a shared time bucket, so all targets get the same frames;
+patterns still render at full speed for the wired strips. The read-back reports the rate as
+`nfps` (0 = every frame); the app mirrors the tiers in `networkSendFps()`.
+
 ### Layout document (a standard feature)
 
 Every WiFi boot serves its layout on port 8081 (the control WebSocket on 8080 takes one client,
@@ -146,6 +159,11 @@ and a peer must not take the app's slot):
 `id` is the eFuse MAC, stable across renames and DHCP changes. `rev` is a hash of the document,
 so a peer re-fetches only when it changes. Strips the device added for Play together are left
 out.
+
+Over BLE (and over WiFi, through the same endpoint), `LAYOUT_GET` request `0xF8` answers with the
+same document as MessagePack (feature level 13), in the usual chunked notify frames. The app
+reads all strips and layouts in one go this way (`readLayoutDocument`) instead of one request
+per strip, and falls back to per-strip reads on older firmware.
 
 ### Find (`NET_FIND`, `a0be83e0`)
 
@@ -177,6 +195,27 @@ the most), minus a little for its own pixel count.
 **Hysteresis.** A sitting leader keeps the role unless it disappears, or a challenger is
 preferred or beats its score by more than 15%. **Terms**: a takeover bumps `term`; a leader that
 hears a higher term steps down.
+
+### Group card (Devices page)
+
+On WiFi boots with Play together on, device info carries `ptg` (group), `ptr` (role) and
+`ptl` (the leader's `id`), and the mDNS TXT record `grp`, `role`, `lead` and `id`, updated as the
+group changes (feature level 13). The Devices page re-reads device info of connected WiFi devices
+every 10 s, and puts two or more connected devices of one group in one card:
+
+```
+┌ “Home” playing together ──────────────────────────────┐
+│ (★ Garage) (Attic) (Porch)                            │
+│ ┌ Garage ─ Brightness ▬▬▬▬▬○ ─ [Disconnect] ────────┐  │
+│ │ ▶ Settings                                        │  │
+│ └───────────────────────────────────────────────────┘  │
+└───────────────────────────────────────────────────────┘
+```
+
+The leader's card is open, because its patterns and brightness are what everyone shows. Tapping
+another chip opens that device's own card (its strips, its WiFi). When the leader changes, a
+notice says so: *Porch left · Garage is leading now*. Nearby devices that aren't connected show
+*Leading “Home”* or *Playing with “Home”* from their TXT record (iOS).
 
 ### Leader and followers
 
@@ -210,8 +249,21 @@ Emulator scenarios (`esp32/test/emu`):
   makes it lead, with a newer term; Find over BLE answers `link:false`.
 - `gatt`: the endpoint table, including duplicate UUIDs.
 
-The leader's HTTP fetch and Find's network side need inbound TCP and other hosts, which the
-emulator doesn't have; they are covered by unit tests of the parsing only (`net-strips.test.ts`).
+- `net-budget`: a 20-pixel and a 4,600-pixel DDP strip; both report `nfps` 30, send about 30
+  times a second, and send the same frames.
+- `play-together` also serves a peer's `/layout.mpk` from the test, through the emulator's NAT
+  (patched so `10.0.2.2` reaches the host's loopback,
+  `patches/esp32sim-nat-gateway-host.patch`), and checks the leader streams the peer's strip.
+- `content-gen` reads `LAYOUT_GET 0xF8`.
+
+Find's network side needs other hosts on the network; it is covered by unit tests of the parsing
+(`net-strips.test.ts`).
+
+**Image size.** The HTTP client is a small one of our own (`net_http.h`): Arduino's
+`HTTPClient` cost 110 KB and pushed the C3 release image (with Sentry) past its 1.75 MB app
+slot, so it reset-looped at boot. `scripts/check_image_fits.py` now fails the release and
+emulator workflows when an image is larger than the smallest app slot in its partition table
+(no-WiFi images also against the legacy 0x150000 OTA slot).
 
 ---
 
@@ -238,12 +290,6 @@ too small, and direct painting if the heap can't spare that either). Commit happ
 
 ## Not built yet
 
-- **Group card in Devices**: one card per group with member chips, controls going to the leader,
-  and *Porch left · Garage is leading now*. Needs `id`/`grp`/`pt` in the mDNS TXT record.
-- **Bandwidth total** next to LED Strips, and lowering the leader's stream fps when followers'
-  pixels exceed a budget.
-- **Copy a custom layout** (ledmap) from the target, not just its size.
-- **Moving the app's layout read** to the layout document.
 - **Frame timing**: show each DDP frame at `timecode + fixed delay` to smooth WiFi jitter, if
   groups look jittery.
 - **ESP-NOW** would skip the AP hop, but needs everyone on the AP's channel and phones can't see

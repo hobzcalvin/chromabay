@@ -157,6 +157,11 @@ export interface DeviceInfo {
   bat?: number;             // battery percent, when a battery monitor is set up
   usb?: number;             // 1 = USB power present, 0 = on battery (boards that can tell)
   dimFrom?: number;         // low battery: the saver lowered brightness from this (the user's) level
+  // Play together, on WiFi boots while it's on (feat>=13): the group, this device's role in it,
+  // and the leader's id (as in `id`).
+  ptg?: string;
+  ptr?: 'solo' | 'leader' | 'follower';
+  ptl?: string;
 }
 
 // --- Motion sensor -------------------------------------------------------------------------

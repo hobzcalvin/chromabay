@@ -68,6 +68,7 @@
   import { checkForAppUpdate } from '$lib/appUpdate';
   import { connectWifi, wifiDevices, wifiStatus } from '$lib/stores/wifiDeviceStore';
   import { isWifiId, hostFromWifiId, wifiIdFor } from '$lib/transport';
+  import { groupDevices, leaderChanges, nearbyGroupText, type Leaders } from '$lib/playGroups';
 
   let bleSupported = $state(false);
   let bleEnabled = $state(false);
@@ -137,6 +138,34 @@
   // WiFi devices the app can see right now (Bonjour, iOS): listed under Found next to Bluetooth
   // ones. The WiFi section below keeps only remembered hosts that aren't visible.
   const nearbyWifi = $derived($wifiDevices.filter((d) => d.discovered && !$connectedDevices.has(wifiIdFor(d.host))));
+
+  // Play together: connected devices of one group show as one card, the controls on the
+  // leader; the others open from their chips. Ids that aren't ready yet stay in the plain list.
+  const play = $derived(groupDevices(shownList
+    .filter((d: any) => deviceSettings[d.deviceId]?.phase === 'ready')
+    .map((d: any) => ({ deviceId: d.deviceId, name: deviceSettings[d.deviceId]?.deviceInfo?.name || d.name, info: deviceSettings[d.deviceId]?.deviceInfo }))));
+  const grouped = $derived(new Set(play.groups.flatMap((g) => g.members.map((m) => m.deviceId))));
+  let openMember = $state<Record<string, string>>({}); // group → the member whose card is open
+  let leaders: Leaders = new Map();
+  $effect(() => {
+    const r = leaderChanges(leaders, play.groups);
+    leaders = r.leaders;
+    if (r.notices.length) notice = r.notices.join(' · ');
+  });
+
+  // Roles move between devices on their own (a stronger one joins, the leader leaves), so
+  // re-read device info of the WiFi devices that can play together.
+  let groupPoll: ReturnType<typeof setInterval> | null = null;
+  async function pollGroups() {
+    for (const d of shownList as any[]) {
+      const st = deviceSettings[d.deviceId];
+      if (st?.phase !== 'ready' || !isWifiId(d.deviceId) || (st.deviceInfo?.feat ?? 0) < 13) continue;
+      try {
+        const info = await getDeviceInfo(d.deviceId);
+        if (st.deviceInfo) { st.deviceInfo.ptg = info.ptg; st.deviceInfo.ptr = info.ptr; st.deviceInfo.ptl = info.ptl; }
+      } catch { /* the next poll tries again */ }
+    }
+  }
 
   function removeShown(id: string) {
     if (dropTimers[id]) { clearTimeout(dropTimers[id]); delete dropTimers[id]; }
@@ -244,6 +273,7 @@
   }
 
   onMount(async () => {
+    groupPoll = setInterval(pollGroups, 10000);
     isWeb = Capacitor.getPlatform() === 'web';
     // Periodically drop discovered devices that have gone quiet (see pruneStaleDevices).
     pruneTimer = setInterval(pruneStaleDevices, 3000);
@@ -481,6 +511,7 @@
   const autoConnecting = new Set<string>();
   onDestroy(() => {
     if (pruneTimer) { clearInterval(pruneTimer); pruneTimer = null; }
+    if (groupPoll) { clearInterval(groupPoll); groupPoll = null; }
     for (const id of Object.keys(dropTimers)) clearTimeout(dropTimers[id]);
     // Was never removed before, so a remount left the previous listener attached and every
     // foreground ran the check one more time than the last.
@@ -1244,9 +1275,36 @@
 
     <div class="device-list">
       <!-- Connected devices (and ones still handshaking) first. -->
+      {#each play.groups as g (g.name)}
+        {@const open = openMember[g.name] ?? g.leader?.deviceId}
+        <div class="group-card">
+          <div class="group-head">
+            <span class="group-title">“{g.name}” playing together</span>
+            <div class="group-chips">
+              {#each g.members as m (m.deviceId)}
+                <button class="chip" class:on={m.deviceId === open}
+                  onclick={() => (openMember[g.name] = m.deviceId)}>{m === g.leader ? '★ ' : ''}{m.name}</button>
+              {/each}
+            </div>
+            {#if !g.leader}
+              <p class="group-note">The leader isn't connected to this app; each device here shows its picture.</p>
+            {:else if open !== g.leader.deviceId}
+              <p class="group-note">Patterns and brightness come from {g.leader.name}. This one's own settings:</p>
+            {/if}
+          </div>
+          {#each g.members as m (m.deviceId)}
+            {#if m.deviceId === open}
+              {@const device = shown[m.deviceId]}
+              {#if device}{@render deviceCard(device, deviceSettings[m.deviceId])}{/if}
+            {/if}
+          {/each}
+        </div>
+      {/each}
       {#each shownList as device (device.deviceId)}
         {@const settings = deviceSettings[device.deviceId]}
-        {#if settings?.phase === 'ready'}
+        {#if grouped.has(device.deviceId)}
+          <!-- in a group card above -->
+        {:else if settings?.phase === 'ready'}
           {@render deviceCard(device, settings)}
         {:else if settings}
           {@render connectingCard(device)}
@@ -1284,6 +1342,7 @@
               <div class="device-info">
                 <h3>{@render linkIcon('wifi')}{d.name}</h3>
                 <p class="device-id">{d.host}</p>
+                {#if nearbyGroupText(d)}<p class="device-playing">{nearbyGroupText(d)}</p>{/if}
               </div>
               <div class="device-actions">
                 <button class="btn primary small" disabled={st?.state === 'connecting'} onclick={() => connectWifi(d.name, d.host).catch(() => {})}>
@@ -1371,6 +1430,30 @@
     overflow: hidden;
     transition: all 0.3s ease;
   }
+
+  .group-card {
+    border-radius: 14px;
+    border: 1px solid rgba(168, 85, 247, 0.5);
+    background: rgba(168, 85, 247, 0.08);
+    padding: 0.6rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+  .group-head { display: flex; flex-direction: column; gap: 0.4rem; }
+  .group-title { font-weight: 600; }
+  .group-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+  .chip {
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    background: transparent;
+    color: inherit;
+    padding: 0.2rem 0.7rem;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+  .chip.on { background: rgba(168, 85, 247, 0.35); border-color: rgba(168, 85, 247, 0.8); }
+  .group-note { margin: 0; font-size: 0.8rem; opacity: 0.8; }
 
   .device-card.connected {
     border-color: rgba(34, 197, 94, 0.5);

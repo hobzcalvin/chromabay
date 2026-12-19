@@ -872,6 +872,13 @@ String buildDeviceInfoJson() {
     j += "\"mode\":\"" + String(gWifiMode ? "wifi" : "ble") + "\",";
 #if CHROMABAY_WIFI
     if (gWifiMode) j += "\"ip\":\"" + WiFi.localIP().toString() + "\",";
+    // Play together: its group, its role in it and who leads (ids as in "id"), so the app can
+    // show one card per group and send the controls to the leader.
+    if (gWifiMode && gSettings.ptEnable) {
+        const Group::State& g = Group::st();
+        j += "\"ptg\":\"" + jsonEscape(gSettings.ptGroup.c_str()) + "\",\"ptr\":\"" + String(Group::roleName(g.role)) + "\",";
+        if (g.leaderId) { char b[13]; snprintf(b, sizeof(b), "%012llx", (unsigned long long)g.leaderId); j += "\"ptl\":\"" + String(b) + "\","; }
+    }
 #endif
     j += "\"sleep\":" + String(gSettings.sleepMinutes) + ",";
     j += "\"rgbtest\":" + String(gSettings.rgbTest ? 1 : 0) + ",";
@@ -4190,6 +4197,18 @@ static void onCommConfigWrite(const uint8_t* data, size_t len, Endpoints::Link& 
 // against 22 characteristics — and it was the reason Wi-Fi silently lacked OTA, layouts,
 // calibration, the button and the crash relay. See esp32/src/endpoints.h.
 
+// Play together in the mDNS TXT record, for the app's nearby list: grp (the group, empty when
+// off), role (solo/leader/follower) and lead (the leader's id). Setting an item replaces it.
+static void groupTxt() {
+    const Group::State& g = Group::st();
+    const bool on = gSettings.ptEnable;
+    char lead[13] = "";
+    if (on && g.leaderId) snprintf(lead, sizeof(lead), "%012llx", (unsigned long long)g.leaderId);
+    MDNS.addServiceTxt("chromabay", "tcp", "grp", on ? gSettings.ptGroup.c_str() : "");
+    MDNS.addServiceTxt("chromabay", "tcp", "role", on ? Group::roleName(g.role) : "off");
+    MDNS.addServiceTxt("chromabay", "tcp", "lead", (const char*)lead);
+}
+
 // WebSocket control transport (hand-rolled over WiFiServer — the browser can only speak
 // WebSocket, and iOS's webview does too with no native plugin). Each WS binary message is
 // [u8 channel][payload]; WS gives message boundaries so there's no length prefix. The channel
@@ -4435,6 +4454,8 @@ namespace WifiLink {
             // For other devices' Find: how many LEDs this one drives (wired and network).
             { uint32_t leds = 0; for (size_t i = 0; i < ledMgr.getNumStrips(); i++) { auto* st = ledMgr.getStrip(i); if (st) leds += st->getLength(); }
               MDNS.addServiceTxt("chromabay", "tcp", "leds", String(leds).c_str()); }
+            MDNS.addServiceTxt("chromabay", "tcp", "id", deviceIdHex().c_str());
+            groupTxt(); // Play together: grp/role/lead, kept current as the group changes
             Serial.printf("[WiFi] mDNS: %s.local  service _chromabay._tcp:%d\n", host.c_str(), CHROMABAY_TCP_PORT);
         }
     }
@@ -5201,15 +5222,19 @@ namespace PlayTogether {
 
     static void tick() {
         Group::setEnabled(gSettings.ptEnable);
+        static bool txtOn = false;
+        if (txtOn != gSettings.ptEnable) { txtOn = gSettings.ptEnable; groupTxt(); }
         if (!gSettings.ptEnable) { dropRuntime(); docs.clear(); return; }
         static uint32_t lastSelf = 0;
         if (lastSelf == 0 || (uint32_t)(millis() - lastSelf) >= 1000) { selfInfo(); lastSelf = millis(); }
         bool changed = Group::tick();
         Group::State& g = Group::st();
         if (changed) {
-            Serial.printf("[Group] %s", Group::roleName(g.role));
-            if (g.role == Group::FOLLOWER) { const Group::Member* l = Group::leaderPeer(); Serial.printf(", following %s", l ? l->name : "?"); }
-            Serial.println();
+            groupTxt();
+            // One write, so another core's output can't land in the middle of the line.
+            const Group::Member* l = g.role == Group::FOLLOWER ? Group::leaderPeer() : nullptr;
+            if (g.role == Group::FOLLOWER) Serial.printf("[Group] follower, following %s\n", l ? l->name : "?");
+            else Serial.printf("[Group] %s\n", Group::roleName(g.role));
             DiagLog::note("group %s", Group::roleName(g.role));
         }
 

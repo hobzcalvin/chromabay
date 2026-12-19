@@ -8,6 +8,12 @@ export type BonjourDevice = {
   name: string;
   host: string;
   port: number;
+  // From the TXT record (firmware feat >= 13): the device id, and Play together's group
+  // (empty when off), role ('off' | 'solo' | 'leader' | 'follower') and the leader's id.
+  id?: string;
+  grp?: string;
+  role?: string;
+  lead?: string;
 };
 
 type DevicesPayload = { devices: BonjourDevice[] };

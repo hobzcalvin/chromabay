@@ -49,7 +49,7 @@
 //     "ptgrp", "ptpref"; on WiFi boots "ptrole", "ptlead", "ptleadip", "ptpeers", "ptstrips")
 //  13 LAYOUT_GET 0xF8 answers with the layout document (msgpack, every strip and its custom
 //     layout); Play together: device info carries "id" and, while on, "ptg" (group), "ptr"
-//     (role) and "ptl" (leader's id), and the mDNS TXT record "id", "pt", "grp", "role", "lead"
+//     (role) and "ptl" (leader's id), and the mDNS TXT record "id", "grp", "role", "lead" (group empty and role "off" while off)
 #define FIRMWARE_FEATURES 13
 
 // --- Firmware Signature Verification ---

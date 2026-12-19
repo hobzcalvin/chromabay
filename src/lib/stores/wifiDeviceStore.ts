@@ -18,7 +18,9 @@ import { disconnectFromDevice, handleDeviceDisconnected, initializeConnectedDevi
 import { watchBonjourDevices } from '$lib/bonjourDiscovery';
 
 export type KnownWifi = { name: string; host: string };
-export type WifiListEntry = KnownWifi & { discovered: boolean; remembered: boolean };
+/** Play together, as a nearby device's TXT record says (firmware feat >= 13). */
+export type WifiGroup = { id?: string; grp?: string; role?: string; lead?: string };
+export type WifiListEntry = KnownWifi & WifiGroup & { discovered: boolean; remembered: boolean };
 const LS_KEY = 'chromabay.wifiDevices';
 
 function load(): KnownWifi[] {
@@ -28,7 +30,7 @@ function load(): KnownWifi[] {
 function persist(list: KnownWifi[]) { if (browser) try { localStorage.setItem(LS_KEY, JSON.stringify(list)); } catch { /* private mode */ } }
 
 export const knownWifi = writable<KnownWifi[]>(load());
-export const discoveredWifi = writable<KnownWifi[]>([]);
+export const discoveredWifi = writable<(KnownWifi & WifiGroup)[]>([]);
 
 /** One row per host, whether it was remembered, discovered nearby, or both. */
 export const wifiDevices = derived(
@@ -43,6 +45,7 @@ export const wifiDevices = derived(
       const host = device.host.toLowerCase();
       const remembered = byHost.get(host);
       byHost.set(host, {
+        ...device,
         name: device.name || remembered?.name || host,
         host,
         remembered: remembered?.remembered ?? false,
@@ -61,7 +64,7 @@ export async function startWifiDiscovery(
       discoveredWifi.set(
         devices
           .filter((device) => device.host && device.name)
-          .map(({ name, host }) => ({ name, host: host.toLowerCase() }))
+          .map(({ name, host, id, grp, role, lead }) => ({ name, host: host.toLowerCase(), id, grp, role, lead }))
       );
     },
     onError

@@ -29,6 +29,9 @@ public class BonjourDiscoveryPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceDele
     private var discovering = false
     private var services: [String: NetService] = [:]
     private var txtNames: [String: String] = [:]
+    /// Play together, from the TXT record: id, grp (group, empty when off), role, lead (leader's id).
+    private var txtGroups: [String: [String: String]] = [:]
+    private static let groupKeys = ["id", "grp", "role", "lead"]
     private var devices: [String: [String: Any]] = [:]
 
     @objc func startDiscovery(_ call: CAPPluginCall) {
@@ -128,6 +131,12 @@ public class BonjourDiscoveryPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceDele
                 txtNames[serviceKey] = txtName
                 if devices[serviceKey] != nil { devices[serviceKey]?["name"] = txtName }
             }
+            if case let .bonjour(txt) = result.metadata {
+                var g: [String: String] = [:]
+                for k in Self.groupKeys { if let v = txt[k] { g[k] = v } }
+                txtGroups[serviceKey] = g
+                if devices[serviceKey] != nil { for (k, v) in g { devices[serviceKey]?[k] = v } }
+            }
             if services[serviceKey] == nil {
                 let service = NetService(domain: domain, type: type, name: name)
                 service.delegate = self
@@ -139,6 +148,7 @@ public class BonjourDiscoveryPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceDele
             services.removeValue(forKey: gone)?.stop()
             devices.removeValue(forKey: gone)
             txtNames.removeValue(forKey: gone)
+            txtGroups.removeValue(forKey: gone)
         }
         emitDevices()
     }
@@ -166,6 +176,7 @@ public class BonjourDiscoveryPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceDele
         }
         services.removeAll()
         txtNames.removeAll()
+        txtGroups.removeAll()
         devices.removeAll()
         emitDevices()
     }
@@ -199,11 +210,13 @@ public class BonjourDiscoveryPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceDele
         }
         guard !host.isEmpty else { return }
 
-        devices[serviceKey] = [
+        var device: [String: Any] = [
             "name": displayName(for: sender, key: serviceKey),
             "host": host.lowercased(),
             "port": sender.port
         ]
+        for (k, v) in txtGroups[serviceKey] ?? [:] { device[k] = v }
+        devices[serviceKey] = device
         emitDevices()
     }
 
