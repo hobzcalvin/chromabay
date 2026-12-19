@@ -76,5 +76,7 @@ export function describeAdvert(state: AdvertState | null | undefined, knownNames
   if (state.empty) return 'Nothing playing' + bri;
   const name = advertPatternName(state, knownNames);
   if (state.cycling) return (name ? `Cycling · now ${name}` : 'Cycling') + bri;
-  return (name ? `Playing ${name}` : 'Playing a pattern not in My Patterns') + bri;
+  // A pattern the app doesn't know: nothing useful to say about it, so just the brightness.
+  if (!name) return bri.replace(/^ · /, '');
+  return `Playing ${name}` + bri;
 }

@@ -20,7 +20,7 @@ describe('advertised device state', () => {
     const s = parseAdvertState(payload(1, 0, patternNameHash('Rainbow')));
     expect(s).toEqual({ cycling: false, live: false, empty: false, patternHash: patternNameHash('Rainbow'), hashBits: 32, brightness: null });
     expect(describeAdvert(s, ['Fire', 'Rainbow'])).toBe('Playing Rainbow');
-    expect(describeAdvert(s, ['Fire'])).toBe('Playing a pattern not in My Patterns');
+    expect(describeAdvert(s, ['Fire'])).toBe('');
     expect(describeAdvert(parseAdvertState(payload(1, 1, patternNameHash('Fire'))), ['Fire'])).toBe('Cycling · now Fire');
     expect(describeAdvert(parseAdvertState(payload(1, 4, patternNameHash(''))), ['Fire'])).toBe('Nothing playing');
   });
@@ -33,6 +33,7 @@ describe('advertised device state', () => {
     const s = parseAdvertState(v2(0, 255, 'Rainbow'));
     expect(s?.brightness).toBe(255);
     expect(describeAdvert(s, ['Fire', 'Rainbow'])).toBe('Playing Rainbow · 100% brightness');
+    expect(describeAdvert(s, ['Fire'])).toBe('100% brightness');
     expect(describeAdvert(parseAdvertState(v2(1, 102, 'Fire')), ['Fire'])).toBe('Cycling · now Fire · 40% brightness');
     expect(describeAdvert(parseAdvertState(v2(4, 0, '')), [])).toBe('Off · 0% brightness');
     expect(describeAdvert(parseAdvertState(v2(1, 0, 'Fire')), ['Fire'])).toBe('Off · 0% brightness');

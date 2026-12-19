@@ -1257,14 +1257,15 @@
         <!-- Mobile: Show available devices to connect to -->
         {#each devices as device}
           {@const isConnected = !!shown[device.deviceId] || $connectedDevices.has(device.deviceId)}
+          {@const playing = describeAdvert(adverts[device.deviceId], knownPatternNames)}
           
           {#if !isConnected}
             <div class="device-card available">
               <div class="device-header found-row">
                 <div class="device-info">
                   <h3>{@render linkIcon('ble')}{device.name || 'Unknown Device'}</h3>
-                  {#if adverts[device.deviceId]}
-                    <p class="device-playing">{describeAdvert(adverts[device.deviceId], knownPatternNames)}</p>
+                  {#if playing}
+                    <p class="device-playing">{playing}</p>
                   {/if}
                 </div>
                 <div class="device-actions">
