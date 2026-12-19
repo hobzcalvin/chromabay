@@ -1,7 +1,7 @@
 {
-  "version": "1.2.419",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.419.zip",
-  "buildDate": "2026-12-19T19:01:19Z",
-  "commitHash": "e29d982cb4ac7cf22ec8833778004faecf110038",
-  "commitMessage": "Design note: network strips (DDP/Art-Net out) and leader-rendered device groups"
+  "version": "1.2.420",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.420.zip",
+  "buildDate": "2026-12-19T19:18:15Z",
+  "commitHash": "4990e52ff2cffcb968e7910c1b34587244e8660b",
+  "commitMessage": "Streaming: show whole frames (DDP PUSH, ArtSync, sACN sync); design for network strips + Play together"
 }
