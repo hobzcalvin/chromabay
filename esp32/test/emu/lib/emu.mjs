@@ -133,7 +133,7 @@ export async function runEmu({ name, chip = 's3', images, ble = false, board, sc
   fs.writeSync(fd, `# ${exe} ${args.join(' ')}\n`);
   const t0 = Date.now();
   const code = await new Promise((resolve) => {
-    const p = spawn(exe, args, { stdio: ['ignore', fd, fd], env: { ...process.env, ESP32SIM_LED_LOG: '1', ...env } });
+    const p = spawn(exe, args, { stdio: ['ignore', fd, fd], env: { ...process.env, ESP32SIM_LED_LOG: '1', ESP32SIM_UDP_LOG: '1', ...env } });
     // Emulated time runs well ahead of wall time; this only catches a wedged emulator.
     const wall = setTimeout(() => p.kill('SIGKILL'), Math.max(120, seconds * 20) * 1000);
     p.on('exit', (code, sig) => { clearTimeout(wall); resolve(sig ? `signal ${sig}` : code); });
@@ -155,6 +155,7 @@ export class Run {
     this.ble = [];      // { t, kind, ... }
     this.frames = [];   // { t, n, leds: [[r,g,b] x12] } in physical ring order
     this.spi = [];      // { t, sclk, mosi, clock, bytes } GP-SPI2 transactions (ESP32SIM_SPI_LOG)
+    this.udp = [];      // { t, port, bytes } datagrams the firmware sent to the gateway (ESP32SIM_UDP_LOG)
     this.resets = [];   // { t, cause, line }  chip resets, in order
     this.fn = [];       // { t, name } --trace-fn calls
     this.boots = [[]];  // console lines, one array per boot
@@ -164,7 +165,7 @@ export class Run {
     // may be mid-line when the emulator prints: "Butt[ble] t=3.2s notification ...on pin". Split
     // such lines at the emulator's markers so no [ble]/[leds] event is lost.
     for (const raw of this.lines) {
-      const parts = raw.split(/(?=\[(?:ble|leds|spi)\] t=)/);
+      const parts = raw.split(/(?=\[(?:ble|leds|spi|udp)\] t=)/);
       for (const line of parts) this.#parse(line);
     }
   }
@@ -175,6 +176,8 @@ export class Run {
       this.frames.push({ t: +m[1], n: +m[2], leds: JSON.parse(m[3]) });
     } else if ((m = line.match(/^\[spi\] t=([\d.]+) host=\d sclk=(0x[0-9a-f]+) mosi=(0x[0-9a-f]+) clock=(0x[0-9a-f]+) ([0-9a-f]*)$/))) {
       this.spi.push({ t: +m[1], sclk: BigInt(m[2]), mosi: BigInt(m[3]), clock: parseInt(m[4], 16), bytes: Buffer.from(m[5], 'hex') });
+    } else if ((m = line.match(/^\[udp\] t=([\d.]+) dport=(\d+) ([0-9a-f]*)$/))) {
+      this.udp.push({ t: +m[1], port: +m[2], bytes: Buffer.from(m[3], 'hex') });
     } else if ((m = line.match(/^\[ble\] t=([\d.]+)s (.*)$/))) {
       this.ble.push(parseBle(+m[1], m[2]));
     } else if ((m = line.match(/^\[emu\] chip reset at t=([\d.]+)s: cause (0x[0-9a-f]+) \((\w+)\)/))) {

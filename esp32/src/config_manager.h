@@ -33,6 +33,10 @@ namespace ConfigKeys {
     const char* const DITHER = "de"; // per-strip temporal-dither opt-in (bool), optional
     const char* const AUTO_WHITE = "aw"; // RGBW auto-white mode (u8, AutoWhiteMode), optional
     const char* const W_LED_COLOR = "wc"; // white-die color packed 0xRRGGBB (u32), optional
+    // Network strips only (chipset NET_*):
+    const char* const NET_HOST = "host";  // target: mDNS name, DNS name or IP literal (string)
+    const char* const NET_PORT = "port";  // u16, 0 = protocol default
+    const char* const NET_OFFSET = "noff"; // u32: DDP first pixel / Art-Net & sACN first universe
 } // namespace ConfigKeys
 
 // Structure to hold the complete configuration for serialization/deserialization
@@ -72,15 +76,28 @@ public:
         // Strips Array
         mpack_write_cstr(&writer, ConfigKeys::STRIPS);
         size_t numStrips = _ledManager.getNumStrips();
-        mpack_start_array(&writer, numStrips);
+        // Play together's runtime strips are never saved; they exist while the group does.
+        size_t saved = 0;
+        for (size_t i = 0; i < numStrips; ++i) {
+            const LedBus* bus = _ledManager.getStrip(i);
+            if (bus && !bus->getConfig().netRuntime) saved++;
+        }
+        mpack_start_array(&writer, saved);
 
         for (size_t i = 0; i < numStrips; ++i) {
             const LedBus* bus = _ledManager.getStrip(i);
-            if (bus) {
+            if (bus && !bus->getConfig().netRuntime) {
                 const LedStripConfig& stripConfig = bus->getConfig();
+                const bool net = stripConfig.isNetwork();
                 // Each strip is a map (15 key-value pairs incl. clock pin, SPI clock, gamma,
-                // white point, dither, auto-white mode + white-die color)
-                mpack_start_map(&writer, 15);
+                // white point, dither, auto-white mode + white-die color; 3 more on a network
+                // strip: its target host, port and offset)
+                mpack_start_map(&writer, net ? 18 : 15);
+                if (net) {
+                    mpack_write_cstr(&writer, ConfigKeys::NET_HOST);   mpack_write_cstr(&writer, stripConfig.host);
+                    mpack_write_cstr(&writer, ConfigKeys::NET_PORT);   mpack_write_u16(&writer, stripConfig.netPort);
+                    mpack_write_cstr(&writer, ConfigKeys::NET_OFFSET); mpack_write_u32(&writer, stripConfig.netOffset);
+                }
                 mpack_write_cstr(&writer, ConfigKeys::CHIPSET);
                 mpack_write_u8(&writer, static_cast<uint8_t>(stripConfig.chipset));
                 mpack_write_cstr(&writer, ConfigKeys::PIN);
@@ -279,6 +296,12 @@ public:
                             stripConfig.wLedR = (wc >> 16) & 0xFF;
                             stripConfig.wLedG = (wc >> 8) & 0xFF;
                             stripConfig.wLedB = wc & 0xFF;
+                        } else if (strcmp(key_buffer, ConfigKeys::NET_HOST) == 0) {
+                            mpack_expect_cstr(&reader, stripConfig.host, sizeof(stripConfig.host));
+                        } else if (strcmp(key_buffer, ConfigKeys::NET_PORT) == 0) {
+                            stripConfig.netPort = mpack_expect_u16(&reader);
+                        } else if (strcmp(key_buffer, ConfigKeys::NET_OFFSET) == 0) {
+                            stripConfig.netOffset = mpack_expect_u32(&reader);
                         } else {
                             // Unknown/extra key (e.g. a field a different firmware build writes, like
                             // the dither flag): skip its value but KEEP the strip. Invalidating the
@@ -332,13 +355,14 @@ public:
         Serial.printf("Number of strips: %d\n", config.strips.size());
         
         bool allStripsAdded = true;
+        uint8_t nextRmt = 0;
         for (size_t i = 0; i < config.strips.size(); i++) {
             LedStripConfig stripConfig = config.strips[i];
             // RMT channel is an implementation detail, not a user setting: each strip
-            // needs its own hardware lane, so just assign sequentially by index. This
-            // ignores whatever the app sent (which defaulted every strip to 0 and made
-            // them collide).
-            stripConfig.rmtChannel = (uint8_t)i;
+            // needs its own hardware lane, so just assign sequentially. This ignores
+            // whatever the app sent (which defaulted every strip to 0 and made them
+            // collide). Network strips drive no pin and take no lane.
+            stripConfig.rmtChannel = stripConfig.isNetwork() ? 0 : nextRmt++;
             Serial.printf("Strip %d:\n", i);
             Serial.printf("  Chipset: %d\n", static_cast<int>(stripConfig.chipset));
             Serial.printf("  Pin: %d\n", stripConfig.pin);
@@ -408,6 +432,8 @@ public:
         return false;
     }
     
+    // The configured strips. Play together's runtime strips are left out (they always come
+    // after the configured ones, so indices still line up with the manager's strips).
     FullLedConfiguration getCurrentConfigurationFromManager() const {
         FullLedConfiguration currentConfig;
         currentConfig.globalBrightness = _ledManager.getGlobalBrightness();
@@ -415,7 +441,7 @@ public:
 
         for (size_t i = 0; i < _ledManager.getNumStrips(); ++i) {
             const LedBus* bus = _ledManager.getStrip(i);
-            if (bus) {
+            if (bus && !bus->getConfig().netRuntime) {
                 currentConfig.strips.push_back(bus->getConfig());
             }
         }
@@ -476,6 +502,7 @@ public:
     //   ledIndex = physical LED for that grid cell, or -1 for a gap). Absent file => grid.
     void loadStripLayouts() {
         for (size_t i = 0; i < _ledManager.getNumStrips(); i++) {
+            { const LedBus* st = _ledManager.getStrip(i); if (st && st->getConfig().netRuntime) continue; } // layout given at runtime
             char path[24];
             snprintf(path, sizeof(path), "/layout_%u.bin", (unsigned)i);
             if (!LittleFS.exists(path)) { LedBus* st = _ledManager.getStrip(i); if (st) st->clearLayout(); continue; }

@@ -721,8 +721,9 @@ void PatternRendererBase::render() {
         // While fading, the composite IS the frame, wherever it was assembled.
         const CRGB* patternBuffer = fading ? composite : getBuffer(currentPattern.outputBuffer);
         if (!patternBuffer) continue;
-        if (onBeforeShow) {
+        if (onBeforeShow && !config.isNetwork()) {
             // Current estimate: the frame's average pixel, times this strip's LED count.
+            // (Network strips are powered by whatever they're sent to, not by this device.)
             const uint32_t cells = (uint32_t)w * (uint32_t)h;
             uint32_t sum = 0;
             for (uint32_t c = 0; c < cells; c++) sum += (uint32_t)patternBuffer[c].r + patternBuffer[c].g + patternBuffer[c].b;

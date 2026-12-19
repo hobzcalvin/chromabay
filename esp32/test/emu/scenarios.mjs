@@ -709,6 +709,71 @@ export const scenarios = [
   },
 
   {
+    name: 'net-strip',
+    what: 'network strips send their pixels over Wi-Fi: DDP with PUSH on the last packet, Art-Net one universe per 170 pixels plus ArtSync, both at the rendered colour times brightness; the target and protocol survive the reboot into Wi-Fi mode; on Bluetooth they stay silent and say so',
+    async run() {
+      const h = await handles(S3);
+      const SET = need(h, 'LED_CONFIG_SET').handle, GET = need(h, 'LED_CONFIG_GET').handle;
+      const BRI = 128, GW = '10.0.2.2';
+      const wired = { cs: 22, pin: 8, num: STRIP, co: 2, rmt: 0, w: STRIP, h: 1, ort: 0, gm: 100, wp: 0xffffff, de: false };
+      const net = (o) => ({ co: 0, rmt: 0, h: 1, ort: 0, gm: 100, wp: 0xffffff, de: false, pin: 0, ...o });
+      const DDP_N = 20, ART_N = 200, DDP_OFF = 7, ART_UNI = 3;
+      const cfg = { gb: BRI, strips: [
+        wired,
+        net({ cs: 70, num: DDP_N, w: DDP_N, host: GW, noff: DDP_OFF }),            // DDP, default port
+        net({ cs: 71, num: ART_N, w: ART_N, host: GW, port: 6454, noff: ART_UNI }), // Art-Net, two universes
+      ] };
+      const shown = solid('EmuNetRed', 0);
+      const sc = new Script().connect(CONNECT).mtu(3.05, 517).write(3.1, need(h, 'BRIGHTNESS').handle, [BRI]);
+      pushPattern(sc, 3.2, h, shown, false);
+      sc.write(3.6, SET, msgpackEncode(cfg)).readLong(4.6, GET);
+      sc.write(6.0, need(h, 'COMM_CONFIG').handle, msgpackEncode({ mode: 'wifi', ssid: WIFI_SSID, pass: WIFI_PASS }));
+      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 13,
+                                 extra: ['--wifi', `ssid=${WIFI_SSID},psk=${WIFI_PASS}`] });
+      checkHealthy(run, { expectedResets: 1 });
+
+      // On Bluetooth: saved and read back, with a status that says there is no Wi-Fi to send on.
+      const got = msgpackDecode(oneRead(run, GET, 4.6, 'LED config on Bluetooth'));
+      const s = got.strips || [];
+      check(s.length === 3 && s[1].host === GW && s[1].noff === DDP_OFF && s[2].port === 6454 && s[2].noff === ART_UNI,
+        () => `LED config read back: ${JSON.stringify(s)}`, run);
+      check(s[1].drv === 'net' && s[1].nst === 'nolink', () => `network strip on a Bluetooth boot: drv=${s[1].drv} nst=${s[1].nst}`, run);
+      check(!run.udp.some((u) => u.t < 6.0), 'a network strip sent packets on a Bluetooth boot', run);
+
+      // On Wi-Fi: the renderer's frame goes out on both.
+      check(run.has('Transport: WiFi/TCP', 1), 'no Wi-Fi boot', run);
+      const want = await wasmRender(shown.nodes[0].t, shown.nodes[0].p, { width: DDP_N, height: 1 });
+      const scaled = want.map((c) => scaledRgb(c, BRI));
+      const close = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 1);
+
+      const ddp = run.udp.filter((u) => u.port === 4048);
+      check(ddp.length > 20, `only ${ddp.length} DDP packets on Wi-Fi`, run);
+      const d = ddp[ddp.length - 1].bytes;
+      check((d[0] & 0xc1) === 0x41 && d[2] === 0x0b && d[3] === 1, () => `DDP header ${d.subarray(0, 10).toString('hex')}: want v1|PUSH, RGB8, id 1`, run);
+      check(d.readUInt32BE(4) === DDP_OFF * 3 && d.readUInt16BE(8) === DDP_N * 3 && d.length === 10 + DDP_N * 3,
+        () => `DDP offset ${d.readUInt32BE(4)} length ${d.readUInt16BE(8)}; want ${DDP_OFF * 3} / ${DDP_N * 3}`, run);
+      for (let i = 0; i < DDP_N; i++) {
+        const px = [d[10 + i * 3], d[11 + i * 3], d[12 + i * 3]];
+        check(close(px, scaled[i]), () => `DDP pixel ${i} ${px}; want ${scaled[i]} (rendered x brightness ${BRI})`, run);
+      }
+
+      const art = run.udp.filter((u) => u.port === 6454 && u.bytes.subarray(0, 8).toString('latin1') === 'Art-Net\0');
+      const dmx = art.filter((u) => u.bytes.readUInt16LE(8) === 0x5000);
+      const sync = art.filter((u) => u.bytes.readUInt16LE(8) === 0x5200);
+      check(dmx.length > 20 && sync.length > 10, `Art-Net: ${dmx.length} OpDmx, ${sync.length} OpSync`, run);
+      const lastSync = sync[sync.length - 1].t;
+      const frame = dmx.filter((u) => u.t <= lastSync).slice(-2);
+      const unis = frame.map((u) => u.bytes.readUInt16LE(14));
+      const lens = frame.map((u) => u.bytes.readUInt16BE(16));
+      check(unis[0] === ART_UNI && unis[1] === ART_UNI + 1 && lens[0] === 510 && lens[1] === (ART_N - 170) * 3,
+        () => `Art-Net frame universes ${unis} lengths ${lens}; want ${ART_UNI},${ART_UNI + 1} and 510,${(ART_N - 170) * 3}`, run);
+      const red = scaledRgb([255, 0, 0], BRI);
+      const first = [...frame[0].bytes.subarray(18, 21)];
+      check(close(first, scaled[0]) || close(first, red), () => `Art-Net first pixel ${first}; want about ${scaled[0]}`, run);
+    },
+  },
+
+  {
     name: 'audio-input',
     what: 'AUDIO_CONFIG: a mic pin that clashes with the button is refused with a reason; the simulated input drives an Audio node (Beat) so the LEDs pulse at 120 bpm; settings survive a reboot',
     async run() {

@@ -1011,7 +1011,20 @@ uint8_t* serializeLedConfigMpack(size_t* outLen) {
         // Every field the config file stores, keys shared with ConfigKeys. The app reads
         // gm/wp/de back and writes them on the next save, so omitting them here reset gamma,
         // white point and dither to defaults whenever any LED setting was saved.
-        mpack_start_map(&writer, 16);
+        const bool net = strip.isNetwork();
+        const size_t si = stripIdx;
+        mpack_start_map(&writer, net ? 21 : 16);
+        if (net) {
+            mpack_write_cstr(&writer, LedConfig::ConfigKeys::NET_HOST);   mpack_write_cstr(&writer, strip.host);
+            mpack_write_cstr(&writer, LedConfig::ConfigKeys::NET_PORT);   mpack_write_u16(&writer, strip.netPort);
+            mpack_write_cstr(&writer, LedConfig::ConfigKeys::NET_OFFSET); mpack_write_u32(&writer, strip.netOffset);
+            // Read-only status for the app's status line: the resolved IP, or "resolving",
+            // "notfound", "nolink" (a Bluetooth boot has no WiFi to send on); and frames sent.
+            const LedConfig::LedBus* bus = ledMgr.getStrip(si);
+            const NetOutputBus* nb = bus ? bus->netBus() : nullptr;
+            mpack_write_cstr(&writer, "nst"); mpack_write_cstr(&writer, NetOut::statusOf(nb ? nb->slot() : -1).c_str());
+            mpack_write_cstr(&writer, "nfr"); mpack_write_u32(&writer, nb ? nb->framesSent() : 0);
+        }
         mpack_write_cstr(&writer, "cs");  mpack_write_u8(&writer, static_cast<uint8_t>(strip.chipset));
         mpack_write_cstr(&writer, "pin"); mpack_write_u8(&writer, strip.pin);
         mpack_write_cstr(&writer, "clk"); mpack_write_u8(&writer, strip.clockPin);
@@ -1861,6 +1874,7 @@ static bool pinUsedByStrip(int pin) {
         const LedConfig::LedBus* b = ledMgr.getStrip(i);
         if (!b) continue;
         const LedConfig::LedStripConfig& c = b->getConfig();
+        if (c.isNetwork()) continue; // no pins
         if ((int)c.pin == pin) return true;
         if (LedConfig::isFourWire(c.chipset) && (int)c.clockPin == pin) return true;
     }
@@ -2750,6 +2764,12 @@ void processReceivedLedConfig() {
                             stripConfig.wLedR = (wc >> 16) & 0xFF;
                             stripConfig.wLedG = (wc >> 8) & 0xFF;
                             stripConfig.wLedB = wc & 0xFF;
+                        } else if (strcmp(strip_key, LedConfig::ConfigKeys::NET_HOST) == 0) {
+                            mpack_expect_cstr(&reader, stripConfig.host, sizeof(stripConfig.host));
+                        } else if (strcmp(strip_key, LedConfig::ConfigKeys::NET_PORT) == 0) {
+                            stripConfig.netPort = mpack_expect_u16(&reader);
+                        } else if (strcmp(strip_key, LedConfig::ConfigKeys::NET_OFFSET) == 0) {
+                            stripConfig.netOffset = mpack_expect_u32(&reader);
                         } else {
                             mpack_discard(&reader);
                         }
@@ -3150,6 +3170,7 @@ static void startBlink() {
         if (std::find(blinkPins.begin(), blinkPins.end(), p) == blinkPins.end()) blinkPins.push_back(p);
     };
     for (const auto& s : blinkSaved.strips) {
+        if (s.isNetwork()) continue; // nothing to blink: its pixels go over WiFi
         addPin(s.pin);
         if (LedConfig::isFourWire(s.chipset)) addPin(s.clockPin);
     }
@@ -3483,6 +3504,7 @@ static int audioPinConflict(const AudioInput::Settings& a) {
         if (p < 0) continue;
         if (p == buttonPin) return p;
         for (const auto& st : cfg.strips) {
+            if (st.isNetwork()) continue;
             if (p == (int)st.pin) return p;
             if (LedConfig::isFourWire(st.chipset) && p == (int)st.clockPin) return p;
         }
@@ -4346,6 +4368,9 @@ namespace WifiLink {
     static void startServer() {
         server.begin();
         server.setNoDelay(true);
+        // Network strips can send from here on (they stay silent on a Bluetooth boot).
+        NetOut::linkUp() = true;
+        NetOut::startResolver();
         // mDNS: advertise _chromabay._tcp so the app can discover us without a fixed IP,
         // and resolve <host>.local. Sanitize the name to a valid DNS label (lowercase,
         // [a-z0-9-], no leading/trailing hyphen) so e.g. "ChromaBay ED30" → chromabay-ed30.local.

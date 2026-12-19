@@ -28,7 +28,18 @@ enum class LedChipset : uint8_t {
     SK9822_SPI = 26,    // For SK9822 (APA102 protocol). Driven with its 5-bit current level per
                         // pixel ("HD", see sk9822_hd.h) over hardware SPI when available.
     // WS2801_SPI = 23, // (future) WS2801 (NeoRbgFeature with Ws2801 SPI method)
+
+    // Network strips: no pins; the strip's pixels are sent over WiFi to another device
+    // (net_output.h). The value picks the protocol.
+    NET_DDP = 70,
+    NET_ARTNET = 71,
+    NET_SACN = 72,
 };
+
+// True for strips that send their pixels over the network instead of driving a pin.
+inline bool isNetwork(LedChipset cs) {
+    return cs == LedChipset::NET_DDP || cs == LedChipset::NET_ARTNET || cs == LedChipset::NET_SACN;
+}
 
 // True for chipsets that need a clock pin in addition to the data pin (4-wire SPI LEDs).
 inline bool isFourWire(LedChipset cs) {
@@ -122,6 +133,9 @@ enum InternalLedType : uint8_t {
     // SK9822 with its per-pixel 5-bit current level (DotStarLbgrFeature, level in W).
     ITYPE_ESP32_SK9822_HD_SPI = 101,   // DotStarLbgrFeature + DotStarSpiHzMethod (10 MHz default)
     ITYPE_ESP32_SK9822_HD_BITBANG = 102, // DotStarLbgrFeature + DotStarMethod
+
+    // A network strip (NetOutputBus in net_output.h): DDP / Art-Net / sACN over WiFi.
+    ITYPE_NET_OUTPUT = 110,
 };
 
 } // namespace LedConfig
