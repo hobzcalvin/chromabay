@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { LedConfiguration, LedStripConfig } from '$lib/ble';
-  import { LedChipsets, ColorOrders, isFourWireChipset, isSingleCoreChip, uploadStripLayout, getStripLayout, defaultSpiKhz, outputPinProblem } from '$lib/ble';
+  import { LedChipsets, ColorOrders, isFourWireChipset, isSingleCoreChip, uploadStripLayout, getStripLayout, defaultSpiKhz, outputPinProblem, isNetworkChipset, validNetHost, NETWORK_OUTPUT_FEAT } from '$lib/ble';
+  import { isWifiId } from '$lib/transport';
+  import NetworkStripTarget from './NetworkStripTarget.svelte';
   import { getRotation, getFlipH, getSerpentine, setRotation, setFlipH, setSerpentine } from '$lib/ble';
   import LayoutPreview from './LayoutPreview.svelte';
   import { saveStart, saveDone, saveFail, showProblem, lastTouched } from '$lib/saveIndicator';
@@ -179,6 +181,10 @@
     for (const [i, strip] of (settings.ledConfig?.strips ?? []).entries()) {
       const n = `Strip ${i + 1}`;
       if (!strip.numLeds || strip.numLeds < 1) return `${n} needs a LED count.`;
+      if (isNetworkChipset(strip.chipset)) {
+        if (!validNetHost(strip.host)) return `${n} needs a target: a name like lights.local, or an IP address.`;
+        continue;
+      }
       if (!Number.isInteger(strip.pin) || strip.pin < 0 || strip.pin > 48) return `${n} needs a data pin (0–48).`;
       const dp = outputPinProblem(chip, strip.pin);
       if (dp) return `${n}: GPIO ${strip.pin} ${dp}.`;
@@ -244,6 +250,31 @@
     /** Write to the device: everything (name, button pin, LEDs), or only the LED config. */
     onSaveConfig: (deviceId: string, only?: 'led') => void | Promise<void>;
   } = $props();
+
+  // ---- Network strips ---------------------------------------------------------------------
+  // A strip whose pixels go over WiFi to another device. It renders like any strip, at its own
+  // size: every device lays its strips out in the same coordinate space, so a target the same
+  // size as a strip here shows the same picture.
+  const canNetwork = $derived((settings.deviceInfo?.feat ?? 0) >= NETWORK_OUTPUT_FEAT);
+  const onWifi = $derived(isWifiId(deviceId) || (settings.deviceInfo?.mode ?? settings.mode_active) === 'wifi');
+  function addNetworked() {
+    if (!settings.ledConfig) return;
+    const strip: LedStripConfig = {
+      chipset: LedChipsets.NET_DDP,
+      pin: 0,
+      clockPin: 0,
+      numLeds: null,
+      colorOrder: ColorOrders.RGB,
+      rmtChannel: 0,
+      width: null,
+      height: null,
+      orientation: 0,
+      host: '',
+      netPort: 0,
+      netOffset: 0,
+    };
+    settings.ledConfig.strips = [...settings.ledConfig.strips, strip];
+  }
 
   // Build ID with prefix
   function buildId(base: string, stripIndex?: number): string {
@@ -342,18 +373,29 @@
       <div class="strips-section">
         <div class="section-header">
           <h5>LED Strips ({settings.ledConfig.strips.length})</h5>
-          <button class="btn primary small" onclick={() => onAddStrip(deviceId)}>Add Strip</button>
+          <span class="add-buttons">
+            <button class="btn primary small" onclick={() => onAddStrip(deviceId)}>Add Strip</button>
+            {#if canNetwork}
+              <button class="btn primary small" onclick={addNetworked}
+                title="A strip whose pixels go over WiFi to another device (WLED, Art-Net, sACN or another ChromaBay)">Add Networked</button>
+            {/if}
+          </span>
         </div>
 
         {#each settings.ledConfig.strips as strip, index}
           {@const pl = parsedLayout(index)}
           {@const mode = modeOf(index, strip)}
+          {@const net = isNetworkChipset(strip.chipset)}
           <div class="strip-card">
             <div class="strip-header">
-              <h6>Strip {index + 1}</h6>
+              <h6>Strip {index + 1}{net ? ' · Networked' : ''}</h6>
               <button class="btn danger small" onclick={() => onRemoveStrip(deviceId, index)} disabled={settings.ledConfig.strips.length <= 1}>Remove</button>
             </div>
             <div class="strip-controls">
+              {#if net}
+              <NetworkStripTarget {strip} {deviceId} {onWifi} ownName={settings.deviceInfo?.name ?? ''}
+                idFor={(base) => buildId(base, index)} onShape={() => { delete stripMode[index]; }} />
+              {:else}
               <div class="control-row">
                 <label class="full">
                   Chipset:
@@ -420,6 +462,7 @@
                 {#if spiNote(index, strip)}
                   <p class="chipset-warn">⚠ {spiNote(index, strip)}</p>
                 {/if}
+              {/if}
               {/if}
               <div class="shape-choice" role="radiogroup" aria-label="Strip shape">
                 {#each (layoutSupported ? ['strip', 'matrix', 'custom'] : ['strip', 'matrix']) as m}
@@ -528,6 +571,7 @@
                   <div><LayoutPreview width={cp.width} height={cp.height} map={cp.map} /></div>
                 {/if}
               {/if}
+              {#if !net}
               <details class="sub-section">
                 <summary>Color correction</summary>
                 <div class="control-row">
@@ -553,6 +597,7 @@
                   </label>
                 </div>
               </details>
+              {/if}
             </div>
           </div>
         {/each}
@@ -660,6 +705,7 @@
   .section-header h5 {
     margin: 0;
   }
+  .add-buttons { display: flex; gap: 0.5rem; flex-wrap: wrap; justify-content: flex-end; }
 
   .strip-card {
     background: rgba(255, 255, 255, 0.03);

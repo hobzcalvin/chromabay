@@ -98,7 +98,8 @@ const CHARACTERISTIC_UUID_LED_CONFIG_GET = "a0be83ed-8dc9-47f0-ab40-b19721d20ed1
 const CHARACTERISTIC_UUID_LED_CONFIG_SET = "a0be83ee-8dc9-47f0-ab40-b19721d20ed1";
 const CHARACTERISTIC_UUID_LAYOUT_SET = "a0be83f5-8dc9-47f0-ab40-b19721d20ed1"; // arbitrary pixel layout (WLED ledmap), per strip
 const CHARACTERISTIC_UUID_LAYOUT_GET = "a0be83f6-8dc9-47f0-ab40-b19721d20ed1"; // read back a strip's layout (notify-chunked)
-const CHARACTERISTIC_UUID_LIBRARY_DUMP = "a0be83f9-8dc9-47f0-ab40-b19721d20ed1"; // read the device's stored library (notify-chunked)
+const CHARACTERISTIC_UUID_LIBRARY_DUMP = "a0be83f9-8dc9-47f0-ab40-b19721d20ed1";
+const CHARACTERISTIC_UUID_NET_FIND = "a0be83e0-8dc9-47f0-ab40-b19721d20ed1"; // Find: what on the network can show pixels (WiFi boots) // read the device's stored library (notify-chunked)
 const CHARACTERISTIC_UUID_CALIBRATION = "a0be83f7-8dc9-47f0-ab40-b19721d20ed1"; // auto-layout structured-light flash control
 const CHARACTERISTIC_UUID_BLINK_PINS = "a0be83fe-8dc9-47f0-ab40-b19721d20ed1"; // toggle every strip data/clock pin for 10 s (feat>=5)
 const CHARACTERISTIC_UUID_LIBRARY_CMD = "a0be83f8-8dc9-47f0-ab40-b19721d20ed1"; // on-device pattern library ops (clear / delete-by-name)
@@ -334,6 +335,17 @@ export interface DeviceSettings {
   rlyinv?: number;          // 1 = relay is active low
   mode_active?: 'ble' | 'wifi';
   ip?: string;
+  // Play together (feat>=12): devices on one network, in one named group, play as one. The
+  // strongest (or the preferred) one renders for all of them over DDP.
+  pt?: number;              // 1 = on
+  ptgrp?: string;           // group name (devices only join a group of the same name)
+  ptpref?: number;          // 1 = prefer this device as the one that renders
+  // On a WiFi boot, how it's going: this device's role, who leads, who is in the group.
+  ptrole?: 'off' | 'solo' | 'leader' | 'follower';
+  ptlead?: string;
+  ptleadip?: string;
+  ptpeers?: { name: string; ip: string; lead: number }[];
+  ptstrips?: { from: string; strip: number; num: number }[];  // leader: the others' strips it drives
 }
 // A patch written to COMM_CONFIG (msgpack). All fields optional; changing mode/ssid/pass reboots the device.
 export interface DeviceSettingsPatch {
@@ -354,6 +366,9 @@ export interface DeviceSettingsPatch {
   sdw?: number;             // day-of-week bitmask, bit0=Sun..bit6=Sat
   rly?: number;             // relay GPIO (feat>=10): -1 = none, RELAY_BOARD_DEFAULT = back to the board's default
   rlyinv?: boolean;         // relay active low
+  pt?: boolean;             // Play together on
+  ptgrp?: string;           // group name, up to 24 bytes
+  ptpref?: boolean;         // prefer this device as the one that renders
 }
 /** Write as `rly` to put the relay back on the firmware's board default (GPIO37 on ESP32-S3). */
 export const RELAY_BOARD_DEFAULT = -2;
@@ -1881,6 +1896,17 @@ export interface LedStripConfig {
   // carried from the device's report back into every save so a save doesn't reset them.
   autoWhite?: number;
   whiteLedColor?: number;
+  // Network strips (chipset NET_DDP / NET_ARTNET / NET_SACN): pixels go over WiFi to another
+  // device instead of out of a pin. `host` is a name.local or an IP; `netPort` 0 = the
+  // protocol's standard port; `netOffset` is the start pixel (DDP) or start universe
+  // (Art-Net, sACN) on the target.
+  host?: string;
+  netPort?: number;
+  netOffset?: number;
+  // Read-only, reported by the device: the target's resolved IP, or 'resolving', 'notfound',
+  // 'nolink' (no WiFi this boot); and how many frames it has sent. Never sent back.
+  netStatus?: string;
+  netFrames?: number;
 }
 
 export interface LedConfiguration {
@@ -1930,8 +1956,32 @@ export const LedChipsets = {
   SM16825_RGBCW: 65,
   // 4-wire SPI (clock + data) — these expose a clock-pin input in the UI.
   APA102_SPI: 25,
-  SK9822_SPI: 26
+  SK9822_SPI: 26,
+  // Network output: no pin, the strip's pixels go over WiFi (led_types.h NET_*).
+  NET_DDP: 70,
+  NET_ARTNET: 71,
+  NET_SACN: 72
 } as const;
+
+/** A strip whose pixels go over the network instead of a data pin. Mirrors led_types.h isNetwork(). */
+export function isNetworkChipset(chipset: number): boolean {
+  return chipset === LedChipsets.NET_DDP || chipset === LedChipsets.NET_ARTNET || chipset === LedChipsets.NET_SACN;
+}
+
+/** The network protocols a strip can send, in the order the picker shows them. */
+export const NetworkProtocols = [
+  { chipset: LedChipsets.NET_DDP, name: 'DDP', port: 4048, offsetLabel: 'Start pixel', offsetMin: 0 },
+  { chipset: LedChipsets.NET_ARTNET, name: 'Art-Net', port: 6454, offsetLabel: 'Start universe', offsetMin: 0 },
+  { chipset: LedChipsets.NET_SACN, name: 'sACN (E1.31)', port: 5568, offsetLabel: 'Start universe', offsetMin: 1 },
+] as const;
+
+/** A target the firmware's network output can resolve: an IPv4 address or a DNS / mDNS name. */
+export function validNetHost(host: string | undefined): boolean {
+  const h = (host ?? '').trim();
+  if (!h || h.length > 63) return false;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) return h.split('.').every((n) => +n <= 255);
+  return /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$/.test(h);
+}
 
 // Chipsets that need a clock pin in addition to the data pin (4-wire SPI). Must mirror
 // led_types.h isFourWire().
@@ -2053,6 +2103,11 @@ export async function getLedConfiguration(deviceId: string): Promise<LedConfigur
           ...(typeof strip.wc === 'number' ? { whiteLedColor: strip.wc } : {}),
           ...(typeof strip.khz === 'number' ? { spiKhz: strip.khz } : {}),
           ...(typeof strip.drv === 'string' ? { driver: strip.drv } : {}),
+          ...(typeof strip.host === 'string' ? { host: strip.host } : {}),
+          ...(typeof strip.port === 'number' ? { netPort: strip.port } : {}),
+          ...(typeof strip.noff === 'number' ? { netOffset: strip.noff } : {}),
+          ...(typeof strip.nst === 'string' ? { netStatus: strip.nst } : {}),
+          ...(typeof strip.nfr === 'number' ? { netFrames: strip.nfr } : {}),
         };
       })
     };
@@ -2077,6 +2132,10 @@ export function encodeLedConfig(config: LedConfiguration): Uint8Array {
   const validPin = (p: unknown) => typeof p === 'number' && Number.isInteger(p) && p >= 0 && p <= 48;
   config.strips.forEach((strip, i) => {
     const which = config.strips.length > 1 ? `Strip ${i + 1}: ` : '';
+    if (isNetworkChipset(strip.chipset)) {
+      if (!validNetHost(strip.host)) throw new Error(`${which}enter where to send it: a name like lights.local, or an IP address.`);
+      return;
+    }
     if (!validPin(strip.pin)) throw new Error(`${which}enter a data pin (a GPIO number from 0 to 48).`);
     if (isFourWireChipset(strip.chipset) && !validPin(strip.clockPin)) {
       throw new Error(`${which}enter a clock pin (a GPIO number from 0 to 48).`);
@@ -2086,7 +2145,7 @@ export function encodeLedConfig(config: LedConfiguration): Uint8Array {
     gb: config.globalBrightness,
     strips: config.strips.map(strip => ({
       cs: strip.chipset,
-      pin: strip.pin,
+      pin: isNetworkChipset(strip.chipset) ? 0 : strip.pin,
       clk: strip.clockPin ?? 0,
       num: strip.numLeds ?? 0,
       co: strip.colorOrder,
@@ -2100,6 +2159,11 @@ export function encodeLedConfig(config: LedConfiguration): Uint8Array {
       ...(strip.autoWhite !== undefined ? { aw: strip.autoWhite } : {}),
       ...(strip.whiteLedColor !== undefined ? { wc: strip.whiteLedColor } : {}),
       ...(strip.spiKhz !== undefined ? { khz: Math.max(0, Math.min(65535, Math.round(strip.spiKhz))) } : {}),
+      ...(isNetworkChipset(strip.chipset) ? {
+        host: (strip.host ?? '').trim(),
+        port: Math.max(0, Math.min(65535, Math.round(strip.netPort ?? 0))),
+        noff: Math.max(0, Math.round(strip.netOffset ?? 0)),
+      } : {}),
     }))
   };
   return msgpackEncode(esp32Config) as Uint8Array;
@@ -2277,6 +2341,9 @@ export async function getStripLayout(
 // so with device info "wled":1). Served over LAYOUT_GET under these request codes.
 export const WLED_FILES = { CFG: 0xf0, LEDMAP: 0xf1, LAST: 0xfa, RETIRE: 0xff } as const;
 export const WLED_IMPORT_FEAT = 8;
+
+/** Firmware that has network strips, Find and Play together. */
+export const NETWORK_OUTPUT_FEAT = 12;
 
 /** Read one of WLED's files from the device as text (null if absent or unreadable). */
 export async function readWledFile(deviceId: string, code: number): Promise<string | null> {
@@ -2571,4 +2638,91 @@ function stopTimestampSync(deviceId: string): void {
     timestampSyncIntervals.delete(deviceId);
     console.log(`[Timestamp Sync] Stopped periodic sync for device ${deviceId}`);
   }
+}
+
+// ---- Find: what on the device's network can show pixels ----------------------------------
+// The DEVICE searches (it is the one that will send to the target, so it is the one whose
+// network matters): mDNS for ChromaBay and WLED, and an ArtPoll for any Art-Net node.
+// Only a WiFi boot has a network to search; over Bluetooth the answer is link:false.
+
+export interface NetFindResult {
+  name: string;
+  host: string;         // what to put in a strip's target: name.local, or the IP
+  ip: string;
+  kind: 'chromabay' | 'wled' | 'artnet' | string;
+  leds?: number;        // when the target says
+  uni?: number;         // Art-Net: the node's first universe
+}
+
+export interface NetFindReport {
+  scanning: boolean;
+  link: boolean;        // false: this boot has no WiFi to search on
+  found: NetFindResult[];
+}
+
+/** The size a target reports for itself, for "Copy shape from target". */
+export interface NetTargetShape {
+  numLeds: number;
+  width: number;
+  height: number;
+  kind?: string;
+}
+
+function parseJsonSafe(text: string): any {
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+// One request at a time on the Find endpoint: a scan and a shape share its notifications.
+let netFindBusy: Promise<unknown> = Promise.resolve();
+
+async function netFindRequest<T>(deviceId: string, command: string, accept: (j: any) => T | undefined, timeoutMs: number): Promise<T> {
+  const run = async () => {
+    let done!: (v: T) => void;
+    let fail!: (e: Error) => void;
+    const result = new Promise<T>((res, rej) => { done = res; fail = rej; });
+    const timer = setTimeout(() => fail(new Error('The device did not answer.')), timeoutMs);
+    try {
+      await startNotifications(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_NET_FIND, (text) => {
+        const v = accept(parseJsonSafe(text));
+        if (v !== undefined) done(v);
+      });
+      await writeCharacteristic(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_NET_FIND, command);
+      return await result;
+    } finally {
+      clearTimeout(timer);
+      await stopNotifications(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_NET_FIND).catch(() => {});
+    }
+  };
+  const p = netFindBusy.then(run, run);
+  netFindBusy = p.catch(() => {});
+  return p;
+}
+
+/** Ask the device what on its network can show pixels. Takes about 3 seconds. */
+export async function findNetworkTargets(deviceId: string): Promise<NetFindReport> {
+  return netFindRequest(deviceId, 'scan', (j) => {
+    if (!j || !Array.isArray(j.found) || j.scanning) return undefined;
+    return { scanning: false, link: !!j.link, found: j.found as NetFindResult[] };
+  }, 8000);
+}
+
+/**
+ * The size of a target: a ChromaBay's layout document, or a WLED's LED count and matrix.
+ * null when the target didn't say (or isn't either).
+ */
+export async function fetchNetworkTargetShape(deviceId: string, host: string): Promise<NetTargetShape | null> {
+  const j = await netFindRequest(deviceId, `shape:${host.trim()}`, (j) => (j && 'shape' in j ? j : undefined), 10000);
+  return shapeFromReport(j);
+}
+
+/** Reduce a target's report to one strip's shape. Exported for tests. */
+export function shapeFromReport(j: any): NetTargetShape | null {
+  const strips = Array.isArray(j?.shape?.strips) ? j.shape.strips.filter((s: any) => !s.net && s.num > 0) : [];
+  if (!strips.length) return null;
+  const total = strips.reduce((n: number, s: any) => n + s.num, 0);
+  // One strip: keep its grid. Several: they line up end to end, as the device streams them.
+  if (strips.length === 1 && strips[0].w > 0 && strips[0].h > 0 && strips[0].w * strips[0].h >= total) {
+    return { numLeds: total, width: strips[0].w, height: strips[0].h, kind: j.kind };
+  }
+  return { numLeds: total, width: total, height: 1, kind: j.kind };
 }

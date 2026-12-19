@@ -86,6 +86,25 @@
   let rtUni = $state(0);
   let rtTimeout = $state(10);
   let rtLayout = $state(false);
+  // Play together (feat>=12).
+  const hasGroup = $derived(settings?.pt !== undefined);
+  let ptEnable = $state(false);
+  let ptGroup = $state('Home');
+  let ptPrefer = $state(false);
+  // Up to 24 bytes of UTF-8 (the firmware's limit), cut on a character boundary.
+  function groupName(s: string): string {
+    let out = '';
+    for (const ch of s.trim()) {
+      if (new TextEncoder().encode(out + ch).length > 24) break;
+      out += ch;
+    }
+    return out || 'Home';
+  }
+  const ROLE_TEXT: Record<string, string> = {
+    solo: 'Looking for others in the group…',
+    leader: 'Rendering for the group.',
+    follower: 'Showing the group’s picture.',
+  };
   let schedEnable = $state(false);
   let schedOnStr = $state('20:00');
   let schedOffStr = $state('06:00');
@@ -140,6 +159,9 @@
     rtUni = s.rtuni ?? 0;
     rtTimeout = s.rtto ?? 10;
     rtLayout = (s.rtlayout ?? 0) === 1;
+    ptEnable = (s.pt ?? 0) === 1;
+    ptGroup = s.ptgrp || 'Home';
+    ptPrefer = (s.ptpref ?? 0) === 1;
     schedEnable = (s.sen ?? 0) === 1;
     if (s.son != null) schedOnStr = minToStr(s.son);
     if (s.sof != null) schedOffStr = minToStr(s.sof);
@@ -177,7 +199,7 @@
   // through a time), so the device writes flash once rather than per keystroke. The firmware
   // treats every key as optional and only reboots for mode / WiFi credentials, which these
   // never carry.
-  type Group = 'schedule' | 'behavior' | 'relay' | 'stream' | 'fallback';
+  type Group = 'schedule' | 'behavior' | 'relay' | 'stream' | 'fallback' | 'group';
   const pending = new Set<Group>();
   let applyTimer: ReturnType<typeof setTimeout> | undefined;
   let applying = false;
@@ -197,6 +219,7 @@
                sdw: schedDays & 0x7F, tz: -new Date().getTimezoneOffset() };
     }
     if (g === 'fallback') return { fallback };
+    if (g === 'group') return { pt: ptEnable, ptgrp: groupName(ptGroup), ptpref: ptPrefer };
     if (g === 'behavior') return { sleep: Math.max(0, Math.floor(Number(sleepMin) || 0)), rgbtest: rgbTest };
     if (g === 'stream') {
       return { rtproto: rtProto & rtCaps, rtuni: Math.max(0, Math.floor(Number(rtUni) || 0)),
@@ -367,6 +390,46 @@
           <p class="hint">Stream to this device's IP{settings?.ip ? ` (${settings.ip})` : ''}{usesUniverse ? '' : ' on UDP 4048'}. Takes over live and returns to the pattern {rtTimeout}s after the stream stops.</p>
         {/if}
         </fieldset>
+
+        {#if hasGroup}
+          <h5 class="sub">Play together</h5>
+          <label class="field check">
+            <input type="checkbox" bind:checked={ptEnable} onchange={() => queue('group')} />
+            <span>Play together with other ChromaBays on this WiFi</span>
+          </label>
+          {#if ptEnable}
+            <label class="field row">
+              <span>Group</span>
+              <input type="text" maxlength="24" bind:value={ptGroup} oninput={() => queue('group')} />
+            </label>
+            <label class="field check">
+              <input type="checkbox" bind:checked={ptPrefer} onchange={() => queue('group')} />
+              <span>Prefer this device to render</span>
+            </label>
+            {#if activeMode === 'ble'}
+              <p class="hint">Starts when the device is on WiFi.</p>
+            {:else if settings?.ptrole && settings.ptrole !== 'off'}
+              <p class="hint">
+                {#if settings.ptrole === 'follower'}
+                  Showing the picture from <strong>{settings.ptlead ?? 'the group'}</strong>.
+                {:else}
+                  {ROLE_TEXT[settings.ptrole] ?? ''}
+                {/if}
+                {#if settings.ptpeers?.length}
+                  With {settings.ptpeers.map((p) => p.name || p.ip).join(', ')}.
+                {/if}
+              </p>
+              {#if settings.ptrole === 'leader' && settings.ptstrips?.length}
+                <ul class="group-strips">
+                  {#each settings.ptstrips as s}
+                    <li>From group: {s.from}, strip {s.strip} · {s.num} LEDs</li>
+                  {/each}
+                </ul>
+              {/if}
+            {/if}
+            <p class="hint">Devices with the same group name find each other on this network. The strongest one (or the one you prefer) plays the pattern for all of them, so they stay in step at one brightness. Every device lays its LEDs out in the same space, so a matrix on one device and a matrix the same size on another show the same picture.</p>
+          {/if}
+        {/if}
       {/if}
 
     {:else if tab === 'behavior'}
@@ -499,6 +562,7 @@
   .msg.info { opacity: 0.85; }
 
   .hint { font-size: 0.82rem; opacity: 0.7; margin: 0; }
+  .group-strips { margin: 0.25rem 0 0.5rem; padding-left: 1.1rem; font-size: 0.82rem; opacity: 0.8; }
   fieldset.rt { border: 0; margin: 0; padding: 0; min-width: 0; display: contents; }
   fieldset.rt:disabled { display: block; opacity: 0.45; }
   .hint.warn { color: #fca5a5; opacity: 0.95; }

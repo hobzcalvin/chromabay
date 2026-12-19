@@ -43,7 +43,11 @@
 //     LIBRARY_DUMP 0x01 sends only the pattern on the LEDs; button: a double click while
 //     cycling moves the cycle on, a long press turns cycling on/off (BUTTON_EVENT "cycle");
 //     the advertisement carries the current pattern's hash (manufacturer data, format 1)
-#define FIRMWARE_FEATURES 11
+//  12 network strips (chipset 70 DDP, 71 Art-Net, 72 sACN; "host", "port", "noff"; read-only
+//     "nst" status and "nfr" frames sent); Find (NET_FIND a0be83e0: "scan", "shape:<host>");
+//     the layout document on port 8081 (/layout, /layout.mpk); Play together (settings "pt",
+//     "ptgrp", "ptpref"; on WiFi boots "ptrole", "ptlead", "ptleadip", "ptpeers", "ptstrips")
+#define FIRMWARE_FEATURES 12
 
 // --- Firmware Signature Verification ---
 // ECDSA P-256 Public Key (Raw 64-byte format: 32-byte X + 32-byte Y coordinates)

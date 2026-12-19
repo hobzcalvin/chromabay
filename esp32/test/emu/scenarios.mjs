@@ -559,7 +559,7 @@ export const scenarios = [
 
   {
     name: 'playing-state',
-    what: 'a Live pattern: device info says what is playing and that it is Live only, LIBRARY_DUMP 0x01 sends back just that pattern, and the advertisement carries its name hash (format 1)',
+    what: 'a Live pattern: device info says what is playing and that it is Live only, LIBRARY_DUMP 0x01 sends back just that pattern, and the advertisement carries the brightness and its name hash (format 2)',
     async run() {
       const h = await handles(S3);
       const D = need(h, 'LIBRARY_DUMP'), I = need(h, 'DEVICE_INFO').handle;
@@ -582,11 +582,13 @@ export const scenarios = [
       // FNV-1a 32 of the name, as the app computes it (advertState.ts).
       let hash = 2166136261;
       for (const b of Buffer.from('Live_Now')) { hash ^= b; hash = Math.imul(hash, 16777619) >>> 0; }
+      // Format 2: [len 9][0xff][company 0xffff][format][flags][brightness][hash, low 24 bits].
       const want = Buffer.alloc(10);
-      want[0] = 9; want[1] = 0xff; want.writeUInt16LE(0xffff, 2); want[4] = 1; want[5] = 2; want.writeUInt32LE(hash, 6);
+      want[0] = 9; want[1] = 0xff; want.writeUInt16LE(0xffff, 2); want[4] = 2; want[5] = 2; want[6] = info.bri;
+      want.writeUIntLE(hash & 0xffffff, 7, 3);
       const ads = adverts(run, 5.0);
       check(ads.length > 0, 'no advertisement after the rename', run);
-      check(ads.at(-1).data.includes(want.toString('hex')), () => `advert ${ads.at(-1).data} lacks manufacturer data ${want.toString('hex')} (format 1, Live, hash of Live_Now)`, run);
+      check(ads.at(-1).data.includes(want.toString('hex')), () => `advert ${ads.at(-1).data} lacks manufacturer data ${want.toString('hex')} (format 2, Live, brightness ${info.bri}, hash of Live_Now)`, run);
       check(ads.at(-1).services.includes(SERVICE_UUID), 'advert lost the service UUID', run);
     },
   },
@@ -1087,7 +1089,7 @@ export const scenarios = [
       const sc = otaScript(h, image);
       const end = sc.lastT;
       sc.write(end, need(h, 'OTA_CONTROL').handle, 'END_OTA_UNSIGNED');
-      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: OTA_SECONDS + 8 });
+      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: otaSeconds(image) + 8 });
       checkHealthy(run, { expectedResets: 1 });
       otaReboot.set(S3, run.resets[0].t);
       checkOtaTransfer(run, h, image);
@@ -1137,7 +1139,7 @@ export const scenarios = [
       const end = sc.lastT;
       sc.write(end, need(h, 'OTA_SIGNATURE').handle, new Uint8Array(64).fill(0x5a));
       sc.write(end, need(h, 'OTA_CONTROL').handle, 'END_OTA');
-      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: OTA_SECONDS + 6 });
+      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: otaSeconds(image) + 6 });
       checkHealthy(run);
       checkOtaTransfer(run, h, image);
       const status = otaStatus(run, h);
@@ -1345,7 +1347,9 @@ export const scenarios = [
 // What the app does (streamFirmwareOverBle in src/lib/ble.ts): 500-byte chunks written without
 // response, at most OTA_WINDOW = 8 unacknowledged, each acked by a notify on OTA_DATA.
 const OTA_CHUNK = 500, OTA_WINDOW = 8;
-const OTA_SECONDS = 70; // emulated time for the transfer (~60 s for 1.3 MB at the paced link rate)
+// Emulated time for the transfer: the paced link moves ~21 KB/s (1.3 MB took ~60 s), so the
+// budget follows the image rather than a fixed figure that a growing image outruns.
+const otaSeconds = (image) => Math.ceil(image.length / 18_000) + 10;
 
 function otaScript(h, image) {
   const data = need(h, 'OTA_DATA'), st = need(h, 'OTA_STATUS');
@@ -1367,7 +1371,7 @@ async function otaRebootTime(h, image) {
   if (!otaReboot.has(S3)) {
     const sc = otaScript(h, image);
     sc.write(sc.lastT, need(h, 'OTA_CONTROL').handle, 'END_OTA_UNSIGNED');
-    const run = await runEmu({ name: 'ota-reboot-timing', images: build(S3), ble: true, board: 'atech14', script: sc, seconds: OTA_SECONDS + 4 });
+    const run = await runEmu({ name: 'ota-reboot-timing', images: build(S3), ble: true, board: 'atech14', script: sc, seconds: otaSeconds(image) + 4 });
     check(run.resets.length === 1, 'measuring the OTA reboot: the device did not reboot', run);
     otaReboot.set(S3, run.resets[0].t);
   }

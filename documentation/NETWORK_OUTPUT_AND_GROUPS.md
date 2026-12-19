@@ -1,129 +1,124 @@
-# Network output and device groups (design)
+# Network output and device groups
 
-Status: **design.** Only the receiver fix in §3 is built.
+Status: **built** (firmware feature level 12), except the items under *Not built yet*.
 
 There are two ways to light LEDs on another device over WiFi. They share one mechanism:
 
-1. **Network strip (manual).** Add a strip to a device that isn't wired to a pin. Its pixels
-   go out as DDP, Art-Net or sACN to a target you name by mDNS host or IP: another ChromaBay,
-   a WLED, a Falcon, anything that takes a pixel stream.
+1. **Networked strip (manual).** A strip that isn't wired to a pin. Its pixels go out as DDP,
+   Art-Net or sACN to a target you name by mDNS host or IP: another ChromaBay, a WLED, a
+   Falcon, anything that takes a pixel stream.
 2. **Play together (automatic).** Turn it on for several devices. They find each other on the
-   WiFi and share their layouts, and the least constrained device becomes **leader**. The
-   leader renders for everyone, using a network strip for each follower strip that it creates
-   itself.
+   WiFi and share their layouts, and the strongest device becomes **leader**. The leader renders
+   for everyone, through networked strips it adds itself, one for each follower strip.
 
 Both are WiFi-only. A boot runs either BLE or WiFi, never both (`gWifiMode`).
 
 **One coordinate space.** Every strip renders the pattern on a canvas of its own `W×H` (`numLeds×1`
 for a plain strip, `W×H` for a matrix, the ledmap's `W×H` for a custom layout). All of those canvases
 are windows onto the same pattern image, so strips with the same `W×H` line up. That holds across
-devices too. The leader never has to arrange anything: it renders each follower strip at that strip's
-own canvas and layout, exactly as the follower would. Layouts that are meant to line up across
-devices get the same `W×H`. Camera auto-layout of several devices would produce that.
+devices too. Nothing has to be arranged: the leader renders each follower strip at that strip's
+own canvas and layout, exactly as the follower would.
 
 ---
 
 ## 1. UX
 
-### Manual: add a network strip
+### Networked strip
 
-On a WiFi-connected device: **Show Settings → LED Strips → Add strip** now asks *Wired* or
-*Network*. A network strip's card has:
+**Settings → LEDs** has two buttons: **Add Strip** (wired, as before) and **Add Networked**
+(feature level 12 and up). A networked strip's card:
 
 ```
-┌ Strip 3 · Network ──────────────────────────────────────────┐
-│ Target   [ wled-porch.local              ] [ Find… ]          │
-│ Protocol (•) DDP  ( ) Art-Net  ( ) sACN                       │
-│ Start    pixel [ 0 ]            (universe [ 1 ] for Art-Net/sACN)
-│ Shape    Strip | Matrix | Custom      [ Copy shape from target ]
-│ LEDs     [ 300 ]                                              │
-│ ● Sending to 192.168.1.40 · 300 px · 40 fps                   │
+┌ Strip 3 · Networked ─────────────────────────────── [Remove] ┐
+│ Sends to   [ wled-porch.local              ] [ Find… ]        │
+│ Protocol   [ DDP ▾ ]        Start pixel [ 0 ]                 │
+│ ▸ Port                                                        │
+│ [ Copy shape from target ]  Copied: 300 LEDs.                 │
+│ Sending to wled-porch.local (192.168.1.40) · 18,204 frames    │
+│ Strip | Matrix | Custom layout      LEDs [ 300 ]  Rotation …  │
 └──────────────────────────────────────────────────────────────┘
 ```
 
-- **Target** works the same as adding a WiFi device: `name.local` or an IP. The input,
-  validation and remembered hosts are shared with `WifiDevices.svelte`.
-- **Find…** opens a picker of what is on the network: ChromaBays (`_chromabay._tcp`) and WLEDs
-  (`_wled._tcp`), with name, host and LED count. Picking one fills Target. On iOS the app
-  browses itself (BonjourDiscovery). A browser can't browse mDNS, so there the list comes from
-  the **device**: it runs the mDNS query and reports the results through a new endpoint. That
-  way the picker works everywhere WiFi control works.
-- **Copy shape from target** sets LED count, matrix shape or ledmap from the target: from a
-  ChromaBay's layout document (§2), or from a WLED's `/json/info` (`leds.count`, matrix size)
-  plus its `ledmap.json`. The strip then renders exactly what the target would show.
-- **Status line:** *Sending to IP · px · fps*, *Looking up wled-porch.local…*, or *Can't find
-  wled-porch.local*. Next to LED Strips there's a total: *Network output 1,200 px ≈ 1.2 Mbit/s*.
-  It turns amber at ~5,000 px.
-- **If the target is a ChromaBay with DDP receiving off**, the card says so and offers *Turn on
-  DDP on Porch* if the app is connected to it, or tells you to turn it on there.
-- On a Bluetooth boot the card shows *WiFi only*, the same as streaming today.
+- **Sends to** takes `name.local`, a DNS name or an IP, as when adding a WiFi device.
+- **Find…** asks the *device* to search its network for 3 s. The device is the one that sends,
+  so its network is the one that matters, and this works the same in a browser and in the app.
+  It finds anything that announces it can show pixels:
+  - ChromaBays (`_chromabay._tcp`, with LED count from the TXT record `leds`),
+  - WLEDs (`_wled._tcp`),
+  - any Art-Net node, through an ArtPoll (lighting consoles, Falcon/Advatek/etc. controllers,
+    WLED and ChromaBay with Art-Net on). The node's first universe comes with it.
 
-Brightness, gamma, white point and power limits are not on the card: the target applies its own.
+  The ChromaBays this app already knows (Bonjour on iOS, remembered hosts in a browser) are
+  added to the list. Picking a row fills the target and protocol (Art-Net nodes get Art-Net at
+  their universe, the rest DDP at pixel 0) and copies the shape from a ChromaBay or WLED.
+  Nothing standard announces DDP or sACN receivers by mDNS, so those are typed in.
+- **Copy shape from target** sets LED count and matrix size from a ChromaBay's layout document
+  (§2) or a WLED's `/json/info` (`leds.count`, `leds.matrix.w/h`).
+- **Picking a ChromaBay** reminds you to tick the protocol under its Realtime streaming, or it
+  keeps playing its own pattern.
+- **Status line**, from the LED config read-back: *Sending to host (IP) · N frames*, *Looking up
+  host…*, *Can't find host on the device's network*, or, on a Bluetooth boot, *Not sending: the
+  device is on Bluetooth*.
+- Pin, color order, gamma, white point and dither are not on the card: the target applies its
+  own color correction, brightness cap and power limit.
 
-### Automatic: Play together
+### Play together
 
-**Show Settings → Play together** (WiFi devices only):
+**Settings → Connection**, under Realtime streaming (feature level 12 and up):
 
 ```
-Play together                                         [ on ]
-  Group     [ Home ]          devices with the same name join
-  Prefer this device as leader                        [ off ]
-  ● Following Porch (ESP32-S3) · 3 devices
+Play together
+  [x] Play together with other ChromaBays on this WiFi
+  Group   [ Home ]
+  [ ] Prefer this device to render
+  Showing the picture from Porch. With Porch, Garage.
 ```
 
 - Turn it on for each device that should join. Devices with the same group name on the same
   WiFi form a group; the default name is "Home", so turning it on is usually all you do.
-- In **Devices**, a group shows as **one card**: the leader's name, then member chips (*Porch ★,
-  Garage, Tree*), total LEDs, and status. Tap a chip to open that device's own settings.
-- Pattern, parameters, brightness and Cycle on the group card go to the leader, and the whole
-  group follows. The app connects to the leader; if you're connected to a follower, it moves
-  you.
-- Interact preview shows every member's strips, since the app already keeps their shapes in
-  `deviceLayoutStore`.
-- When the leader changes, the card says so for a few seconds: *Porch left · Garage is leading
-  now*. A follower that loses the stream for 2 s plays its own pattern on the shared clock
-  until a leader is back.
-- The leader's LED Strips list shows the follower strips it is driving as read-only rows:
-  *From group · Garage strip 1 · 300 px · 40 fps*. It's clear what the leader is doing, and
-  nothing is saved to its config.
-- **Client isolation.** Guest networks and some mesh systems block devices from reaching each
-  other. Then beacons and DDP both fail without an error. If the app sees several ChromaBays
-  with Play together on but they report no peers, the group card says *Your WiFi is blocking
-  devices from talking to each other (client isolation)*.
+- The status says what the device is doing: looking for others, rendering for the group (the
+  leader also lists *From group: Garage, strip 1 · 300 LEDs* for each strip it drives), or
+  showing the picture from the leader.
+- Change pattern and brightness on the leader; the whole group follows, at the leader's
+  brightness. A follower whose leader goes quiet for 2 s plays its own pattern again until a
+  leader is back.
+- Client isolation (guest networks, some mesh systems) blocks beacons and streams alike. The
+  devices then stay *Looking for others*.
 
-The two features can be used together: a leader can have its own manual network strips too.
+The two can be combined: a leader can have its own networked strips too, and a follower's
+networked strips are in its layout document, so the leader drives them through the follower.
 
 ---
 
 ## 2. Design
 
-### Network strips (firmware)
+### Networked strips (firmware)
 
-A network strip is an ordinary `LedStripConfig` with a new chipset value and a few new fields:
+A networked strip is an ordinary `LedStripConfig` with a new chipset value and three new fields:
 
 ```
 cs   = NET_DDP (70) | NET_ARTNET (71) | NET_SACN (72)
-num, w, h, ort, layout     // unchanged: its shape, and so its render canvas
-host = "wled-porch.local"  // mDNS name or IP literal
-port = 0                   // 0 = protocol default (4048 / 6454 / 5568)
-off  = 0                   // DDP: first pixel at the target; Art-Net/sACN: start universe
+num, w, h, ort, layout      // unchanged: its shape, and so its render canvas
+host = "wled-porch.local"   // mDNS name, DNS name or IP literal
+port = 0                    // 0 = protocol default (4048 / 6454 / 5568)
+noff = 0                    // DDP: first pixel at the target; Art-Net/sACN: first universe
+nst, nfr                    // read-only in the read-back: status, frames sent
 ```
 
-`pin`, `clk`, `rmt`, gamma, white point and dither are ignored; the receiver owns color and
-power. A network strip uses no RMT channel, so it also gets around the C3's two TX channels.
+`pin`, `clk`, `rmt`, gamma, white point and dither are ignored. A networked strip uses no RMT
+channel, so it also gets around the C3's two TX channels. Its output is left out of the power
+estimate, and it gets the global brightness without the power cap (the target has its own).
 
-`LedBus` gets `ITYPE_NET_*` internal types. `setPixelColor()` writes into a plain buffer, so
-the renderer (canvas, layout, orientation) needs no changes. `show()` sends the buffer:
+`NetOutputBus` (`net_output.h`) is the `ITYPE_NET_OUTPUT` bus. `SetPixelColor()` writes into a
+plain buffer, so the renderer (canvas, layout, orientation) needs no changes. `Show()` sends it:
 
 - **DDP**: 480 RGB pixels per packet, **PUSH on the last one**.
-- **Art-Net / sACN**: 170 pixels per universe, then an ArtSync, or an sACN sync packet.
+- **Art-Net / sACN**: 170 pixels per universe, then an ArtSync or an sACN sync packet.
 
-Pixels go out **unscaled**, and the receiver applies its own brightness and power limit.
-
-**Resolving the target.** An IP literal is used as is. A `.local` name goes through
-`MDNS.queryHost()`, which blocks, so it runs on a low-priority task. The result is cached,
-refreshed every 60 s, and refreshed right away after a send error. Until it resolves, the
-strip renders and drops the frame. The status line reads this state from device info.
+**Resolving the target.** Targets share an 8-slot table. An IP literal is used as is. A `.local`
+name goes through `MDNS.queryHost()`, any other name through DNS, on a low-priority task, since
+both block. Until it resolves, the strip renders and drops the frame; send errors trigger a new
+lookup.
 
 **Unicast only.** Broadcast and multicast on WiFi go out at the AP's lowest rate with no
 retries, and every station has to receive them.
@@ -133,99 +128,104 @@ retries, and every station has to receive them.
 
 ### Layout document (a standard feature)
 
-Today the app builds a device's shape from LED config plus `LAYOUT_GET` for each strip. Make
-it a single document that the device serves, for the app, peers and "Copy shape from target":
+Every WiFi boot serves its layout on port 8081 (the control WebSocket on 8080 takes one client,
+and a peer must not take the app's slot):
+
+- `GET /layout`: JSON, for people and other software.
+- `GET /layout.mpk`: the same as MessagePack, for peers (maps as binary `i16le`).
 
 ```jsonc
-{ "v": 1, "id": "a1b2c3d4e5f6", "rev": 2913,
+{ "v": 1, "id": "a1b2c3d4e5f6", "rev": 2913, "name": "Porch",
   "strips": [
     { "num": 300, "w": 300, "h": 1, "ort": 0 },
     { "num": 256, "w": 16, "h": 16, "ort": 8 },
-    { "num": 120, "layout": { "w": 40, "h": 20, "map": "<base64 i16>" } } ] }
+    { "num": 120, "w": 120, "h": 1, "ort": 0, "net": 1,
+      "layout": { "w": 40, "h": 20, "map": "<base64 i16le>" } } ] }
 ```
 
-- `LAYOUT_DOC` endpoint, so it works over both BLE and WiFi (chunked like the library dump).
-- `GET /layout` on a small HTTP listener on port 8081, for peers. The control WebSocket on 8080
-  takes exactly one client, and a peer must not take the app's slot.
-- `id` is the eFuse MAC, stable across renames and DHCP changes. `rev` is a hash of the
-  document, so a peer re-fetches only when it changes.
+`id` is the eFuse MAC, stable across renames and DHCP changes. `rev` is a hash of the document,
+so a peer re-fetches only when it changes. Strips the device added for Play together are left
+out.
 
-### Discovery (Play together)
+### Find (`NET_FIND`, `a0be83e0`)
 
-mDNS stays as is for the app. Add `id`, `grp` and `pt=1` to the `_chromabay._tcp` TXT record so
-the app can draw group cards without connecting.
+Read, write and notify, over BLE and WiFi like every endpoint:
 
-Peers send a **beacon**: about 100 bytes of UDP once a second on port 4049, to the subnet
-broadcast address. Broadcast is fine at this size. ESPmDNS queries block and are too slow for
-state that changes every second. The beacon carries:
+- write `scan`: mDNS browse (on a worker task) plus an ArtPoll to the subnet broadcast; replies
+  are merged by IP; after 3 s it notifies `{"scanning":false,"link":true,"found":[{name, host,
+  ip, kind: chromabay|wled|artnet, leds?, uni?}]}`. With no WiFi link it answers at once with
+  `link:false`.
+- write `shape:<host>`: notifies `{"shape":{"strips":[...]}, "host", "kind"}` or `"shape":null`.
+- read: the last scan.
 
-`magic "CBGB" · ver · id · group-name hash · term · leader id · score · layout rev · pixel count · rssi · fw`
+A device with Art-Net receiving on answers ArtPolls itself, so consoles and other ChromaBays find
+it.
 
-### Election
+### Play together: beacons and election (`play_together.h`)
 
-Each device ranks the beacons it hears the same way. The leader is the highest
-`(prefer-leader, score, id)`.
+Each member broadcasts a 62-byte **beacon** once a second on UDP 4049:
 
-The score is an integer, so ties stay deterministic. It counts:
+`"CBGB" · ver · flags (prefer, leading) · id · group-name hash · term · leader id · score · own pixels · layout rev · brightness · name`
 
-- chip: S3 > ESP32 > C3, and PSRAM;
-- free heap at idle;
-- mains power over battery;
-- RSSI, since the leader sends the most;
-- fewer of its own pixels.
+Broadcast is fine at this size and rate; ESPmDNS queries block and are too slow for state that
+changes every second. A peer is gone after 3.5 s without a beacon.
 
-**Hysteresis.** The sitting leader keeps the role unless it misses 3 beacons, or a challenger
-beats its score by more than 15%. Without this, RSSI noise flips leadership back and forth.
+The leader is the highest `(prefer, score, id)`. The score is an integer, so ties stay
+deterministic: chip (S3 > ESP32 > C3), PSRAM, free heap, not on battery, RSSI (the leader sends
+the most), minus a little for its own pixel count.
 
-**Terms.** A takeover bumps `term`. A leader that hears a higher term, or the same term with a
-better rank, steps down at once.
-
-**Followers accept DDP from their leader's IP only.** So even a short split brain costs at
-most a frame of flicker. This is not consensus, and it doesn't need to be.
+**Hysteresis.** A sitting leader keeps the role unless it disappears, or a challenger is
+preferred or beats its score by more than 15%. **Terms**: a takeover bumps `term`; a leader that
+hears a higher term steps down.
 
 ### Leader and followers
 
 **Leader:**
 
-1. Fetches each member's layout document, again whenever `rev` changes.
-2. Creates a **runtime** `NET_DDP` strip for each follower strip. Each gets the follower's IP,
-   the follower strip's own `num/w/h/ort/layout`, and `off` = the sum of that follower's
-   earlier strip lengths. That lines up with the follower's `setGlobalPixel` walk in physical
-   order. These strips are never written to flash.
-3. Renders as normal. Same-size canvases render once, which they already do today.
-4. Sends group brightness to followers as a control message (`grp` channel on the beacon port),
-   not as scaled pixels.
-5. If total follower pixels × fps exceeds the send budget, lowers the stream fps (40 → 30 → 20),
-   never the render rate.
+1. Fetches each follower's `/layout.mpk` (HTTP, on a worker task), again when its `rev` changes.
+2. Adds a **runtime** `NET_DDP` strip for each follower strip: the follower's IP, the strip's own
+   `num/w/h/ort/layout`, and `noff` = the sum of that follower's earlier strip lengths, which is
+   where the follower's DDP receiver puts them. Runtime strips are never saved and never
+   reported in the LED config.
+3. Renders as normal and sends its brightness in its beacons.
 
 **Followers:**
 
-- Accept DDP from the leader even if user streaming is off. Being in a group turns this on;
-  packets from any other source are ignored.
-- Don't render while the stream is live. After 2 s without it, they play their own pattern on
-  the shared clock.
-- Keep their own power limit and brightness cap.
+- Accept DDP from the leader's IP even with streaming off; other senders' DDP is ignored while
+  following. Frames are shown whole (§3).
+- Take the leader's brightness.
+- After 2 s without the stream, play their own pattern.
 
-**Why one renderer instead of everyone rendering** on a shared clock, as Cycle does:
+**Why one renderer instead of everyone rendering on a shared clock**, as Cycle does: sync is
+exact; stateful operators (feedback, particles, random) can't drift apart; weak devices can show
+heavy patterns; one mic or motion sensor drives everything. Cycle mode stays as it is.
 
-- Sync is exact.
-- Stateful operators (feedback, particles, random) can't drift apart.
-- Weak devices can show heavy patterns.
-- One mic or motion sensor drives everything.
+### Tests
 
-Cycle mode stays as it is.
+Emulator scenarios (`esp32/test/emu`):
+
+- `net-strip`: DDP and Art-Net output bytes against the WASM render.
+- `play-together`: fake beacons make the device follow, then show the leader's stream at the
+  group brightness with its own streaming off, then go back to its own pattern; a weaker peer
+  makes it lead, with a newer term; Find over BLE answers `link:false`.
+- `gatt`: the endpoint table, including duplicate UUIDs.
+
+The leader's HTTP fetch and Find's network side need inbound TCP and other hosts, which the
+emulator doesn't have; they are covered by unit tests of the parsing only (`net-strips.test.ts`).
 
 ---
 
-## 3. Built: receiver shows whole frames
+## 3. Receiver shows whole frames
 
 `RtStream` used to call `show()` after whatever packets one loop pass had drained, so a frame
 split across two passes went out half old, half new. A dithering strip also transmits its
 target between frames on its own (`ditherTick`), so holding back `show()` alone wouldn't have
 fixed it.
 
-Now packets go into a staging frame (RGB per global pixel, plus a bit per pixel marking it
-written) and are committed to the strips in one go:
+Now packets go into a staging frame and are committed to the strips in one go. The staging
+frame lives in the pattern renderer's lane buffers, which hold nothing between frames and sit
+idle while a stream is live, so it costs no extra memory (a separate buffer only if the lanes are
+too small, and direct painting if the heap can't spare that either). Commit happens:
 
 - **At a frame marker**, once the sender uses them: DDP **PUSH**, Art-Net **OpSync**, or an sACN
   **sync packet**. A sender that sent a marker in the last 4 s is in sync mode (the Art-Net 4
@@ -235,26 +235,16 @@ written) and are committed to the strips in one go:
   always did. An sACN packet whose sync address is 0 never waits.
 - **After 500 ms** a held frame is shown anyway, so a lost marker costs a delay, not a stuck
   frame.
-- **If the heap can't spare the staging frame**, packets paint directly, the old way.
 
-The emulator `stream` scenario covers it: one DDP frame in two packets 0.4 s apart. The first
-half must stay hidden until the PUSH, then both halves appear together.
+## Not built yet
 
-## Build order
-
-1. ~~Receiver: whole frames~~ (done).
-2. Network strips, manual: DDP first, then Art-Net/sACN. Target field, status line, bandwidth
-   total.
-3. Layout document (`LAYOUT_DOC`, `GET /layout`, device id). Move the app's layout read to it.
-   Add **Find…** (device-side mDNS browse for the browser) and **Copy shape from target**.
-4. Play together: beacon, election, leader's runtime network strips, follower
-   accept-from-leader, failover, group card.
-
-## Open questions
-
-- **Frame timing.** DDP has a timecode field. Followers could show each frame at
-  `timecode + fixed delay` to smooth out WiFi jitter. Only worth it if v1 looks jittery.
-- **Strong followers rendering locally** instead of being streamed to, to save airtime. Only
-  once bandwidth is a measured problem.
-- **ESP-NOW** would skip the AP hop, but needs everyone on the AP's channel and phones can't
-  see it. Not for v1.
+- **Group card in Devices**: one card per group with member chips, controls going to the leader,
+  and *Porch left · Garage is leading now*. Needs `id`/`grp`/`pt` in the mDNS TXT record.
+- **Bandwidth total** next to LED Strips, and lowering the leader's stream fps when followers'
+  pixels exceed a budget.
+- **Copy a custom layout** (ledmap) from the target, not just its size.
+- **Moving the app's layout read** to the layout document.
+- **Frame timing**: show each DDP frame at `timecode + fixed delay` to smooth WiFi jitter, if
+  groups look jittery.
+- **ESP-NOW** would skip the AP hop, but needs everyone on the AP's channel and phones can't see
+  it.

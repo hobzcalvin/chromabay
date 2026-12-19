@@ -3470,7 +3470,14 @@ void processCommConfig() {
             } else if (strcmp(key, "pt") == 0) {
                 gSettings.ptEnable = mpack_node_bool(v);
             } else if (strcmp(key, "ptgrp") == 0) {
-                char g[25] = {0}; mpack_node_copy_cstr(v, g, sizeof(g));
+                // Truncate rather than copy_cstr: a name too long would put the whole tree in
+                // error and drop every later key of this write.
+                char g[25] = {0};
+                if (mpack_node_type(v) == mpack_type_str) {
+                    size_t n = mpack_node_strlen(v);
+                    if (n > sizeof(g) - 1) n = sizeof(g) - 1;
+                    memcpy(g, mpack_node_str(v), n);
+                }
                 String name = String(g); name.trim();
                 gSettings.ptGroup = name.length() ? name : String("Home");
             } else if (strcmp(key, "ptpref") == 0) {
