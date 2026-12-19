@@ -1,7 +1,7 @@
 {
-  "version": "1.2.428",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.428.zip",
-  "buildDate": "2026-12-19T21:25:34Z",
-  "commitHash": "17c6eed7d1211e68564e0fd3de8dad731acfd514",
-  "commitMessage": "Firmware: one copy of the text fonts (-14.6 KB flash)"
+  "version": "1.2.429",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.429.zip",
+  "buildDate": "2026-12-19T21:29:54Z",
+  "commitHash": "3a8beb68d098e6b2391a958b8bbd38c82f920a82",
+  "commitMessage": "Firmware: operator parameter tables as plain data (-83 KB flash)"
 }
