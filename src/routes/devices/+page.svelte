@@ -1009,6 +1009,19 @@
   }
 </script>
 
+{#snippet linkIcon(kind: 'ble' | 'wifi')}
+  <svg class="link-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+    stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img"
+    aria-label={kind === 'ble' ? 'Bluetooth' : 'WiFi'}>
+    {#if kind === 'ble'}
+      <path d="M7 7l10 10-5 5V2l5 5L7 17" />
+    {:else}
+      <path d="M5 12.55a11 11 0 0 1 14 0" /><path d="M1.42 9a16 16 0 0 1 21.16 0" />
+      <path d="M8.53 16.11a6 6 0 0 1 6.95 0" /><circle cx="12" cy="20" r="0.5" fill="currentColor" />
+    {/if}
+  </svg>
+{/snippet}
+
 {#snippet firmwareSection(device: any, settings: any)}
   {@const mf = manualFw[device.deviceId] ?? {}}
   <div class="fw-section">
@@ -1247,13 +1260,12 @@
           
           {#if !isConnected}
             <div class="device-card available">
-              <div class="device-header">
+              <div class="device-header found-row">
                 <div class="device-info">
-                  <h3>{device.name || 'Unknown Device'}</h3>
+                  <h3>{@render linkIcon('ble')}{device.name || 'Unknown Device'}</h3>
                   {#if adverts[device.deviceId]}
                     <p class="device-playing">{describeAdvert(adverts[device.deviceId], knownPatternNames)}</p>
                   {/if}
-                  <span class="status-badge available">Available</span>
                 </div>
                 <div class="device-actions">
                   <button class="btn primary small" onclick={() => handleConnect(device)}>
@@ -1267,11 +1279,10 @@
         {#each nearbyWifi as d (d.host)}
           {@const st = $wifiStatus[d.host]}
           <div class="device-card available">
-            <div class="device-header">
+            <div class="device-header found-row">
               <div class="device-info">
-                <h3>{d.name}</h3>
+                <h3>{@render linkIcon('wifi')}{d.name}</h3>
                 <p class="device-id">{d.host}</p>
-                <span class="status-badge available">WiFi</span>
               </div>
               <div class="device-actions">
                 <button class="btn primary small" disabled={st?.state === 'connecting'} onclick={() => connectWifi(d.name, d.host).catch(() => {})}>
@@ -1469,6 +1480,13 @@
   }
 
   .device-playing { margin: 2px 0; font-size: 0.85rem; opacity: 0.85; }
+  /* Found (not connected) cards: name and state on the left, Connect on the right, one row at
+     every width; long names and state lines wrap rather than push the button down. */
+  .device-header.found-row { flex-direction: row; align-items: center; gap: 0.75rem; padding: 0.9rem 1.25rem; }
+  .found-row .device-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .found-row .device-info h3 { margin: 0 0 0.15rem; display: flex; align-items: flex-start; gap: 0.4rem; }
+  .found-row .device-actions { flex: none; }
+  .link-icon { flex: none; margin-top: 0.2em; opacity: 0.8; }
   .device-id {
     margin: 0.25rem 0;
     font-size: 0.8rem;
@@ -1497,23 +1515,6 @@
 
   .wifi-err { color: #fca5a5; font-size: 0.82rem; margin: 0.5rem 0 0; }
 
-  .status-badge {
-    padding: 0.25rem 0.5rem;
-    border-radius: 12px;
-    font-size: 0.7rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    margin-top: 0.5rem;
-    display: inline-block;
-  }
-
-  .status-badge.available {
-    /* Light text on a solid-ish blue: blue text on the purple page was unreadable. */
-    background: rgba(37, 99, 235, 0.55);
-    color: #eff6ff;
-    border: 1px solid rgba(147, 197, 253, 0.6);
-  }
 
   .device-actions {
     display: flex;
@@ -1731,6 +1732,8 @@
       gap: 1rem;
       align-items: stretch;
     }
+    .device-header.found-row { flex-direction: row; align-items: center; gap: 0.75rem; }
+    .found-row .device-actions .btn { width: auto; flex: none; }
 
     .device-actions {
       justify-content: stretch;
