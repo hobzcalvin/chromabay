@@ -23,12 +23,18 @@ public class BonjourDiscoveryPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceDele
     private static let policyDenied = -65570 // kDNSServiceErr_PolicyDenied
 
     private var browser: NWBrowser?
+    /// Watches for the phone leaving the LAN (WiFi off, airplane mode). Bonjour doesn't reliably
+    /// report devices as gone when the interface drops, so they'd linger in the list.
+    private var pathMonitor: NWPathMonitor?
+    private var discovering = false
     private var services: [String: NetService] = [:]
     private var txtNames: [String: String] = [:]
     private var devices: [String: [String: Any]] = [:]
 
     @objc func startDiscovery(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
+            self.discovering = true
+            if self.pathMonitor == nil { self.startPathMonitor() }
             if self.browser == nil { self.startBrowser() }
             call.resolve()
         }
@@ -45,6 +51,23 @@ public class BonjourDiscoveryPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceDele
         DispatchQueue.main.async {
             call.resolve(["devices": self.serializedDevices()])
         }
+    }
+
+    private func startPathMonitor() {
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self = self, self.discovering else { return }
+            let onLAN = path.status == .satisfied
+                && path.availableInterfaces.contains { $0.type == .wifi || $0.type == .wiredEthernet }
+            if onLAN {
+                if self.browser == nil { self.startBrowser() }
+            } else {
+                // Off the LAN: nothing on it can be reached, so drop what we found.
+                self.cancelBrowsing()
+            }
+        }
+        pathMonitor = monitor
+        monitor.start(queue: .main)
     }
 
     private func startBrowser() {
@@ -127,6 +150,14 @@ public class BonjourDiscoveryPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceDele
     }
 
     private func stop() {
+        discovering = false
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        cancelBrowsing()
+    }
+
+    /// Stop browsing and forget every device found so far (the browser restarts later).
+    private func cancelBrowsing() {
         browser?.cancel()
         browser = nil
         for service in services.values {
