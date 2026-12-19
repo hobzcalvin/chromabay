@@ -1,7 +1,7 @@
 {
-  "version": "1.2.423",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.423.zip",
-  "buildDate": "2026-12-19T20:35:23Z",
-  "commitHash": "ded13a73644beb5fcfae1e43577606dac20aaf1c",
-  "commitMessage": "Firmware: network strips (DDP, Art-Net, sACN out over WiFi)"
+  "version": "1.2.424",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.424.zip",
+  "buildDate": "2026-12-19T20:49:51Z",
+  "commitHash": "5c4cd186d6bfe30b37c631a95bd846e8bb1f2c44",
+  "commitMessage": "Firmware: Find, layout document, and Play together"
 }
