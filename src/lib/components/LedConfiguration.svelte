@@ -3,6 +3,7 @@
   import { LedChipsets, ColorOrders, isFourWireChipset, isSingleCoreChip, uploadStripLayout, getStripLayout, defaultSpiKhz, outputPinProblem } from '$lib/ble';
   import { getRotation, getFlipH, getSerpentine, setRotation, setFlipH, setSerpentine } from '$lib/ble';
   import LayoutPreview from './LayoutPreview.svelte';
+  import { saveStart, saveDone, saveFail, showProblem, lastTouched } from '$lib/saveIndicator';
   import AutoLayoutModal from './AutoLayoutModal.svelte';
   import { recordStripLayout, shapeFromConfig, cellMap, stripRotation, applyStripRotation, type StripKind } from '$lib/stores/deviceLayoutStore';
   import { syncLayouts } from '$lib/deviceSync';
@@ -230,9 +231,8 @@
   // a pin that can't drive LEDs) nothing is sent and the reason shows instead.
   // Brightness is left out of the comparison: it has its own live slider, which also writes
   // ledConfig.globalBrightness and must not trigger a whole-config write.
-  let saving = $state(false);
-  let saveMsg = $state('');
-  let saveKind = $state<'ok' | 'err' | 'info'>('info');
+  let saving = false;
+  let anchor: Element | null = null; // the control the pending change came from (for the badge)
   let baselineCfg: unknown = null;   // the ledConfig object the baseline belongs to
   let lastSent = '';
   let applyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -262,9 +262,8 @@
     if (cfg !== baselineCfg) { baselineCfg = cfg; lastSent = cur; return; } // (re)loaded: not an edit
     if (cur === lastSent) return;
     clearTimeout(applyTimer);
-    const p = problem();
-    if (p) { saveMsg = `Not applied yet: ${p}`; saveKind = 'err'; return; }
-    saveMsg = ''; 
+    anchor = lastTouched();
+    // A problem is reported once you pause, not on every keystroke of a half-typed value.
     applyTimer = setTimeout(applyNow, 700);
   });
   $effect(() => () => clearTimeout(applyTimer));
@@ -272,15 +271,17 @@
   async function applyNow() {
     if (saving) { applyTimer = setTimeout(applyNow, 300); return; }
     const cur = snapshot(settings.ledConfig);
-    if (cur === lastSent || problem()) return;
+    if (cur === lastSent) return;
+    const p = problem();
+    if (p) { showProblem(`Not applied: ${p}`, anchor); return; }
     saving = true;
-    saveMsg = 'Applying…'; saveKind = 'info';
+    const tok = saveStart(anchor);
     try {
       await onSaveConfig(deviceId, 'led');
       lastSent = cur;
-      saveMsg = 'Applied ✓'; saveKind = 'ok';
+      saveDone(tok);
     } catch (e: any) {
-      saveMsg = 'Couldn’t apply: ' + (e?.message ?? e); saveKind = 'err';
+      saveFail(tok, 'Couldn’t apply: ' + (e?.message ?? e));
     } finally {
       saving = false;
     }
@@ -399,8 +400,7 @@
   }
 </script>
 
-<div class="settings-section">
-  <h4>LED Configuration</h4>
+<div class="led-settings">
   {#if settings.ledConfigLoading}
     <p>Loading...</p>
   {:else if settings.ledConfig}
@@ -641,10 +641,6 @@
         {#each wledWarnings as w}<p class="wled-note warn">⚠ {w}</p>{/each}
       </details>
 
-      <div class="save-bar">
-        {#if saveMsg}<span class="msg {saveKind}">{saveMsg}</span>
-        {:else}<span class="msg info">Changes apply to the device as you make them.</span>{/if}
-      </div>
     </div>
   {:else}
     <p>Loading LED configuration automatically...</p>
@@ -682,10 +678,6 @@
   .shape-choice button + button { border-left: 1px solid rgba(255, 255, 255, 0.3); }
   .shape-choice button.selected { background: rgba(59, 130, 246, 0.6); font-weight: 600; }
   .custom-layout { margin-bottom: 0.75rem; }
-  .save-bar { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
-  .save-bar .msg { font-size: 0.82rem; }
-  .save-bar .msg.ok { color: #86efac; }
-  .save-bar .msg.err { color: #fca5a5; }
   .wled-note { font-size: 0.85rem; margin: 0.4rem 0; opacity: 0.9; }
   .wled-note.msg { font-weight: 600; }
   .wled-note.warn { color: #fbbf24; }
@@ -736,19 +728,6 @@
   .btn:disabled {
     opacity: 0.5;
     cursor: not-allowed;
-  }
-
-  /* A section of the device blob — a header + content, not a nested card. */
-  .settings-section {
-    margin: 0;
-    padding: 1.25rem 0 0;
-    border-top: 1px solid rgba(255, 255, 255, 0.12);
-  }
-
-  .settings-section h4 {
-    margin: 0 0 1rem 0;
-    font-size: 1.05rem;
-    opacity: 0.95;
   }
 
   .led-config label {

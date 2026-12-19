@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { saveStart, saveDone, saveFail, type SaveToken } from '$lib/saveIndicator';
   // The device's motion sensor (accelerometer + gyro). Like AudioSettings: everything applies as
   // you change it, the device saves once you stop, and a live view polls the device so you can
   // check "which way is up" by tipping it.
@@ -60,7 +61,8 @@
   let sending = false;
   let lastSent = 0;
   let noteTimer: ReturnType<typeof setTimeout> | undefined;
-  function send(patch: MotionSettingsPatch) { pending = { ...pending, ...patch }; void pump(); }
+  let saveTok: SaveToken = 0;
+  function send(patch: MotionSettingsPatch) { saveTok = saveStart(); pending = { ...pending, ...patch }; void pump(); }
   async function pump() {
     if (sending || Object.keys(pending).length === 0) return;
     sending = true;
@@ -70,9 +72,9 @@
     pending = {};
     try {
       await writeMotionSettings(deviceId, p);
-      note = 'Saved'; noteErr = false;
+      if (!Object.keys(pending).length) saveDone(saveTok);
     } catch (e: any) {
-      note = 'Couldn’t reach the device: ' + (e?.message ?? e); noteErr = true;
+      saveFail(saveTok, 'Couldn’t reach the device: ' + (e?.message ?? e));
     }
     clearTimeout(noteTimer);
     noteTimer = setTimeout(() => { if (!noteErr) note = ''; }, 1500);

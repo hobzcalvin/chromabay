@@ -151,6 +151,14 @@
 </SvelteFlowProvider>
 
 <style>
+  /* One look for every tab's title, subtitle and section headings (Devices, Patterns, Edit,
+     Settings): left-aligned, the same sizes. Pages use these classes rather than styling
+     their own h1/h2, so they can't drift apart again. */
+  :global(.page-title) { margin: 0; font-size: 1.75rem; font-weight: 700; line-height: 1.2; color: #fff; text-align: left; }
+  :global(.page-subtitle) { margin: 0.25rem 0 0; font-size: 0.9rem; color: rgba(255, 255, 255, 0.8); text-align: left; }
+  :global(.page-subtitle a) { color: inherit; }
+  :global(.page-section) { margin: 1.5rem 0 0.75rem; font-size: 1.2rem; font-weight: 700; color: #fff; text-align: left; }
+
   /* Reset and base styles. The page itself never scrolls — html/body are locked to
      the viewport and only .content-area scrolls. This pins the bottom nav, kills the
      whole-app pan/rubber-band on iOS, and removes horizontal scrolling entirely. */

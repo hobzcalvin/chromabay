@@ -1,9 +1,14 @@
 <script lang="ts">
-  // All settings for a connected device (firmware feat>=2), organized into tabs. Reads/writes
-  // the COMM_CONFIG characteristic over whatever transport the device is currently on.
-  // Everything applies as you change it (a small patch of just that tab's keys, a moment after
-  // you stop) EXCEPT moving the device to another transport or Wi-Fi network: that reboots it
-  // and drops the link, so it waits for an explicit Switch button on the Connection tab.
+  // Every setting for a connected device, in tabs: LEDs, Connection, Behavior, Hardware
+  // (+ Audio / Motion on boards that have them), Firmware. The device page passes in the parts
+  // it owns (LED config, name, button pin, firmware update) as snippets; the rest reads/writes
+  // the COMM_CONFIG characteristic (firmware feat>=2) over whatever link the device is on.
+  // Everything applies as you change it (a small patch of just the changed group, a moment
+  // after you stop; saveIndicator shows the spinner/check on the control) EXCEPT moving the
+  // device to another transport or Wi-Fi network: that reboots it and drops the link, so it
+  // waits for an explicit Switch button on the Connection tab.
+  import type { Snippet } from 'svelte';
+  import { saveStart, saveDone, saveFail, showProblem, lastTouched, type SaveToken } from '$lib/saveIndicator';
   import {
     RT_PROTO, RT_CAPS_LEGACY, readDeviceSettings, writeDeviceSettings, blinkPins, BLINK_PINS_FEAT,
     type DeviceSettings, type DeviceSettingsPatch, type DeviceInfo,
@@ -17,7 +22,10 @@
 
   // A device id is all this needs — the characteristic operations below go out over whatever
   // link that device is on, so there is nothing transport-shaped in this component.
-  let { deviceId, deviceInfo }: { deviceId: string; deviceInfo: DeviceInfo | null } = $props();
+  let { deviceId, deviceInfo, leds, nameField, buttonPinField, firmware }: {
+    deviceId: string; deviceInfo: DeviceInfo | null;
+    leds: Snippet; nameField: Snippet; buttonPinField: Snippet; firmware: Snippet;
+  } = $props();
 
   const readSettingsFn = (): Promise<DeviceSettings | null> => readDeviceSettings(deviceId);
   const writeSettingsFn = (patch: DeviceSettingsPatch): Promise<void> => writeDeviceSettings(deviceId, patch);
@@ -32,12 +40,22 @@
   let saving = $state(false);
   let msg = $state('');
   let msgKind = $state<'ok' | 'err' | 'info'>('info');
-  let tab = $state<'connection' | 'schedule' | 'audio' | 'motion' | 'power' | 'advanced'>('connection');
+  type Tab = 'leds' | 'connection' | 'behavior' | 'hardware' | 'audio' | 'motion' | 'firmware';
+  let tab = $state<Tab>('leds');
   // Audio input has its own endpoint (applies as you change it, with a live meter).
   const hasAudio = $derived(deviceInfo?.audio === 1);
   // Likewise the motion sensor and battery / status light (each applies as you change it).
   const hasMotion = $derived(deviceInfo?.motion === 1);
   const hasPower = $derived(deviceInfo?.power === 1);
+  const TABS = $derived<{ id: Tab; label: string }[]>([
+    { id: 'leds', label: 'LEDs' },
+    { id: 'connection', label: 'Connection' },
+    { id: 'behavior', label: 'Behavior' },
+    { id: 'hardware', label: 'Hardware' },
+    ...(hasAudio ? [{ id: 'audio' as Tab, label: 'Audio' }] : []),
+    ...(hasMotion ? [{ id: 'motion' as Tab, label: 'Motion' }] : []),
+    { id: 'firmware', label: 'Firmware' },
+  ]);
 
   // Form state
   let transport = $state<'ble' | 'wifi'>('ble');
@@ -71,7 +89,7 @@
     { bit: RT_PROTO.SACN, label: 'sACN (E1.31)' },
     { bit: RT_PROTO.DDP, label: 'DDP' },
   ];
-  const toggleProto = (bit: number) => { rtProto ^= bit; queue('advanced'); };
+  const toggleProto = (bit: number) => { rtProto ^= bit; queue('stream'); };
   // The universe field is DMX-only; DDP addresses pixels by byte offset.
   const usesUniverse = $derived((rtProto & (RT_PROTO.ARTNET | RT_PROTO.SACN)) !== 0);
 
@@ -145,12 +163,15 @@
   // through a time), so the device writes flash once rather than per keystroke. The firmware
   // treats every key as optional and only reboots for mode / Wi-Fi credentials, which these
   // never carry.
-  type Group = 'schedule' | 'advanced' | 'fallback';
+  type Group = 'schedule' | 'behavior' | 'relay' | 'stream' | 'fallback';
   const pending = new Set<Group>();
   let applyTimer: ReturnType<typeof setTimeout> | undefined;
   let applying = false;
+  let saveTok: SaveToken = 0;
+  let saveAnchor: Element | null = null;
   function queue(g: Group) {
     pending.add(g);
+    saveAnchor = lastTouched();
     clearTimeout(applyTimer);
     applyTimer = setTimeout(flush, 600);
   }
@@ -162,20 +183,15 @@
                sdw: schedDays & 0x7F, tz: -new Date().getTimezoneOffset() };
     }
     if (g === 'fallback') return { fallback };
-    const patch: DeviceSettingsPatch = {
-      sleep: Math.max(0, Math.floor(Number(sleepMin) || 0)),
-      rgbtest: rgbTest,
-      rtproto: rtProto & rtCaps, rtuni: Math.max(0, Math.floor(Number(rtUni) || 0)),
-      rtto: Math.max(1, Math.floor(Number(rtTimeout) || 1)), rtlayout: rtLayout,
-    };
-    if (hasRelay) {
-      // A cleared number input binds null (or '' in some browsers): both mean none.
-      const p = relayPin == null || (relayPin as unknown) === '' ? -1 : Number(relayPin);
-      if (!Number.isInteger(p) || p < -1 || p > 48) return 'Relay pin must be a GPIO number from 0 to 48, or blank for none.';
-      patch.rly = p;
-      patch.rlyinv = relayInv;
+    if (g === 'behavior') return { sleep: Math.max(0, Math.floor(Number(sleepMin) || 0)), rgbtest: rgbTest };
+    if (g === 'stream') {
+      return { rtproto: rtProto & rtCaps, rtuni: Math.max(0, Math.floor(Number(rtUni) || 0)),
+               rtto: Math.max(1, Math.floor(Number(rtTimeout) || 1)), rtlayout: rtLayout };
     }
-    return patch;
+    // relay. A cleared number input binds null (or '' in some browsers): both mean none.
+    const p = relayPin == null || (relayPin as unknown) === '' ? -1 : Number(relayPin);
+    if (!Number.isInteger(p) || p < -1 || p > 48) return 'Relay pin must be 0–48, or blank for none.';
+    return { rly: p, rlyinv: relayInv };
   }
 
   async function flush() {
@@ -186,19 +202,19 @@
     const patch: DeviceSettingsPatch = {};
     for (const g of groups) {
       const p = patchFor(g);
-      if (typeof p === 'string') { setMsg(p, 'err'); continue; }
+      if (typeof p === 'string') { showProblem(p, saveAnchor); continue; }
       Object.assign(patch, p);
     }
     if (!Object.keys(patch).length) return;
     applying = true;
-    setMsg('Saving…', 'info');
+    const tok = (saveTok = saveStart(saveAnchor));
     try {
       await writeSettingsFn(patch);
-      setMsg('Saved ✓', 'ok');
+      saveDone(tok);
       const s2 = await readSettingsFn().catch(() => null); // refresh clock / ip
       if (s2) settings = s2;
     } catch (e: any) {
-      setMsg('Couldn’t save: ' + (e?.message ?? e), 'err');
+      saveFail(tok, 'Couldn’t save: ' + (e?.message ?? e));
     } finally {
       applying = false;
     }
@@ -239,28 +255,31 @@
 </script>
 
 <div class="settings-section">
-  {#if !supported}
-    <p class="hint">Update this device's firmware to unlock Wi-Fi, the sleep timer, the on/off schedule, and streaming.</p>
-  {:else if loading && !settings}
-    <p class="hint">Reading settings…</p>
-  {:else}
-    <div class="tabs" role="tablist">
-      <button role="tab" class:active={tab === 'connection'} aria-selected={tab === 'connection'} onclick={() => (tab = 'connection')}>Connection</button>
-      <button role="tab" class:active={tab === 'schedule'} aria-selected={tab === 'schedule'} onclick={() => (tab = 'schedule')}>Schedule</button>
-      {#if hasAudio}
-        <button role="tab" class:active={tab === 'audio'} aria-selected={tab === 'audio'} onclick={() => (tab = 'audio')}>Audio</button>
-      {/if}
-      {#if hasMotion}
-        <button role="tab" class:active={tab === 'motion'} aria-selected={tab === 'motion'} onclick={() => (tab = 'motion')}>Motion</button>
-      {/if}
-      {#if hasPower}
-        <button role="tab" class:active={tab === 'power'} aria-selected={tab === 'power'} onclick={() => (tab = 'power')}>Power</button>
-      {/if}
-      <button role="tab" class:active={tab === 'advanced'} aria-selected={tab === 'advanced'} onclick={() => (tab = 'advanced')}>Advanced</button>
-    </div>
+  <div class="tabs" role="tablist">
+    {#each TABS as t (t.id)}
+      <button role="tab" class:active={tab === t.id} aria-selected={tab === t.id} onclick={() => (tab = t.id)}>{t.label}</button>
+    {/each}
+  </div>
 
-    <div class="tab-body">
-      {#if tab === 'connection'}
+  <div class="tab-body">
+    {#if tab === 'leds'}
+      {@render leds()}
+      <div class="field check">
+        <button type="button" class="btn" disabled={!canBlink} onclick={doBlink}>Blink Pins</button>
+        {#if blinkMsg}<span class="msg {blinkErr ? 'err' : 'info'}">{blinkMsg}</span>{/if}
+      </div>
+      <p class="hint">
+        {#if canBlink}Each data/clock pin on the device toggles on and off once a second for 10 seconds, to find which pin is which.
+        {:else}Update this device's firmware to use Blink Pins.{/if}
+      </p>
+
+    {:else if tab === 'connection'}
+      {@render nameField()}
+      {#if !supported}
+        <p class="hint">Update this device's firmware to unlock Wi-Fi and streaming.</p>
+      {:else if loading && !settings}
+        <p class="hint">Reading settings…</p>
+      {:else}
         <div class="field">
           <span class="lbl">Connect over</span>
           <div class="seg" role="group" aria-label="Transport">
@@ -296,7 +315,53 @@
             <button class="btn" disabled={saving} onclick={() => { if (settings) applySnapshot(settings); pass = ''; msg = ''; }}>Cancel</button>
           </div>
         {/if}
-      {:else if tab === 'schedule'}
+        {#if msg}<span class="msg {msgKind}">{msg}</span>{/if}
+
+        <h5 class="sub">Realtime streaming</h5>
+        {#if activeMode === 'ble'}
+          <p class="hint">Art-Net, sACN and DDP arrive over Wi-Fi, so they do nothing while this device is on Bluetooth. (Settings already chosen are kept.)</p>
+        {/if}
+        <fieldset class="rt" disabled={activeMode === 'ble'}>
+        {#each RT_OPTIONS as opt (opt.bit)}
+          {#if rtCaps & opt.bit}
+            <label class="field check">
+              <input type="checkbox" checked={(rtProto & opt.bit) !== 0} onchange={() => toggleProto(opt.bit)} />
+              <span>{opt.label}</span>
+            </label>
+          {/if}
+        {/each}
+        {#if rtProto === 0 && activeMode !== 'ble'}
+          <p class="hint">Off — the device shows its own patterns. Tick a protocol to let a lighting controller drive the pixels live.</p>
+        {:else if rtProto !== 0}
+          {#if usesUniverse}
+            <label class="field row">
+              <span>Start universe</span>
+              <input type="number" min="0" max="63999" bind:value={rtUni} oninput={() => queue('stream')} />
+            </label>
+          {/if}
+          <label class="field row">
+            <span>Revert after (s)</span>
+            <input type="number" min="1" max="120" bind:value={rtTimeout} oninput={() => queue('stream')} />
+          </label>
+          <label class="field row">
+            <span>Pixel mapping</span>
+            <select bind:value={rtLayout} onchange={() => queue('stream')}>
+              <option value={false}>True pixels (physical order)</option>
+              <option value={true}>Custom layout (reorder/skip)</option>
+            </select>
+          </label>
+          <p class="hint">Stream to this device's IP{settings?.ip ? ` (${settings.ip})` : ''}{usesUniverse ? '' : ' on UDP 4048'}. Takes over live and returns to the pattern {rtTimeout}s after the stream stops.</p>
+        {/if}
+        </fieldset>
+      {/if}
+
+    {:else if tab === 'behavior'}
+      {#if !supported}
+        <p class="hint">Update this device's firmware to unlock the on/off schedule, the sleep timer and the startup test.</p>
+      {:else if loading && !settings}
+        <p class="hint">Reading settings…</p>
+      {:else}
+        <h5 class="sub first">Schedule</h5>
         <label class="field check">
           <input type="checkbox" bind:checked={schedEnable} onchange={() => queue('schedule')} />
           <span>Turn the lights on/off automatically</span>
@@ -324,85 +389,44 @@
           {/if}
           <p class="hint">Uses your phone's time zone. On power loss it forgets the time and the schedule pauses until the app connects (or automatically on Wi-Fi). "Off" means brightness 0 — turn brightness up any time to override until the next scheduled change.</p>
         {/if}
-      {:else if tab === 'audio'}
-        <AudioSettings {deviceId} chip={deviceInfo?.chip} />
-      {:else if tab === 'motion'}
-        <MotionSettings {deviceId} chip={deviceInfo?.chip} />
-      {:else if tab === 'power'}
-        <PowerSettings {deviceId} chip={deviceInfo?.chip} />
-      {:else}
+
+        <h5 class="sub">Sleep and startup</h5>
         <label class="field row">
           <span>Sleep after (min, 0 = never)</span>
-          <input type="number" min="0" max="1440" bind:value={sleepMin} oninput={() => queue('advanced')} />
+          <input type="number" min="0" max="1440" bind:value={sleepMin} oninput={() => queue('behavior')} />
         </label>
         <label class="field check">
-          <input type="checkbox" bind:checked={rgbTest} onchange={() => queue('advanced')} />
+          <input type="checkbox" bind:checked={rgbTest} onchange={() => queue('behavior')} />
           <span>Startup R/G/B test flash</span>
         </label>
-        {#if hasRelay}
-          <label class="field row">
-            <span>Relay pin (blank = none)</span>
-            <input type="number" min="0" max="48" placeholder="none" bind:value={relayPin} oninput={() => queue('advanced')} />
-          </label>
-          <label class="field check">
-            <input type="checkbox" bind:checked={relayInv} onchange={() => queue('advanced')} />
-            <span>Invert relay (active low)</span>
-          </label>
-          <p class="hint">Switched on while the LEDs are on and off when they're off or asleep, like WLED's relay. Use it for an LED power switch or a relay on the supply.</p>
-        {/if}
-
-        <div class="field row"><span class="lbl">Realtime streaming</span></div>
-        {#if transport === 'ble'}
-          <p class="hint">Art-Net, sACN and DDP arrive over Wi-Fi, so they do nothing while this device is on Bluetooth. Switch it to Wi-Fi under Connection to set them up. (Settings already chosen are kept.)</p>
-        {/if}
-        <fieldset class="rt" disabled={transport === 'ble'}>
-        {#each RT_OPTIONS as opt (opt.bit)}
-          {#if rtCaps & opt.bit}
-            <label class="field check">
-              <input type="checkbox" checked={(rtProto & opt.bit) !== 0} onchange={() => toggleProto(opt.bit)} />
-              <span>{opt.label}</span>
-            </label>
-          {/if}
-        {/each}
-        {#if rtProto === 0 && transport !== 'ble'}
-          <p class="hint">Off — the device shows its own patterns. Tick a protocol to let a lighting controller drive the pixels live.</p>
-        {:else if rtProto !== 0}
-          {#if usesUniverse}
-            <label class="field row">
-              <span>Start universe</span>
-              <input type="number" min="0" max="63999" bind:value={rtUni} oninput={() => queue('advanced')} />
-            </label>
-          {/if}
-          <label class="field row">
-            <span>Revert after (s)</span>
-            <input type="number" min="1" max="120" bind:value={rtTimeout} oninput={() => queue('advanced')} />
-          </label>
-          <label class="field row">
-            <span>Pixel mapping</span>
-            <select bind:value={rtLayout} onchange={() => queue('advanced')}>
-              <option value={false}>True pixels (physical order)</option>
-              <option value={true}>Custom layout (reorder/skip)</option>
-            </select>
-          </label>
-          <p class="hint">Stream to this device's IP{settings?.ip ? ` (${settings.ip})` : ''}{usesUniverse ? '' : ' on UDP 4048'}. Takes over live and returns to the pattern {rtTimeout}s after the stream stops. Wi-Fi only.</p>
-        {/if}
-        </fieldset>
-
-        <div class="field check">
-          <button type="button" class="btn" disabled={!canBlink} onclick={doBlink}>Blink Pins</button>
-          {#if blinkMsg}<span class="msg {blinkErr ? 'err' : 'info'}">{blinkMsg}</span>{/if}
-        </div>
-        <p class="hint">
-          {#if canBlink}Each data/clock pin on the device will toggle on and off once a second for 10 seconds.
-          {:else}Update this device's firmware to use Blink Pins.{/if}
-        </p>
       {/if}
-    </div>
 
-    {#if msg && (tab === 'connection' || tab === 'schedule' || tab === 'advanced')}
-      <span class="msg {msgKind}">{msg}</span>
+    {:else if tab === 'hardware'}
+      {@render buttonPinField()}
+      {#if supported && hasRelay}
+        <label class="field row">
+          <span>Relay pin (blank = none)</span>
+          <input type="number" min="0" max="48" placeholder="none" bind:value={relayPin} oninput={() => queue('relay')} />
+        </label>
+        <label class="field check">
+          <input type="checkbox" bind:checked={relayInv} onchange={() => queue('relay')} />
+          <span>Invert relay (active low)</span>
+        </label>
+        <p class="hint">Switched on while the LEDs are on and off when they're off or asleep, like WLED's relay. Use it for an LED power switch or a relay on the supply.</p>
+      {/if}
+      {#if hasPower}
+        <h5 class="sub">Power</h5>
+        <PowerSettings {deviceId} chip={deviceInfo?.chip} />
+      {/if}
+
+    {:else if tab === 'audio'}
+      <AudioSettings {deviceId} chip={deviceInfo?.chip} />
+    {:else if tab === 'motion'}
+      <MotionSettings {deviceId} chip={deviceInfo?.chip} />
+    {:else}
+      {@render firmware()}
     {/if}
-  {/if}
+  </div>
 </div>
 
 <style>
@@ -411,12 +435,14 @@
   /* Tabs */
   .tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid rgba(255,255,255,0.12); overflow-x: auto; scrollbar-width: none; }
   .tabs button {
-    flex: 1 0 auto; padding: 0.5rem 0.4rem; background: none; border: none; color: rgba(255,255,255,0.6);
-    font-size: 0.85rem; font-weight: 600; cursor: pointer; border-bottom: 2px solid transparent;
+    flex: 1 0 auto; padding: 0.5rem 0.25rem; background: none; border: none; color: rgba(255,255,255,0.6);
+    font-size: 0.8rem; font-weight: 600; cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap;
   }
   .tabs button.active { color: #fff; border-bottom-color: #4f8cff; }
 
-  .tab-body { display: flex; flex-direction: column; gap: 0.6rem; min-height: 3rem; }
+  .tab-body { display: flex; flex-direction: column; gap: 0.6rem; min-height: 3rem; padding-top: 0.4rem; }
+  .sub { margin: 0.8rem 0 0; font-size: 0.9rem; font-weight: 700; padding-top: 0.6rem; border-top: 1px solid rgba(255,255,255,0.1); }
+  .sub.first { margin-top: 0; padding-top: 0; border-top: 0; }
 
   /* Fields */
   .field { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; }

@@ -162,7 +162,7 @@
 
 <style>
   .wifi-section { margin-top: 1.5rem; }
-  .wifi-title { font-size: 1.1rem; font-weight: 700; margin: 0 0 0.5rem; cursor: pointer; }
+  .wifi-title { font-size: 1.2rem; font-weight: 700; margin: 0 0 0.5rem; cursor: pointer; }
   .wifi-intro { font-size: 0.82rem; opacity: 0.7; margin: 0 0 0.75rem; }
   .lna-note { color: #bfdbfe; opacity: 0.9; }
   .wifi-row {

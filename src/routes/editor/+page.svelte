@@ -508,7 +508,7 @@
 
 <main>
   <div class="header">
-    <h1>Pattern Editor</h1>
+    <h1 class="page-title">Pattern Editor</h1>
 
     <button class="interact-btn" title="Interact with this pattern" aria-label="Interact" onclick={() => goto(`${base}/interact`)}>🖐️</button>
     {#if patternUsesAudio}
@@ -520,7 +520,7 @@
       {#if $previewAudioError}<span class="audio-err">{$previewAudioError}</span>{/if}
     {/if}
     {#if patternUsesMotion}
-      <button class="interact-btn audio-btn" style:right={patternUsesAudio ? '46px' : '0'} class:live={$previewMotionSource === 'phone'}
+      <button class="interact-btn audio-btn" class:live={$previewMotionSource === 'phone'}
         title={$previewMotionSource === 'phone'
           ? "Preview follows this phone's motion sensor. Click to go back to the simulated rocking display."
           : "Preview is rocking a simulated display. Click to use this phone's motion sensor instead (the device always uses its own)."}
@@ -528,11 +528,13 @@
       {#if $previewMotionError}<span class="audio-err" style:top="72px">{$previewMotionError}</span>{/if}
     {/if}
 
-    <PatternActions
-      bind:showAddNodeDropdown 
-      bind:addNodeDropdownRef 
-      {handleAddNode}
-    />
+    <div class="header-actions">
+      <PatternActions
+        bind:showAddNodeDropdown
+        bind:addNodeDropdownRef
+        {handleAddNode}
+      />
+    </div>
   </div>
   
   <!-- PatternSerializationPanel is hidden for now -->
@@ -616,26 +618,22 @@
     box-sizing: border-box;
   }
   
+  /* Title on the left (same as every tab, see .page-title), its buttons in a row on the right. */
   .header {
-    text-align: center;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
     color: white;
     flex-shrink: 0;
     margin-bottom: 1rem;
     position: relative;
   }
-  
-  .header h1 {
-    margin: 0;
-    font-size: 2.5rem;
-    font-weight: 700;
-    text-shadow: 0 2px 4px rgba(0,0,0,0.3);
-  }
+  .header .page-title { flex: 1; min-width: 0; }
+  .header-actions { flex-basis: 100%; text-align: center; }
 
   /* Jump to the Interact page for the current pattern (mirrors the 🖐️ on Patterns). */
   .interact-btn {
-    position: absolute;
-    left: 0;
-    top: 0;
     background: rgba(0, 0, 0, 0.3);
     border: 1px solid rgba(255, 255, 255, 0.2);
     border-radius: 10px;
@@ -645,7 +643,6 @@
     cursor: pointer;
   }
   .interact-btn:hover { background: rgba(0, 0, 0, 0.5); }
-  .audio-btn { left: auto; right: 0; }
   .audio-btn.live { border-color: #22d3ee; box-shadow: 0 0 0 1px #22d3ee inset; }
   .audio-err { position: absolute; right: 0; top: 46px; font-size: 0.75rem; color: #fca5a5; }
 
@@ -660,19 +657,6 @@
     box-sizing: border-box;
   }
   
-  /* Mobile responsive adjustments */
-  @media (max-width: 768px) {
-    .header h1 {
-      font-size: 2rem;
-    }
-  }
-  
-  @media (max-width: 480px) {
-    .header h1 {
-      font-size: 1.75rem;
-    }
-  }
-
   /* Connection grabbers — 50% larger (16 → 24px) so they're easier to hit on touch. */
   :global(.svelte-flow__handle-bottom) {
     width: 24px !important;

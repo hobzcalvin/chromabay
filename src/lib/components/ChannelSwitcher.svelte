@@ -62,7 +62,7 @@
 {/if}
 
 <style>
-  .section { margin: 1.75rem 0 0.75rem; font-size: 1.25rem; }
+  .section { margin: 1.5rem 0 0.75rem; font-size: 1.2rem; }
   .channels { display: flex; flex-direction: column; gap: 0.5rem; }
   .ch { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.6rem 0.75rem; border-radius: 10px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); }
   .ch.current { border-color: #4f8cff; }

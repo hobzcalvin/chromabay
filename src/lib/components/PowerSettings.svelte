@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { saveStart, saveDone, saveFail, type SaveToken } from '$lib/saveIndicator';
   // Battery and the status light. Applies as you change it (like Audio / Motion); the device
   // saves each change. The battery reading refreshes every second.
   import {
@@ -51,7 +52,8 @@
   let sending = false;
   let lastSent = 0;
   let noteTimer: ReturnType<typeof setTimeout> | undefined;
-  function send(patch: PowerSettingsPatch) { pending = { ...pending, ...patch }; void pump(); }
+  let saveTok: SaveToken = 0;
+  function send(patch: PowerSettingsPatch) { saveTok = saveStart(); pending = { ...pending, ...patch }; void pump(); }
   async function pump() {
     if (sending || Object.keys(pending).length === 0) return;
     sending = true;
@@ -62,9 +64,10 @@
     pending = {};
     try {
       await writePowerSettings(deviceId, p);
-      note = p.id ? 'Look for the blinking light' : 'Saved'; noteErr = false;
+      if (p.id) { note = 'Look for the blinking light'; noteErr = false; }
+      if (!Object.keys(pending).length) saveDone(saveTok);
     } catch (e: any) {
-      note = 'Couldn’t reach the device: ' + (e?.message ?? e); noteErr = true;
+      saveFail(saveTok, 'Couldn’t reach the device: ' + (e?.message ?? e));
     }
     clearTimeout(noteTimer);
     noteTimer = setTimeout(() => { if (!noteErr) note = ''; }, 2500);
