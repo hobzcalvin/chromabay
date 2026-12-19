@@ -1,7 +1,7 @@
 {
-  "version": "1.2.434",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.434.zip",
-  "buildDate": "2026-12-19T22:05:55Z",
-  "commitHash": "7324eef5bc78b51f4416ee4dddcea8181b4702f1",
-  "commitMessage": "Firmware: one printf engine, no float scanf (-42 KB flash)"
+  "version": "1.2.435",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.435.zip",
+  "buildDate": "2026-12-19T22:08:47Z",
+  "commitHash": "26cb762e4f1e8c8481aa58f9f98c9f2117fb39b0",
+  "commitMessage": "Firmware: check the image fits its app slot on every build, not just in CI"
 }
