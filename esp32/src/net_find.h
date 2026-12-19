@@ -22,7 +22,7 @@
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <ESPmDNS.h>
-#include <HTTPClient.h>
+#include "net_http.h"
 #include "net_output.h"
 
 namespace NetFind {
@@ -226,18 +226,6 @@ inline String& shapeHost() { static String h; return h; }
 inline String& shapeResult() { static String r; return r; }
 inline volatile bool& shapeReady() { static volatile bool r = false; return r; }
 
-inline String httpGet(const String& url, int& code) {
-    HTTPClient http;
-    http.setTimeout(3000);
-    http.setConnectTimeout(3000);
-    String body;
-    if (!http.begin(url)) { code = -1; return body; }
-    code = http.GET();
-    if (code == 200) body = http.getString();
-    http.end();
-    return body;
-}
-
 // The value after "key": in a flat JSON text (enough for WLED's info, without a JSON parser).
 inline long jsonNumberAfter(const String& s, const char* key, int from = 0) {
     String k = String("\"") + key + "\":";
@@ -246,23 +234,35 @@ inline long jsonNumberAfter(const String& s, const char* key, int from = 0) {
     return s.substring(i + k.length()).toInt();
 }
 
+// Answers go to the app over the WebSocket (a WiFi boot has no BLE), whose frames carry up
+// to 64 KB; these caps keep the whole answer under that.
+static const size_t SHAPE_DOC_MAX = 40000, SHAPE_INFO_MAX = 8000, SHAPE_LEDMAP_MAX = 20000;
+
 inline void shapeTask(void*) {
     String host = shapeHost();
     String out;
-    int code = 0;
-    // A ChromaBay serves its layout document on 8081.
-    String doc = httpGet("http://" + host + ":8081/layout", code);
+    String doc;
+    // A ChromaBay serves its layout document (custom layouts included) on 8081.
+    int code = NetHttp::getText(host, 8081, "/layout", doc, SHAPE_DOC_MAX);
     if (code == 200 && doc.startsWith("{")) {
         out = "{\"shape\":" + doc + ",\"host\":\"" + jsonEsc(host) + "\",\"kind\":\"chromabay\"}";
     } else {
-        String info = httpGet("http://" + host + "/json/info", code);
+        String info;
+        code = NetHttp::getText(host, 80, "/json/info", info, SHAPE_INFO_MAX);
         long count = code == 200 ? jsonNumberAfter(info, "count", info.indexOf("\"leds\"")) : -1;
         if (count > 0) {
             long w = jsonNumberAfter(info, "w", info.indexOf("\"matrix\""));
             long h = jsonNumberAfter(info, "h", info.indexOf("\"matrix\""));
             out = "{\"shape\":{\"strips\":[{\"num\":" + String(count);
             if (w > 0 && h > 0 && info.indexOf("\"matrix\"") >= 0) out += ",\"w\":" + String(w) + ",\"h\":" + String(h);
-            out += "}]},\"host\":\"" + jsonEsc(host) + "\",\"kind\":\"wled\"}";
+            out += "}]}";
+            // WLED's custom layout, if it has one: passed through for the app to read.
+            String ledmap;
+            if (NetHttp::getText(host, 80, "/ledmap.json", ledmap, SHAPE_LEDMAP_MAX) == 200) {
+                ledmap.trim();
+                if (ledmap.startsWith("{") && ledmap.endsWith("}")) out += ",\"ledmap\":" + ledmap;
+            }
+            out += ",\"host\":\"" + jsonEsc(host) + "\",\"kind\":\"wled\"}";
         } else {
             out = "{\"shape\":null,\"host\":\"" + jsonEsc(host) + "\"}";
         }

@@ -20,7 +20,7 @@
 #include <WiFiUdp.h>    // Art-Net / sACN realtime pixel streaming (UDP)
 #include <ESPmDNS.h>    // advertise the endpoint as _chromabay._tcp for app discovery
 #include "play_together.h" // Play together: devices on the WiFi share one renderer
-#include <HTTPClient.h>
+#include "net_http.h"
 #include "net_find.h"   // Find: pixel receivers on the network (mDNS + ArtPoll), for the network-strip picker
 #include <mbedtls/sha1.h>    // WebSocket handshake (Sec-WebSocket-Accept = base64(sha1(key+GUID)))
 #include <mbedtls/base64.h>
@@ -5106,25 +5106,9 @@ namespace PlayTogether {
     static void fetchTask(void*) {
         FollowerDoc d; d.id = fetchId; d.ip = fetchIp; d.rev = fetchRev;
         bool ok = false;
-        HTTPClient http;
-        http.setTimeout(3000); http.setConnectTimeout(3000);
-        String url = "http://" + IPAddress(fetchIp).toString() + ":" + String(LayoutDoc::DOC_PORT) + "/layout.mpk";
-        if (http.begin(url)) {
-            int code = http.GET();
-            int len = http.getSize();
-            if (code == 200 && len > 0 && len < 200000) {
-                std::vector<uint8_t> body((size_t)len);
-                WiFiClient* st = http.getStreamPtr();
-                size_t got = 0; uint32_t t0 = millis();
-                while (st && got < (size_t)len && (uint32_t)(millis() - t0) < 4000) {
-                    int a = st->available();
-                    if (a > 0) got += st->readBytes(body.data() + got, std::min((size_t)a, (size_t)len - got));
-                    else delay(2);
-                }
-                ok = got == (size_t)len && parseDoc(body.data(), body.size(), d);
-            }
-            http.end();
-        }
+        std::vector<uint8_t> body;
+        if (NetHttp::get(IPAddress(fetchIp).toString(), LayoutDoc::DOC_PORT, "/layout.mpk", body, 200000, 4000) == 200)
+            ok = !body.empty() && parseDoc(body.data(), body.size(), d);
         fetched = std::move(d); fetchOk = ok;
         fetchDone = true;
         vTaskDelete(nullptr);

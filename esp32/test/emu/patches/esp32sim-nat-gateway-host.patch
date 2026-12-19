@@ -1,0 +1,14 @@
+--- a/esp-soc/src/nat.rs
++++ b/esp-soc/src/nat.rs
+@@ -245,7 +245,10 @@
+                 let Some(i) = self.tcp.iter().position(|c| matches!(c.transport, Transport::TimeWait | Transport::Closed)) else { return Vec::new() };
+                 Some(i)
+             } else { None };
+-            let Some(pending) = connector(address(dip, dport)) else { return Vec::new() };
++            // The gateway is the host, as in QEMU's user networking: a test can serve the guest
++            // from a socket on 127.0.0.1 and reach it at 10.0.2.2.
++            let host_dst = if *dip == [10, 0, 2, 2] { [127, 0, 0, 1] } else { *dip };
++            let Some(pending) = connector(address(&host_dst, dport)) else { return Vec::new() };
+             if let Some(i) = evict { self.tcp.remove(i); }
+             self.isn = self.isn.wrapping_add(0x10000);
+             self.tcp.push(Tcp { guest_mac: *gmac, guest_ip: *gip, guest_port: sport, dst_ip: *dip, dst_port: dport,

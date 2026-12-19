@@ -242,6 +242,18 @@ jobs:
             --org "${{ vars.SENTRY_ORG }}" \
             --project "${{ vars.SENTRY_PROJECT_FW || vars.SENTRY_PROJECT }}"
 
+      # The image must fit the app slot it is flashed or OTA'd into. PlatformIO's "Flash: N%"
+      # does not measure the image the bootloader loads, and fwv0.1.180 shipped a C3 image 18 KB
+      # over its slot that reset forever. The no-WiFi builds are the OTA for devices still on
+      # the old partition table, so they must also fit its 0x150000 slots
+      # (LEGACY_OTA_SLOT_BYTES in src/lib/ble.ts).
+      - name: Check the image fits its app slot
+        run: |
+          BUILD="esp32/.pio/build/${{ matrix.environment }}"
+          LEGACY=""
+          [[ "${{ matrix.environment }}" == *-nowifi ]] && LEGACY="--legacy-slot 0x150000"
+          python3 esp32/scripts/check_image_fits.py "$BUILD/firmware.bin" "$BUILD/partitions.bin" $LEGACY
+
       # Everything the publish job needs from this variant. bootloader/partitions/boot_app0
       # are only used for the three WiFi variants (they become the merged USB image), but
       # copying them from every build keeps this step free of per-variant special cases.

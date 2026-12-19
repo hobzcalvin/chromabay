@@ -80,6 +80,15 @@ jobs:
         working-directory: esp32
         run: pio run -e esp32-s3-emu -e esp32-c3-emu -e esp32dev
 
+      # The release build adds sentry-micro (~40 KB), so a build here that is near its slot
+      # warns: the release check (esp32-release.yml) is the one that fails.
+      - name: Check images fit their app slots
+        working-directory: esp32
+        run: |
+          for e in esp32-s3-emu esp32-c3-emu esp32dev; do
+            python3 scripts/check_image_fits.py .pio/build/$e/firmware.bin .pio/build/$e/partitions.bin --margin 0x10000
+          done
+
       # mklittlefs builds the WLED filesystem image the wled-migration scenario boots on.
       - name: Install mklittlefs
         run: pio pkg install -g --tool platformio/tool-mklittlefs

@@ -799,7 +799,7 @@ export const scenarios = [
 
   {
     name: 'play-together',
-    what: 'Play together: a device hears a preferred leader\'s beacon, follows it (beacons name the leader), shows the leader\'s DDP stream although its own streaming is off, takes the group brightness, and plays its own pattern again once the leader is gone; then, with a weaker peer, it leads (beacons say so, with a newer term). Find over BLE answers at once that there is no network to search',
+    what: 'Play together: a device hears a preferred leader\'s beacon, follows it (beacons name the leader), shows the leader\'s DDP stream although its own streaming is off, takes the group brightness, and plays its own pattern again once the leader is gone; then, with a weaker peer, it leads (beacons say so, with a newer term), fetches the peer\'s layout document over HTTP and streams the peer\'s strip to it as DDP. Find over BLE answers at once that there is no network to search',
     async run() {
       const h = await handles(S3);
       const BRI = 128, GROUP_BRI = 200;
@@ -815,10 +815,30 @@ export const scenarios = [
       for (let t = 10.0; t < 13.0; t += 0.5) sc.at(+t.toFixed(2), `udp 4049 ${groupBeacon({ id: LEADER, term: 5, prefer: true, leading: true, score: 9999, bri: GROUP_BRI, name: 'FakeLeader' })}`);
       const blue = Array.from({ length: RING_LEDS }, () => [0, 0, 255]);
       for (let t = 11.0; t < 13.0; t += 0.25) sc.at(+t.toFixed(2), `udp 4048 ${ddpPush(0, blue.flat())}`);
-      // Phase B, 18-22 s: a weak peer that isn't leading.
-      for (let t = 18.0; t < 22.0; t += 0.5) sc.at(+t.toFixed(2), `udp 4049 ${groupBeacon({ id: FOLLOWER, term: 0, score: 1, name: 'FakeFollower' })}`);
-      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 22.5,
-                                 extra: ['--wifi', `ssid=${WIFI_SSID},psk=${WIFI_PASS}`] });
+      // Phase B, 18-26 s: a weak peer that isn't leading. The device leads, fetches the peer's
+      // layout document from 10.0.2.2:8081 (the emulator's NAT puts the gateway on this host's
+      // loopback, where the test serves it), and streams the peer's strip to it.
+      const PEER_REV = 7;
+      for (let t = 18.0; t < 26.0; t += 0.5) sc.at(+t.toFixed(2), `udp 4049 ${groupBeacon({ id: FOLLOWER, term: 0, score: 1, rev: PEER_REV, pixels: 20, name: 'FakeFollower' })}`);
+      // A 5×4 strip with a custom layout (cells reversed), as a ChromaBay's /layout.mpk has it.
+      const peerMap = Buffer.alloc(20 * 2);
+      for (let k = 0; k < 20; k++) peerMap.writeInt16LE(19 - k, k * 2);
+      const peerDoc = Buffer.from(msgpackEncode({ v: 1, id: Number(FOLLOWER), strips: [{ num: 20, w: 5, h: 4, ort: 0, lw: 5, lh: 4, map: peerMap }] }));
+      const docRequests = [];
+      const http = await import('node:http');
+      const server = http.createServer((req, res) => {
+        docRequests.push(req.url);
+        if (req.url === '/layout.mpk') { res.writeHead(200, { 'Content-Type': 'application/msgpack', 'Content-Length': peerDoc.length }); res.end(peerDoc); }
+        else { res.writeHead(404); res.end(); }
+      });
+      await new Promise((ok, fail) => { server.once('error', fail); server.listen(8081, '127.0.0.1', ok); });
+      let run;
+      try {
+        run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 26.5,
+                             extra: ['--wifi', `ssid=${WIFI_SSID},psk=${WIFI_PASS}`, '--net', 'nat'] });
+      } finally {
+        server.close();
+      }
       checkHealthy(run, { expectedResets: 1 });
       const findNote = run.bleOf('notify').find((n) => n.handle === F.handle);
       const fn = findNote && JSON.parse(findNote.value);
@@ -835,6 +855,18 @@ export const scenarios = [
       const leading = mine.filter((b) => b.t > 20 && b.t < 22);
       check(leading.length && leading.every((b) => b.leading && b.leaderId === b.id && b.term > 5),
         () => `beacons while leading: ${JSON.stringify(leading, (k, v) => typeof v === 'bigint' ? v.toString(16) : v)}`, run);
+
+      // Leading: it fetched the peer's document and streams the peer's 20 pixels to it.
+      check(docRequests.includes('/layout.mpk'), () => `the leader never fetched the peer's layout document (requests: ${JSON.stringify(docRequests)})`, run);
+      check(run.has('[Group] leading: 1 runtime strip(s) for 1 follower(s)', 1),
+        () => `no runtime strip for the peer\n${run.console(1).filter((l) => l.includes('[Group]')).join('\n')}`, run);
+      const toPeer = run.udp.filter((u) => u.port === 4048 && u.t > 20 && u.t < 26);
+      check(toPeer.length >= 10, `only ${toPeer.length} DDP packets to the peer while leading`, run);
+      const bad = toPeer.find((u) => u.bytes.length !== 10 + 60 || (u.bytes[0] & 0x01) !== 1 || u.bytes.readUInt32BE(4) !== 0 || u.bytes.readUInt16BE(8) !== 60);
+      check(!bad, () => `a DDP packet to the peer isn't one PUSHed frame of 20 pixels at offset 0: ${bad.bytes.subarray(0, 16).toString('hex')}`, run);
+      const px = toPeer.at(-1).bytes.subarray(10);
+      check([...Array(20).keys()].every((i) => px[i * 3] === px[0] && px[i * 3 + 1] === px[1] && px[i * 3 + 2] === px[2]) && px[1] > 100 && px[1] > px[0] && px[1] > px[2],
+        `the peer's frame should be the solid green pattern at full strength (the peer applies brightness): ${px.toString('hex')}`, run);
 
       // The leader's stream shows at the group brightness; the device's own streaming is off.
       const wire = (c) => onWire(scaledRgb(c, GROUP_BRI));
