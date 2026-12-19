@@ -1,7 +1,7 @@
 {
-  "version": "1.2.407",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.407.zip",
-  "buildDate": "2026-12-19T00:56:55Z",
-  "commitHash": "87eae3b7f40af72ed50fefd9abea8dcd064861f3",
-  "commitMessage": "Streaming on Bluetooth just says Requires WiFi; WiFi Devices note fits the browser too"
+  "version": "1.2.408",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.408.zip",
+  "buildDate": "2026-12-19T01:08:33Z",
+  "commitHash": "6ecaa10943ab15044e509982caac6715dd1e7265",
+  "commitMessage": "Make deserialized node ids unique across loads"
 }
