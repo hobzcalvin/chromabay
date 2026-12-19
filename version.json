@@ -1,7 +1,7 @@
 {
-  "version": "1.2.410",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.410.zip",
-  "buildDate": "2026-12-19T03:38:07Z",
-  "commitHash": "6490e8f12c0ae04ad07ec6567308144d8933aa43",
-  "commitMessage": "Merge branch 'main' of https://github.com/hobzcalvin/chromabay"
+  "version": "1.2.411",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.411.zip",
+  "buildDate": "2026-12-19T03:56:45Z",
+  "commitHash": "4aec367dba7d2509d0bd8992ee9049c40d4b9873",
+  "commitMessage": "Advertise global brightness (advert format 2)"
 }
