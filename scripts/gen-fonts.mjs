@@ -141,19 +141,31 @@ struct BitmapFont { uint8_t w, h, bytesPerRow; const uint8_t* data; const uint8_
 static const int FIRST_CHAR = ${FIRST};
 static const int NUM_GLYPHS = ${N};
 `;
+// One copy in the firmware however many files include this: constexpr static members of a
+// class template are merged by the linker and stay in flash, where a plain `static const` array
+// is copied into every file that includes the header (the firmware is C++11: no inline variables).
+const hexRows = (data) => {
+  let r = '';
+  for (let i = 0; i < data.length; i += 24) r += '  ' + data.slice(i, i + 24).map((b) => '0x' + b.toString(16).padStart(2, '0')).join(',') + ',\n';
+  return r;
+};
+const members = [];
+out += `template <int = 0> struct Data {\n`;
 for (const f of fonts) {
-  out += `static const uint8_t ${f.name}_DATA[] = {\n`;
-  for (let i = 0; i < f.data.length; i += 24) {
-    out += '  ' + f.data.slice(i, i + 24).map((b) => '0x' + b.toString(16).padStart(2, '0')).join(',') + ',\n';
-  }
-  out += `};\n`;
+  out += `  static constexpr uint8_t ${f.name}_DATA[] = {\n${hexRows(f.data)}};\n`;
+  members.push(['uint8_t', `${f.name}_DATA[]`]);
   let widthsRef = 'nullptr';
   if (f.widths) {
     widthsRef = `${f.name}_WIDTHS`;
-    out += `static const uint8_t ${widthsRef}[] = {${f.widths.join(',')}};\n`;
+    out += `  static constexpr uint8_t ${widthsRef}[] = {${f.widths.join(',')}};\n`;
+    members.push(['uint8_t', `${widthsRef}[]`]);
   }
-  out += `static const BitmapFont ${f.name} = {${f.W}, ${f.H}, ${f.bpr}, ${f.name}_DATA, ${widthsRef}};\n`;
+  out += `  static constexpr BitmapFont ${f.name} = {${f.W}, ${f.H}, ${f.bpr}, ${f.name}_DATA, ${widthsRef}};\n`;
+  members.push(['BitmapFont', f.name]);
 }
+out += `};\n`;
+for (const [t, n] of members) out += `template <int N> constexpr ${t} Data<N>::${n};\n`;
+for (const f of fonts) out += `static const BitmapFont& ${f.name} = Data<>::${f.name};\n`;
 out += `}\n`;
 writeFileSync('native/text_fonts.h', out);
 console.log('wrote native/text_fonts.h (' + out.length + ' bytes)');
