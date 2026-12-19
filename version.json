@@ -1,7 +1,7 @@
 {
-  "version": "1.2.416",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.416.zip",
-  "buildDate": "2026-12-19T07:01:09Z",
-  "commitHash": "a833594f4efd3230ed48982358bd15e77ba883ef",
-  "commitMessage": "Found devices: brightness 0 shows just '0% brightness'"
+  "version": "1.2.417",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.417.zip",
+  "buildDate": "2026-12-19T07:02:41Z",
+  "commitHash": "5d6e6832c5bc9f760d62ac02932e873791c889a4",
+  "commitMessage": "WiFi Devices expander: no count in the title"
 }
