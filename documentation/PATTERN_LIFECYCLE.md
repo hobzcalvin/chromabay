@@ -126,9 +126,10 @@ sync/online path needs, and it's small.
   the device name moves to the scan response. The app shows the name when the hash matches a
   pattern it knows; a new format byte means a new layout, which older apps ignore.
 
-- **Known gap:** the firmware stages one LIBRARY_CMD at a time, so two commands written back
-  to back (e.g. two deletes) can overwrite each other before the loop handles the first. The
-  app awaits each write, which keeps this rare; a small queue on the device would close it.
+- **Library commands queue on the device:** LIBRARY_CMD writes (clear, delete) go into an
+  8-deep queue that the loop drains in order, so commands written back to back are all applied
+  (emulator scenario `library-cmd-queue`). A command arriving with the queue full is dropped and
+  logged.
 
 ---
 

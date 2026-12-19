@@ -639,6 +639,28 @@ export const scenarios = [
   },
 
   {
+    name: 'library-cmd-queue',
+    what: 'three LIBRARY_CMD deletes written back to back (before the loop runs) are all applied, in order: none overwrites another',
+    async run() {
+      const h = await handles(S3);
+      const ps = need(h, 'PATTERN_SYNC'), D = need(h, 'LIBRARY_DUMP'), C = need(h, 'LIBRARY_CMD').handle;
+      const pats = ['Q_A', 'Q_B', 'Q_C', 'Q_D'].map((n, i) => solid(n, 40 * i));
+      const del = (name) => Buffer.concat([Buffer.from([1]), Buffer.from(name)]);
+      const sc = new Script().connect(CONNECT).mtu(3.05, 517).subscribe(3.1, ps.ccc).subscribe(3.1, D.ccc);
+      for (const p of pats) pushPattern(sc, 3.2, h, p, true);
+      sc.awaitNotify(3.2, ps.handle, pats.length)
+        .write(3.3, C, del('Q_A')).write(3.3, C, del('Q_C')).write(3.3, C, del('Q_D'))
+        .write(3.8, D.handle, [0]);
+      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 6 });
+      checkHealthy(run);
+      const deletes = run.console().map((l) => l.slice(l.indexOf('Library delete'))).filter((l) => l.startsWith('Library delete'));
+      check(deletes.join(' | ') === "Library delete 'Q_A' — 3 remaining | Library delete 'Q_C' — 2 remaining | Library delete 'Q_D' — 1 remaining",
+        () => `deletes applied: ${deletes.join(' | ') || 'none'}`, run);
+      check(run.has('[LibDump] sent 1/1 patterns'), 'the library does not hold exactly the one pattern left', run);
+    },
+  },
+
+  {
     name: 'stream',
     what: 'over Wi-Fi (esp32sim\'s virtual AP), Art-Net and DDP frames reach a dithered strip as raw values scaled by global brightness, then the pattern resumes after the stream timeout (bug 1, streaming half)',
     async run() {

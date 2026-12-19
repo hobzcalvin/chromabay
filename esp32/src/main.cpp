@@ -394,11 +394,16 @@ static bool pendingCycleHasCrossfade = false;
 static bool pendingCycleEnabled = false;
 static bool newCycleControlAvailable = false;
 
-// Library command staging (see CHARACTERISTIC_UUID_LIBRARY_CMD). Set in the BLE callback,
-// processed on the loop task (does flash I/O).
-static volatile bool newLibCmdAvailable = false;
-static uint8_t libCmdBuf[96];
-static volatile size_t libCmdLen = 0;
+// Library command queue (see CHARACTERISTIC_UUID_LIBRARY_CMD). Filled in the BLE callback,
+// drained in order on the loop task (does flash I/O). A queue, not one slot: the app can
+// write several commands (e.g. deletes) before the loop gets to the first.
+static const size_t LIB_CMD_MAX = 96;
+static const size_t LIB_CMD_QUEUE = 8;
+struct LibCmd { uint8_t len; uint8_t data[LIB_CMD_MAX]; };
+static LibCmd libCmdQueue[LIB_CMD_QUEUE];
+static size_t libCmdHead = 0, libCmdCount = 0; // guarded by libCmdMux
+static portMUX_TYPE libCmdMux = portMUX_INITIALIZER_UNLOCKED;
+static volatile uint32_t libCmdDropped = 0;
 
 // Pattern library index — declared here so the button handler (above the storage
 // helpers) can advance through it. The /lib storage helpers are defined further down.
@@ -1511,13 +1516,19 @@ static void onCycleListChunk(const uint8_t* d, size_t len) {
 static void onLibraryCmdWrite(const uint8_t* data, size_t len, Endpoints::Link& link) {
     (void)data; (void)len; (void)link;
         if (len >= 1 && data[0] == 0x02) { onCycleListChunk(data + 1, len - 1); return; }
-        std::string value((const char*)data, len);
-        if (value.empty()) return;
-        size_t n = value.length();
-        if (n > sizeof(libCmdBuf)) n = sizeof(libCmdBuf);
-        memcpy(libCmdBuf, value.data(), n);
-        libCmdLen = n;
-        newLibCmdAvailable = true;
+        if (len == 0) return;
+        size_t n = len > LIB_CMD_MAX ? LIB_CMD_MAX : len;
+        bool queued = false;
+        portENTER_CRITICAL(&libCmdMux);
+        if (libCmdCount < LIB_CMD_QUEUE) {
+            LibCmd& c = libCmdQueue[(libCmdHead + libCmdCount) % LIB_CMD_QUEUE];
+            memcpy(c.data, data, n);
+            c.len = (uint8_t)n;
+            libCmdCount++;
+            queued = true;
+        }
+        portEXIT_CRITICAL(&libCmdMux);
+        if (!queued) libCmdDropped++;
     }
 
 // Calibration Callbacks - start/stop the auto-layout structured-light flash sequence.
@@ -3070,19 +3081,31 @@ void processLibraryDumpRequest() {
     }
 }
 
-// Apply a staged library command (clear / delete-by-name) on the loop task.
+// Apply the queued library commands (clear / delete-by-name) on the loop task, oldest first.
 void processLibraryCommand() {
-    if (!newLibCmdAvailable) return;
-    newLibCmdAvailable = false;
-    size_t n = libCmdLen;
-    if (n < 1) return;
-    uint8_t op = libCmdBuf[0];
-    if (op == 0x00) {
-        libClear();
-    } else if (op == 0x01 && n > 1) {
-        String name;
-        for (size_t i = 1; i < n; i++) name += (char)libCmdBuf[i];
-        libDelete(name);
+    if (libCmdDropped) {
+        Serial.printf("Library: queue full, dropped %u command(s)\n", (unsigned)libCmdDropped);
+        libCmdDropped = 0;
+    }
+    for (;;) {
+        LibCmd c;
+        portENTER_CRITICAL(&libCmdMux);
+        bool have = libCmdCount > 0;
+        if (have) {
+            c = libCmdQueue[libCmdHead];
+            libCmdHead = (libCmdHead + 1) % LIB_CMD_QUEUE;
+            libCmdCount--;
+        }
+        portEXIT_CRITICAL(&libCmdMux);
+        if (!have) return;
+        uint8_t op = c.data[0];
+        if (op == 0x00) {
+            libClear();
+        } else if (op == 0x01 && c.len > 1) {
+            String name;
+            for (size_t i = 1; i < c.len; i++) name += (char)c.data[i];
+            libDelete(name);
+        }
     }
 }
 
