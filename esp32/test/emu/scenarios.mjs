@@ -115,6 +115,22 @@ function ddpPush(byteOffset, data, push = true) {
   Buffer.from(data).copy(b, 10);
   return b.toString('hex');
 }
+/** A Play together beacon (play_together.h): 62 bytes, little-endian. */
+function groupBeacon({ id, group = 'Home', term = 0, leaderId = id, score = 0, prefer = false, leading = false, pixels = 0, rev = 0, bri = 0, name = 'Peer' }) {
+  const b = Buffer.alloc(62);
+  b.write('CBGB', 0, 'latin1'); b[4] = 1; b[5] = (prefer ? 1 : 0) | (leading ? 2 : 0);
+  const put48 = (o, v) => { for (let i = 0; i < 6; i++) b[o + i] = Number((BigInt(v) >> BigInt(8 * i)) & 0xffn); };
+  let h = 2166136261;
+  for (const c of group.toLowerCase()) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; }
+  put48(6, id); b.writeUInt32LE(h, 12); b.writeUInt32LE(term, 16); put48(20, leaderId); b.writeUInt32LE(score, 26);
+  b.writeUInt16LE(pixels, 30); b.writeUInt32LE(rev, 32); b[36] = bri; b.write(name, 38, 24, 'latin1');
+  return b.toString('hex');
+}
+function parseBeacon(buf) {
+  const get48 = (o) => { let v = 0n; for (let i = 0; i < 6; i++) v |= BigInt(buf[o + i]) << BigInt(8 * i); return v; };
+  return { prefer: !!(buf[5] & 1), leading: !!(buf[5] & 2), id: get48(6), term: buf.readUInt32LE(16), leaderId: get48(20),
+           score: buf.readUInt32LE(26), pixels: buf.readUInt16LE(30), name: buf.subarray(38, 62).toString('latin1').replace(/\0.*$/, '') };
+}
 const STRIP = 64; // the default config's strip: 64 LEDs on the emu LED pin, rendered as 64x1
 
 /** What the ring should show for a one-node pattern at brightness `bri`, per the WASM engine. */
@@ -271,9 +287,15 @@ export const scenarios = [
       const h = await handles(S3);
       const run = h.run;
       const table = endpointTable();
-      check(table.length === 30, `ENDPOINTS has ${table.length} rows; this test (and the notes) expect 30 — update both if that changed on purpose`, run);
+      check(table.length === 31, `ENDPOINTS has ${table.length} rows; this test (and the notes) expect 31 — update both if that changed on purpose`, run);
       const ours = [...h.found.values()].filter((c) => c.service === SERVICE_UUID);
       const problems = [];
+      // Two rows on one UUID share a Wi-Fi channel and NimBLE serves both, so a client sees whichever it finds first.
+      const seen = new Map();
+      for (const e of table) {
+        if (seen.has(e.uuid)) problems.push(`${e.name} reuses ${seen.get(e.uuid)}'s UUID ${e.uuid}`);
+        seen.set(e.uuid, e.name);
+      }
       for (const e of table) {
         const d = h.found.get(e.uuid);
         if (!d) problems.push(`missing: ${e.name} ${e.uuid}`);
@@ -770,6 +792,54 @@ export const scenarios = [
       const red = scaledRgb([255, 0, 0], BRI);
       const first = [...frame[0].bytes.subarray(18, 21)];
       check(close(first, scaled[0]) || close(first, red), () => `Art-Net first pixel ${first}; want about ${scaled[0]}`, run);
+    },
+  },
+
+  {
+    name: 'play-together',
+    what: 'Play together: a device hears a preferred leader\'s beacon, follows it (beacons name the leader), shows the leader\'s DDP stream although its own streaming is off, takes the group brightness, and plays its own pattern again once the leader is gone; then, with a weaker peer, it leads (beacons say so, with a newer term). Find over BLE answers at once that there is no network to search',
+    async run() {
+      const h = await handles(S3);
+      const BRI = 128, GROUP_BRI = 200;
+      const shown = solid('EmuGroupGreen', 96);
+      const F = need(h, 'NET_FIND');
+      const sc = new Script().connect(CONNECT).mtu(3.05, 517).write(3.1, need(h, 'BRIGHTNESS').handle, [BRI]);
+      pushPattern(sc, 3.2, h, shown, false);
+      // Find over BLE has no network to search: it answers at once, saying so.
+      sc.subscribe(4.0, F.ccc).write(4.1, F.handle, [...Buffer.from('scan')]).read(4.5, F.handle);
+      sc.write(6.0, need(h, 'COMM_CONFIG').handle, msgpackEncode({ mode: 'wifi', ssid: WIFI_SSID, pass: WIFI_PASS, rtproto: 0, pt: true, ptgrp: 'Home' }));
+      const LEADER = 0xaaaaaaaaaaaan, FOLLOWER = 0x000000000011n;
+      // Phase A, 10-13 s: a preferred leader beacons and streams.
+      for (let t = 10.0; t < 13.0; t += 0.5) sc.at(+t.toFixed(2), `udp 4049 ${groupBeacon({ id: LEADER, term: 5, prefer: true, leading: true, score: 9999, bri: GROUP_BRI, name: 'FakeLeader' })}`);
+      const blue = Array.from({ length: RING_LEDS }, () => [0, 0, 255]);
+      for (let t = 11.0; t < 13.0; t += 0.25) sc.at(+t.toFixed(2), `udp 4048 ${ddpPush(0, blue.flat())}`);
+      // Phase B, 18-22 s: a weak peer that isn't leading.
+      for (let t = 18.0; t < 22.0; t += 0.5) sc.at(+t.toFixed(2), `udp 4049 ${groupBeacon({ id: FOLLOWER, term: 0, score: 1, name: 'FakeFollower' })}`);
+      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 22.5,
+                                 extra: ['--wifi', `ssid=${WIFI_SSID},psk=${WIFI_PASS}`] });
+      checkHealthy(run, { expectedResets: 1 });
+      const findNote = run.bleOf('notify').find((n) => n.handle === F.handle);
+      const fn = findNote && JSON.parse(findNote.value);
+      check(fn && fn.link === false && fn.scanning === false, `Find over BLE should answer at once with link:false, got ${findNote?.value}`, run);
+      const findRead = run.bleOf('read').find((r) => r.handle === F.handle);
+      check(findRead && Array.isArray(JSON.parse(findRead.value).found), `reading Find: ${findRead?.value}`, run);
+      check(run.has('[Group] follower, following FakeLeader', 1), () => `never followed the leader\n${run.console(1).filter((l) => l.includes('[Group]')).join('\n')}`, run);
+      check(run.has('[Group] leader', 1), () => `never led\n${run.console(1).filter((l) => l.includes('[Group]')).join('\n')}`, run);
+
+      const mine = run.udp.filter((u) => u.port === 4049).map((u) => ({ t: u.t, ...parseBeacon(u.bytes) }));
+      check(mine.length > 8, `only ${mine.length} beacons sent`, run);
+      const during = mine.filter((b) => b.t > 11 && b.t < 13);
+      check(during.length && during.every((b) => b.leaderId === LEADER && !b.leading), () => `beacons while following: ${JSON.stringify(during, (k, v) => typeof v === 'bigint' ? v.toString(16) : v)}`, run);
+      const leading = mine.filter((b) => b.t > 20 && b.t < 22);
+      check(leading.length && leading.every((b) => b.leading && b.leaderId === b.id && b.term > 5),
+        () => `beacons while leading: ${JSON.stringify(leading, (k, v) => typeof v === 'bigint' ? v.toString(16) : v)}`, run);
+
+      // The leader's stream shows at the group brightness; the device's own streaming is off.
+      const wire = (c) => onWire(scaledRgb(c, GROUP_BRI));
+      checkRing(run, ringMean(run, 12.2, 12.9, 'leader stream'), blue.map(wire), 1.5, 'the leader\'s DDP frame at the group brightness', 12.2, 12.9);
+      // Leader gone (beacons stop at 13, the stream too): its own pattern again within ~2 s of the stream.
+      const pattern = await expectedRing(shown, GROUP_BRI);
+      checkRing(run, ringMean(run, 15.6, 16.4, 'after the leader left'), pattern, 1.5, 'its own pattern once the leader\'s stream stops', 15.6, 16.4);
     },
   },
 

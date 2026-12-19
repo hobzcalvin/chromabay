@@ -709,6 +709,24 @@ public:
         return true;
     }
 
+    // A strip added while running (Play together's follower strips): started, given its
+    // brightness and dither decision like the strips begin() starts. Returns its index or -1.
+    int addRuntimeStrip(const LedStripConfig& config) {
+        if (!addStrip(config)) return -1;
+        LedBus* s = _strips.back().get();
+        s->begin();
+        s->setBrightness(brightnessFor(*s));
+        s->configureDither();
+        return (int)_strips.size() - 1;
+    }
+
+    // Drop every runtime strip (they are always the last ones). Returns how many went.
+    size_t removeRuntimeStrips() {
+        size_t n = 0;
+        while (!_strips.empty() && _strips.back() && _strips.back()->getConfig().netRuntime) { _strips.pop_back(); n++; }
+        return n;
+    }
+
     void clearStrips() {
         _strips.clear(); // Calls destructors for all LedBus objects via unique_ptr
         NetOut::releaseAll(); // the new strips register their targets again in begin()

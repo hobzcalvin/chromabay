@@ -69,10 +69,12 @@ inline int acquire(const char* host) {
     Target* t = targets();
     int freeSlot = -1;
     portENTER_CRITICAL(targetsMux());
+    // The same host again (in use, or released by a strip rebuild) keeps its slot and its
+    // resolved address, so rebuilding strips doesn't send names back through a lookup.
     for (int i = 0; i < kMaxTargets; i++) {
-        if (t[i].inUse && strcasecmp(t[i].host, host) == 0) { portEXIT_CRITICAL(targetsMux()); return i; }
-        if (!t[i].inUse && freeSlot < 0) freeSlot = i;
+        if (t[i].host[0] && strcasecmp(t[i].host, host) == 0) { t[i].inUse = true; portEXIT_CRITICAL(targetsMux()); return i; }
     }
+    for (int i = 0; i < kMaxTargets; i++) if (!t[i].inUse && freeSlot < 0) freeSlot = i;
     if (freeSlot >= 0) {
         Target& s = t[freeSlot];
         s = Target();

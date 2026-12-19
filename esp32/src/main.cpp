@@ -19,6 +19,9 @@
 #include <WiFi.h>       // WiFi transport (alternative to BLE, chosen per comm mode)
 #include <WiFiUdp.h>    // Art-Net / sACN realtime pixel streaming (UDP)
 #include <ESPmDNS.h>    // advertise the endpoint as _chromabay._tcp for app discovery
+#include "play_together.h" // Play together: devices on the WiFi share one renderer
+#include <HTTPClient.h>
+#include "net_find.h"   // Find: pixel receivers on the network (mDNS + ArtPoll), for the network-strip picker
 #include <mbedtls/sha1.h>    // WebSocket handshake (Sec-WebSocket-Accept = base64(sha1(key+GUID)))
 #include <mbedtls/base64.h>
 #endif
@@ -157,6 +160,12 @@ PatternRendererBase* patternRenderer = nullptr;
 // levels, so the app can show a meter while you tune gain. Write is a msgpack patch of the same
 // keys; capture restarts with the new settings. Device info carries "audio":1 when present.
 #define CHARACTERISTIC_UUID_AUDIO_CONFIG "a0be83e3-8dc9-47f0-ab40-b19721d20ed1"
+
+// Find (network strips' target picker). Write "scan" to look for pixel receivers on the WiFi
+// (mDNS + Art-Net ArtPoll, ~3 s), or "shape:<host>" to fetch a target's LED shape. The result
+// is JSON, notified when ready; a read returns the latest scan. On a Bluetooth boot both
+// answer at once with "link":false (there is no WiFi to look on). See net_find.h.
+#define CHARACTERISTIC_UUID_NET_FIND "a0be83e0-8dc9-47f0-ab40-b19721d20ed1"
 
 // TCP transport: port the device listens on in WiFi mode, and the framed-message protocol
 // version. Each frame is [u8 channel][u32 len LE][payload]. Channels mirror the BLE
@@ -3336,6 +3345,9 @@ void finalizeOtaIfReady() {
 // ===================================================================================
 
 // Current settings as JSON (for a COMM_CONFIG read). Password is intentionally omitted.
+#if CHROMABAY_WIFI
+static String groupStatusJson(); // Play together's state for the app (defined with it, below)
+#endif
 static String commSettingsJson() {
     String j = "{";
     j += "\"mode\":\"" + String(gSettings.commMode == DeviceSettings::COMM_WIFI ? "wifi" : "ble") + "\",";
@@ -3362,9 +3374,13 @@ static String commSettingsJson() {
     // resolveRelayPin(): this runs on the BLE task and must not walk the strips.
     j += "\"rly\":" + String(gRelayPin) + ",";
     j += "\"rlyinv\":" + String(gSettings.relayInv ? 1 : 0) + ",";
+    j += "\"pt\":" + String(gSettings.ptEnable ? 1 : 0) + ",";
+    j += "\"ptgrp\":\"" + jsonEscape(gSettings.ptGroup.c_str()) + "\",";
+    j += "\"ptpref\":" + String(gSettings.ptPrefer ? 1 : 0) + ",";
     j += "\"mode_active\":\"" + String(gWifiMode ? "wifi" : "ble") + "\"";
 #if CHROMABAY_WIFI
     if (gWifiMode) j += ",\"ip\":\"" + WiFi.localIP().toString() + "\"";
+    if (gWifiMode) j += groupStatusJson();
 #endif
     j += "}";
     return j;
@@ -3451,6 +3467,14 @@ void processCommConfig() {
                     gSettings.relayPin = (int8_t)p;
             } else if (strcmp(key, "rlyinv") == 0) {
                 gSettings.relayInv = mpack_node_bool(v);
+            } else if (strcmp(key, "pt") == 0) {
+                gSettings.ptEnable = mpack_node_bool(v);
+            } else if (strcmp(key, "ptgrp") == 0) {
+                char g[25] = {0}; mpack_node_copy_cstr(v, g, sizeof(g));
+                String name = String(g); name.trim();
+                gSettings.ptGroup = name.length() ? name : String("Home");
+            } else if (strcmp(key, "ptpref") == 0) {
+                gSettings.ptPrefer = mpack_node_bool(v);
             }
         }
     } else {
@@ -4387,6 +4411,9 @@ namespace WifiLink {
             MDNS.addService("chromabay", "tcp", CHROMABAY_TCP_PORT);
             MDNS.addServiceTxt("chromabay", "tcp", "name", deviceName.c_str());
             MDNS.addServiceTxt("chromabay", "tcp", "chip", chipModelName());
+            // For other devices' Find: how many LEDs this one drives (wired and network).
+            { uint32_t leds = 0; for (size_t i = 0; i < ledMgr.getNumStrips(); i++) { auto* st = ledMgr.getStrip(i); if (st) leds += st->getLength(); }
+              MDNS.addServiceTxt("chromabay", "tcp", "leds", String(leds).c_str()); }
             Serial.printf("[WiFi] mDNS: %s.local  service _chromabay._tcp:%d\n", host.c_str(), CHROMABAY_TCP_PORT);
         }
     }
@@ -4558,6 +4585,12 @@ namespace WifiLink {
 // Listens for DMX-over-Ethernet (Art-Net, sACN) and DDP, driving pixels directly: it takes
 // over from the pattern renderer while packets arrive and reverts after gSettings.rtTimeoutSec
 // of silence. Opt-in (rtProto != RT_OFF) and WiFi-only, so it's completely inert by default.
+// Play together (defined below): while following a leader this device takes the leader's
+// DDP stream, whatever the user's streaming setting, in physical pixel order.
+static bool groupFollowing();
+static uint32_t groupLeaderIp();
+static const uint32_t GROUP_STREAM_TIMEOUT_MS = 2000; // a follower plays its own pattern after this
+
 namespace RtStream {
     static WiFiUDP artnet, sacn, ddp;
     static bool started = false;
@@ -4579,8 +4612,14 @@ namespace RtStream {
     // window begin() joins. Art-Net universes are 0-based and use rtUniverse as-is.
     static uint16_t sacnFirstUniverse() { return gSettings.rtUniverse == 0 ? 1 : gSettings.rtUniverse; }
 
+    // What to listen for: the user's protocols, plus DDP while following a group leader.
+    static uint8_t wantProto() { return gSettings.rtProto | (groupFollowing() ? DeviceSettings::RT_DDP : 0); }
+    // Stream into the custom layout only on the user's say-so, never from a group leader
+    // (which sends every strip in physical order, the way it renders them).
+    static bool layoutMode() { return gSettings.rtLayout && !groupFollowing(); }
+
     static void begin() {
-        uint8_t proto = gSettings.rtProto;
+        uint8_t proto = wantProto();
         if (proto & DeviceSettings::RT_ARTNET) artnet.begin(6454);
         if (proto & DeviceSettings::RT_SACN) {
             // Join a small window of universes starting at rtUniverse so multi-universe rigs work.
@@ -4601,7 +4640,7 @@ namespace RtStream {
         for (size_t s = 0; s < ledMgr.getNumStrips(); s++) {
             LedConfig::LedBus* strip = ledMgr.getStrip((uint8_t)s);
             if (!strip) continue;
-            bool useLayout = gSettings.rtLayout && strip->hasLayout();
+            bool useLayout = layoutMode() && strip->hasLayout();
             uint32_t span = useLayout ? (uint32_t)strip->layoutWidth() * strip->layoutHeight() : strip->getLength();
             if (g < span) {
                 int phys = useLayout ? strip->layoutLedAt(g) : (int)g;
@@ -4651,7 +4690,7 @@ namespace RtStream {
         for (size_t s = 0; s < ledMgr.getNumStrips(); s++) {
             LedConfig::LedBus* strip = ledMgr.getStrip((uint8_t)s);
             if (!strip) continue;
-            n += (gSettings.rtLayout && strip->hasLayout()) ? (uint32_t)strip->layoutWidth() * strip->layoutHeight()
+            n += (layoutMode() && strip->hasLayout()) ? (uint32_t)strip->layoutWidth() * strip->layoutHeight()
                                                              : strip->getLength();
         }
         return n;
@@ -4773,18 +4812,21 @@ namespace RtStream {
     // changes take effect without a reboot. Stages any packets (see "Whole frames") and shows
     // each frame once it is complete.
     static void tick() {
-        if (started && (gSettings.rtProto != startedProto || gSettings.rtUniverse != startedUni)) {
+        if (started && (wantProto() != startedProto || gSettings.rtUniverse != startedUni)) {
             artnet.stop(); sacn.stop(); ddp.stop();
             started = false;
             dropStaged();
             ddpMarkMs = artMarkMs = sacnMarkMs = 0;
         }
-        if (gSettings.rtProto == DeviceSettings::RT_OFF) return;
+        if (wantProto() == DeviceSettings::RT_OFF) return;
         // The pattern renders into the lanes again once the stream has lapsed, so anything
         // still staged there is no longer ours. (A held frame commits long before that.)
         if (hasStaged() && stageLanePx && (int32_t)(millis() - gRealtimeUntilMs) >= 0) dropStaged();
         if (!started) begin();
         bool got = false;       // any pixel data arrived (keeps the stream alive)
+        bool fromLeader = false; // ... from our Play together leader
+        const bool following = groupFollowing();
+        const uint32_t leaderIp = following ? groupLeaderIp() : 0;
         bool showAtEnd = false; // data from a sender not in sync mode: show after this pass
         bool shown = false;
         uint32_t now = millis();
@@ -4804,6 +4846,10 @@ namespace RtStream {
                     applyDmx(uni, gSettings.rtUniverse, buf + 18, dlen);
                     got = true;
                     if (!inSyncMode(artMarkMs)) showAtEnd = true;
+                } else if (op == 0x2000) { // OpPoll: say who we are, so lighting software finds us
+                    NetFind::sendArtPollReply(artnet, artnet.remoteIP(), deviceName, gSettings.rtUniverse);
+                } else if (op == 0x2100) { // OpPollReply: an answer to our own Find
+                    NetFind::onArtPollReply(buf, r);
                 } else if (op == 0x5200) { // OpSync: the universes sent so far are one frame
                     artMarkMs = now ? now : 1;
                     shown |= commit();
@@ -4843,6 +4889,8 @@ namespace RtStream {
         while ((startedProto & DeviceSettings::RT_DDP) && (n = ddp.parsePacket()) > 0) {
             int r = ddp.read(buf, sizeof(buf));
             if (r < 10) continue;
+            // Following a leader: its stream only (anyone else's would fight it frame by frame).
+            if (following) { if ((uint32_t)ddp.remoteIP() != leaderIp) continue; fromLeader = true; }
             ensureStage();
             bool painted = applyDdp(buf, r);
             got |= painted;
@@ -4866,11 +4914,371 @@ namespace RtStream {
         if (got && stageSpan == 0) { ledMgr.show(); shown = true; }
         if (got || shown) {
             if ((int32_t)(millis() - gRealtimeUntilMs) >= 0) DiagLog::note("stream on");
-            gRealtimeUntilMs = millis() + (uint32_t)gSettings.rtTimeoutSec * 1000u;
+            gRealtimeUntilMs = millis() + (fromLeader ? GROUP_STREAM_TIMEOUT_MS : (uint32_t)gSettings.rtTimeoutSec * 1000u);
             noteActivity();
         }
     }
 } // namespace RtStream
+
+// ---- Layout document ----------------------------------------------------------------------
+// What this device physically is: its strips' shapes and custom layouts, in strip order. A
+// standard feature: the app's "Copy shape from target" reads it, and a Play together leader
+// renders a follower's strips from it. Served on DOC_PORT:
+//   GET /layout       JSON  {"v":1,"id":"<mac hex>","rev":N,"name":..,"strips":[{num,w,h,ort,
+//                           "net":1?, "layout":{"w","h","map":<base64 of i16 LE>}}]}
+//   GET /layout.mpk   the same as msgpack (map as bin), for peers, which have no JSON parser
+// Network strips are listed too (marked "net"): the leader renders them like any other strip
+// and the follower relays their pixels on, and the follower's pixel offsets count them.
+// Play together's own runtime strips are not part of this device and are left out.
+namespace LayoutDoc {
+    static const uint16_t DOC_PORT = 8081;
+    static WiFiServer server(DOC_PORT);
+    static bool serverStarted = false;
+    static uint32_t cachedKey = 0;
+    static bool cacheValid = false;
+    static String cachedJson;
+    static std::vector<uint8_t> cachedMpk;
+    static uint32_t cachedRev = 0;
+
+    static uint64_t deviceId() { return ESP.getEfuseMac() & 0xFFFFFFFFFFFFULL; }
+    static String idHex() { char b[13]; snprintf(b, sizeof(b), "%012llx", (unsigned long long)deviceId()); return String(b); }
+
+    static String b64(const uint8_t* d, size_t n) {
+        size_t olen = 0;
+        mbedtls_base64_encode(nullptr, 0, &olen, d, n);
+        std::vector<unsigned char> out(olen + 1);
+        if (mbedtls_base64_encode(out.data(), out.size(), &olen, d, n) != 0) return String();
+        out[olen] = 0;
+        return String((const char*)out.data());
+    }
+
+    static void rebuild() {
+        // msgpack first; the revision is its hash, so it changes exactly when the shape does.
+        mpack_writer_t w;
+        char* buf = nullptr; size_t sz = 0;
+        mpack_writer_init_growable(&w, &buf, &sz);
+        size_t count = 0;
+        for (size_t i = 0; i < ledMgr.getNumStrips(); i++) { auto* st = ledMgr.getStrip(i); if (st && !st->getConfig().netRuntime) count++; }
+        mpack_start_map(&w, 3);
+        mpack_write_cstr(&w, "v"); mpack_write_u8(&w, 1);
+        mpack_write_cstr(&w, "id"); mpack_write_u64(&w, deviceId());
+        mpack_write_cstr(&w, "strips"); mpack_start_array(&w, count);
+        String js = "[";
+        bool first = true;
+        for (size_t i = 0; i < ledMgr.getNumStrips(); i++) {
+            LedConfig::LedBus* st = ledMgr.getStrip(i);
+            if (!st || st->getConfig().netRuntime) continue;
+            const auto& c = st->getConfig();
+            const bool lay = st->hasLayout();
+            const bool net = c.isNetwork();
+            mpack_start_map(&w, 4 + (lay ? 3 : 0) + (net ? 1 : 0));
+            mpack_write_cstr(&w, "num"); mpack_write_u16(&w, c.numLeds);
+            mpack_write_cstr(&w, "w"); mpack_write_u16(&w, c.width);
+            mpack_write_cstr(&w, "h"); mpack_write_u16(&w, c.height);
+            mpack_write_cstr(&w, "ort"); mpack_write_u8(&w, c.orientation);
+            if (net) { mpack_write_cstr(&w, "net"); mpack_write_u8(&w, 1); }
+            if (!first) js += ",";
+            first = false;
+            js += "{\"num\":" + String(c.numLeds) + ",\"w\":" + String(c.width) + ",\"h\":" + String(c.height) + ",\"ort\":" + String(c.orientation);
+            if (net) js += ",\"net\":1";
+            if (lay) {
+                const uint16_t lw = st->layoutWidth(), lh = st->layoutHeight();
+                const uint32_t cells = (uint32_t)lw * lh;
+                std::vector<uint8_t> map(cells * 2);
+                for (uint32_t k = 0; k < cells; k++) { int16_t v = (int16_t)st->layoutLedAt(k); map[k * 2] = v & 0xFF; map[k * 2 + 1] = (v >> 8) & 0xFF; }
+                mpack_write_cstr(&w, "lw"); mpack_write_u16(&w, lw);
+                mpack_write_cstr(&w, "lh"); mpack_write_u16(&w, lh);
+                mpack_write_cstr(&w, "map"); mpack_write_bin(&w, (const char*)map.data(), map.size());
+                js += ",\"layout\":{\"w\":" + String(lw) + ",\"h\":" + String(lh) + ",\"map\":\"" + b64(map.data(), map.size()) + "\"}";
+            }
+            js += "}";
+            mpack_finish_map(&w);
+        }
+        js += "]";
+        mpack_finish_array(&w);
+        mpack_finish_map(&w);
+        cachedMpk.clear();
+        if (mpack_writer_destroy(&w) == mpack_ok && buf) cachedMpk.assign((uint8_t*)buf, (uint8_t*)buf + sz);
+        if (buf) free(buf);
+        uint32_t h = 2166136261u;
+        for (uint8_t b : cachedMpk) { h ^= b; h *= 16777619u; }
+        cachedRev = h ? h : 1;
+        cachedJson = "{\"v\":1,\"id\":\"" + idHex() + "\",\"rev\":" + String(cachedRev) + ",\"name\":\"" + jsonEscape(deviceName.c_str()) + "\",\"strips\":" + js + "}";
+    }
+
+    // The document for the strips as configured now (rebuilt only when config or layouts change).
+    static void refresh() {
+        uint32_t key = ContentGen::get(ContentGen::CFG) * 2654435761u ^ ContentGen::get(ContentGen::LAY) ^ (uint32_t)ledMgr.getNumStrips();
+        if (cacheValid && key == cachedKey) return;
+        rebuild();
+        cachedKey = key; cacheValid = true;
+    }
+    static uint32_t rev() { refresh(); return cachedRev; }
+    static void invalidate() { cacheValid = false; }
+
+    static void tick() {
+        if (!serverStarted) { server.begin(); serverStarted = true; }
+        WiFiClient c = server.available();
+        if (!c) return;
+        // One short request; a peer or the app fetching a few KB. Bounded wait for the line.
+        String line;
+        uint32_t t0 = millis();
+        while (c.connected() && (uint32_t)(millis() - t0) < 300) {
+            while (c.available()) { char ch = (char)c.read(); if (ch == '\n') goto have; if (ch != '\r' && line.length() < 128) line += ch; }
+            delay(1);
+        }
+    have:
+        refresh();
+        bool mpk = line.startsWith("GET /layout.mpk");
+        bool js = !mpk && line.startsWith("GET /layout");
+        if (!mpk && !js) {
+            c.print("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        } else {
+            size_t len = mpk ? cachedMpk.size() : cachedJson.length();
+            c.printf("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %u\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+                     mpk ? "application/msgpack" : "application/json", (unsigned)len);
+            if (mpk) c.write(cachedMpk.data(), cachedMpk.size());
+            else c.write((const uint8_t*)cachedJson.c_str(), cachedJson.length());
+        }
+        c.flush();
+        c.stop();
+    }
+} // namespace LayoutDoc
+
+// ---- Play together (glue; the protocol and election are in play_together.h) --------------
+namespace PlayTogether {
+    struct StripDoc { uint16_t num = 0, w = 0, h = 0, lw = 0, lh = 0; uint8_t ort = 0; std::vector<int16_t> map; };
+    struct FollowerDoc { uint64_t id = 0; uint32_t ip = 0; uint32_t rev = 0; String name; std::vector<StripDoc> strips; };
+    static std::vector<FollowerDoc> docs;          // fetched layouts, by follower
+    static uint32_t builtKey = 0;                  // what the runtime strips were last built for
+    static bool haveRuntime = false;
+
+    // One layout fetch at a time, on a worker task (HTTP blocks).
+    static volatile bool fetchBusy = false, fetchDone = false;
+    static uint64_t fetchId = 0; static uint32_t fetchIp = 0, fetchRev = 0;
+    static FollowerDoc fetched; static bool fetchOk = false;
+    static uint32_t lastFetchFailMs = 0;
+
+    static bool parseDoc(const uint8_t* d, size_t n, FollowerDoc& out) {
+        mpack_tree_t tree;
+        mpack_tree_init_data(&tree, (const char*)d, n);
+        mpack_tree_parse(&tree);
+        mpack_node_t root = mpack_tree_root(&tree);
+        bool ok = false;
+        if (mpack_tree_error(&tree) == mpack_ok && mpack_node_type(root) == mpack_type_map) {
+            mpack_node_t arr = mpack_node_map_cstr_optional(root, "strips");
+            if (mpack_node_type(arr) == mpack_type_array) {
+                size_t cnt = mpack_node_array_length(arr);
+                for (size_t i = 0; i < cnt && i < 16; i++) {
+                    mpack_node_t m = mpack_node_array_at(arr, i);
+                    StripDoc sd;
+                    sd.num = mpack_node_u16(mpack_node_map_cstr(m, "num"));
+                    sd.w = mpack_node_u16(mpack_node_map_cstr(m, "w"));
+                    sd.h = mpack_node_u16(mpack_node_map_cstr(m, "h"));
+                    sd.ort = mpack_node_u8(mpack_node_map_cstr(m, "ort"));
+                    mpack_node_t mp = mpack_node_map_cstr_optional(m, "map");
+                    if (mpack_node_type(mp) == mpack_type_bin) {
+                        sd.lw = mpack_node_u16(mpack_node_map_cstr(m, "lw"));
+                        sd.lh = mpack_node_u16(mpack_node_map_cstr(m, "lh"));
+                        size_t bl = mpack_node_bin_size(mp);
+                        const uint8_t* bd = (const uint8_t*)mpack_node_bin_data(mp);
+                        if (bd && bl == (size_t)sd.lw * sd.lh * 2) {
+                            sd.map.resize(bl / 2);
+                            for (size_t k = 0; k < bl / 2; k++) sd.map[k] = (int16_t)(bd[k * 2] | (bd[k * 2 + 1] << 8));
+                        } else { sd.lw = sd.lh = 0; }
+                    }
+                    out.strips.push_back(std::move(sd));
+                }
+                ok = mpack_tree_error(&tree) == mpack_ok;
+            }
+        }
+        mpack_tree_destroy(&tree);
+        return ok;
+    }
+
+    static void fetchTask(void*) {
+        FollowerDoc d; d.id = fetchId; d.ip = fetchIp; d.rev = fetchRev;
+        bool ok = false;
+        HTTPClient http;
+        http.setTimeout(3000); http.setConnectTimeout(3000);
+        String url = "http://" + IPAddress(fetchIp).toString() + ":" + String(LayoutDoc::DOC_PORT) + "/layout.mpk";
+        if (http.begin(url)) {
+            int code = http.GET();
+            int len = http.getSize();
+            if (code == 200 && len > 0 && len < 200000) {
+                std::vector<uint8_t> body((size_t)len);
+                WiFiClient* st = http.getStreamPtr();
+                size_t got = 0; uint32_t t0 = millis();
+                while (st && got < (size_t)len && (uint32_t)(millis() - t0) < 4000) {
+                    int a = st->available();
+                    if (a > 0) got += st->readBytes(body.data() + got, std::min((size_t)a, (size_t)len - got));
+                    else delay(2);
+                }
+                ok = got == (size_t)len && parseDoc(body.data(), body.size(), d);
+            }
+            http.end();
+        }
+        fetched = std::move(d); fetchOk = ok;
+        fetchDone = true;
+        vTaskDelete(nullptr);
+    }
+
+    static FollowerDoc* docFor(uint64_t id) { for (auto& d : docs) if (d.id == id) return &d; return nullptr; }
+
+    static void dropRuntime() {
+        if (!haveRuntime) return;
+        ledMgr.removeRuntimeStrips();
+        if (patternRenderer) patternRenderer->updateMatrixConfig();
+        haveRuntime = false;
+        builtKey = 0;
+        Serial.println("[Group] runtime strips removed");
+    }
+
+    // Leader: one runtime DDP strip per follower strip, the follower's shape and layout, at
+    // the pixel offset the follower's own stream receiver gives it (physical order).
+    static void buildRuntime() {
+        ledMgr.removeRuntimeStrips();
+        size_t added = 0;
+        for (const auto& d : docs) {
+            uint32_t offset = 0;
+            for (const auto& sd : d.strips) {
+                LedConfig::LedStripConfig c;
+                c.chipset = LedConfig::LedChipset::NET_DDP;
+                c.numLeds = sd.num; c.width = sd.w; c.height = sd.h; c.orientation = sd.ort;
+                snprintf(c.host, sizeof(c.host), "%s", IPAddress(d.ip).toString().c_str());
+                c.netOffset = offset;
+                c.netRuntime = true;
+                int idx = ledMgr.addRuntimeStrip(c);
+                if (idx >= 0) {
+                    added++;
+                    if (sd.lw && sd.lh && !sd.map.empty()) {
+                        LedConfig::LedBus* b = ledMgr.getStrip((uint8_t)idx);
+                        if (b) b->setLayout(sd.map.data(), (uint16_t)sd.map.size(), sd.lw, sd.lh);
+                    }
+                }
+                offset += sd.num;
+            }
+        }
+        if (patternRenderer) patternRenderer->updateMatrixConfig();
+        haveRuntime = added > 0;
+        Serial.printf("[Group] leading: %u runtime strip(s) for %u follower(s)\n", (unsigned)added, (unsigned)docs.size());
+        DiagLog::note("group lead %u strips", (unsigned)added);
+    }
+
+    static void selfInfo() {
+        Group::Member& me = Group::st().self;
+        me.id = LayoutDoc::deviceId();
+        me.groupHash = Group::hashName(gSettings.ptGroup);
+        me.prefer = gSettings.ptPrefer;
+        uint32_t px = 0;
+        for (size_t i = 0; i < ledMgr.getNumStrips(); i++) { auto* st = ledMgr.getStrip(i); if (st && !st->getConfig().netRuntime) px += st->getLength(); }
+        me.pixels = px > 65535 ? 65535 : (uint16_t)px;
+        me.score = Group::computeScore(chipModelName(), ESP.getPsramSize() > 0, ESP.getFreeHeap(), Power::g_usb, WiFi.RSSI(), px);
+        me.layoutRev = LayoutDoc::rev();
+        me.bri = ledMgr.getGlobalBrightness();
+        me.rssi = (int8_t)WiFi.RSSI();
+        strncpy(me.name, deviceName.c_str(), 24); me.name[24] = 0;
+    }
+
+    static uint8_t lastLeaderBri = 0;
+
+    static void tick() {
+        Group::setEnabled(gSettings.ptEnable);
+        if (!gSettings.ptEnable) { dropRuntime(); docs.clear(); return; }
+        static uint32_t lastSelf = 0;
+        if (lastSelf == 0 || (uint32_t)(millis() - lastSelf) >= 1000) { selfInfo(); lastSelf = millis(); }
+        bool changed = Group::tick();
+        Group::State& g = Group::st();
+        if (changed) {
+            Serial.printf("[Group] %s", Group::roleName(g.role));
+            if (g.role == Group::FOLLOWER) { const Group::Member* l = Group::leaderPeer(); Serial.printf(", following %s", l ? l->name : "?"); }
+            Serial.println();
+            DiagLog::note("group %s", Group::roleName(g.role));
+        }
+
+        if (g.role == Group::FOLLOWER) {
+            dropRuntime();
+            docs.clear();
+            // Group brightness: the leader's, when it changes.
+            const Group::Member* l = Group::leaderPeer();
+            if (l && l->bri != lastLeaderBri) {
+                lastLeaderBri = l->bri;
+                if (l->bri != ledMgr.getGlobalBrightness()) { pendingBrightness = l->bri; newBrightnessAvailable = true; }
+            }
+            return;
+        }
+        lastLeaderBri = 0;
+        if (g.role != Group::LEADER) { dropRuntime(); docs.clear(); return; }
+
+        // Leader: collect each live follower's layout, then (re)build when the set changes.
+        if (fetchDone) {
+            fetchDone = false; fetchBusy = false;
+            if (fetchOk) {
+                FollowerDoc* d = docFor(fetched.id);
+                if (!d) { docs.push_back(FollowerDoc()); d = &docs.back(); }
+                *d = std::move(fetched);
+            } else lastFetchFailMs = millis();
+        }
+        uint32_t key = 2166136261u;
+        bool complete = true;
+        std::vector<uint64_t> liveIds;
+        for (const auto& p : g.peers) {
+            if (!Group::live(p)) continue;
+            liveIds.push_back(p.id);
+            FollowerDoc* d = docFor(p.id);
+            bool current = d && d->rev == p.layoutRev && d->ip == p.ip;
+            if (d) d->name = p.name;
+            if (!current) {
+                complete = false;
+                if (!fetchBusy && (lastFetchFailMs == 0 || (uint32_t)(millis() - lastFetchFailMs) > 2000)) {
+                    fetchBusy = true; fetchDone = false;
+                    fetchId = p.id; fetchIp = p.ip; fetchRev = p.layoutRev;
+                    if (xTaskCreate(fetchTask, "group-layout", 8192, nullptr, 1, nullptr) != pdPASS) { fetchBusy = false; lastFetchFailMs = millis(); }
+                }
+            }
+            key = (key ^ (uint32_t)p.id) * 16777619u; key = (key ^ p.ip) * 16777619u; key = (key ^ p.layoutRev) * 16777619u;
+        }
+        // Forget followers that left.
+        docs.erase(std::remove_if(docs.begin(), docs.end(), [&](const FollowerDoc& d) {
+            return std::find(liveIds.begin(), liveIds.end(), d.id) == liveIds.end(); }), docs.end());
+        std::sort(docs.begin(), docs.end(), [](const FollowerDoc& a, const FollowerDoc& b) { return a.id < b.id; });
+        if (complete && key != builtKey) { buildRuntime(); builtKey = key; }
+    }
+
+    // For the app: role, leader, members, and (on a leader) the follower strips it drives.
+    static String statusJson() {
+        Group::State& g = Group::st();
+        String j = ",\"ptrole\":\"" + String(gSettings.ptEnable ? Group::roleName(g.role) : "off") + "\"";
+        if (g.role == Group::FOLLOWER) {
+            const Group::Member* l = Group::leaderPeer();
+            if (l) j += ",\"ptlead\":\"" + jsonEscape(l->name) + "\",\"ptleadip\":\"" + IPAddress(l->ip).toString() + "\"";
+        }
+        j += ",\"ptpeers\":[";
+        bool first = true;
+        for (const auto& p : g.peers) {
+            if (!Group::live(p)) continue;
+            if (!first) j += ",";
+            first = false;
+            j += "{\"name\":\"" + jsonEscape(p.name) + "\",\"ip\":\"" + IPAddress(p.ip).toString() + "\",\"lead\":" + String(p.id == g.leaderId ? 1 : 0) + "}";
+        }
+        j += "]";
+        if (g.role == Group::LEADER) {
+            j += ",\"ptstrips\":[";
+            first = true;
+            for (const auto& d : docs) for (size_t i = 0; i < d.strips.size(); i++) {
+                if (!first) j += ",";
+                first = false;
+                j += "{\"from\":\"" + jsonEscape(d.name.c_str()) + "\",\"strip\":" + String(i + 1) + ",\"num\":" + String(d.strips[i].num) + "}";
+            }
+            j += "]";
+        }
+        return j;
+    }
+} // namespace PlayTogether
+
+static String groupStatusJson() { return PlayTogether::statusJson(); }
+static bool groupFollowing() { return gSettings.ptEnable && Group::st().role == Group::FOLLOWER && Group::st().leaderIp != 0; }
+static uint32_t groupLeaderIp() { return Group::st().leaderIp; }
 #endif // CHROMABAY_WIFI
 
 
@@ -4883,6 +5291,64 @@ static void onSentryRxWrite(const uint8_t* data, size_t len, Endpoints::Link& li
 static void onSentryConfigWrite(const uint8_t* data, size_t len, Endpoints::Link& link) {
     (void)link;
     SentryReporting::onConfigWrite(data, len);
+}
+
+// ---- Find (NET_FIND) ------------------------------------------------------------------
+// Writes arrive on the BLE host task or the WiFi loop; the work (UDP, tasks) starts on the
+// loop task, from netFindService().
+static volatile uint8_t gNetFindReq = 0;   // 1 = scan, 2 = shape
+static String gNetFindHost;
+static portMUX_TYPE gNetFindMux = portMUX_INITIALIZER_UNLOCKED;
+
+static void onNetFindWrite(const uint8_t* data, size_t len, Endpoints::Link& link) {
+    (void)link;
+    String v;
+    for (size_t i = 0; i < len && i < 96; i++) v += (char)data[i];
+    v.trim();
+    if (v.startsWith("shape:")) {
+        String host = v.substring(6); host.trim();
+        portENTER_CRITICAL(&gNetFindMux);
+        gNetFindHost = host;
+        portEXIT_CRITICAL(&gNetFindMux);
+        gNetFindReq = 2;
+    } else {
+        gNetFindReq = 1;
+    }
+}
+
+static void onNetFindRead(Endpoints::Link& link) {
+#if CHROMABAY_WIFI
+    String j = NetFind::toJson();
+#else
+    String j = "{\"scanning\":false,\"link\":false,\"found\":[]}";
+#endif
+    link.send((const uint8_t*)j.c_str(), j.length());
+}
+
+static void netFindNotify(const String& json) {
+    Endpoints::notify(CHARACTERISTIC_UUID_NET_FIND, (const uint8_t*)json.c_str(), json.length());
+}
+
+static void netFindService() {
+    uint8_t req = gNetFindReq;
+    if (req) {
+        gNetFindReq = 0;
+#if CHROMABAY_WIFI
+        NetFind::onDone() = netFindNotify;
+        if (req == 1) NetFind::start((gSettings.rtProto & DeviceSettings::RT_ARTNET) != 0);
+        else {
+            portENTER_CRITICAL(&gNetFindMux);
+            String host = gNetFindHost;
+            portEXIT_CRITICAL(&gNetFindMux);
+            NetFind::fetchShape(host);
+        }
+#else
+        netFindNotify(req == 1 ? String("{\"scanning\":false,\"link\":false,\"found\":[]}") : String("{\"shape\":null,\"link\":false}"));
+#endif
+    }
+#if CHROMABAY_WIFI
+    if (gWifiMode) { NetFind::tick(); NetFind::tickShape(); }
+#endif
 }
 
 // ── The protocol ────────────────────────────────────────────────────────────────────────
@@ -4922,6 +5388,7 @@ static const Endpoints::Endpoint ENDPOINTS[] = {
     { CHARACTERISTIC_UUID_AUDIO_CONFIG,   NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onAudioConfigWrite,    onAudioConfigRead },
     { CHARACTERISTIC_UUID_MOTION_CONFIG,  NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onMotionConfigWrite,   onMotionConfigRead },
     { CHARACTERISTIC_UUID_POWER_CONFIG,   NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onPowerConfigWrite,    onPowerConfigRead },
+    { CHARACTERISTIC_UUID_NET_FIND,       NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY, onNetFindWrite, onNetFindRead },
     // Crash relay. These are the rows the old hand-mirrored Wi-Fi table had to grow by hand
     // (commit b6743a0); here they are ordinary endpoints like any other.
     { CHARACTERISTIC_UUID_SENTRY_TX,      NIMBLE_PROPERTY::NOTIFY,                                        nullptr,               nullptr },
@@ -5554,7 +6021,8 @@ void loop() {
     }
     default: break;
     }
-    if (gWifiMode) { WifiLink::tick(); RtStream::tick(); }
+    if (gWifiMode) { WifiLink::tick(); RtStream::tick(); LayoutDoc::tick(); PlayTogether::tick(); }
+    netFindService();
 #endif
 
     // Retry any buffered crash report. Returns immediately unless something is queued AND

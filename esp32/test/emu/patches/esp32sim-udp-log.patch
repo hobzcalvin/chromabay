@@ -1,13 +1,14 @@
 --- a/esp-soc/src/net.rs
 +++ b/esp-soc/src/net.rs
-@@ -100,6 +100,15 @@
+@@ -100,6 +100,16 @@
          let mut sip = [0u8; 4]; sip.copy_from_slice(&p[12..16]);
          let mut dip = [0u8; 4]; dip.copy_from_slice(&p[16..20]);
          match proto {
-+            // ESP32SIM_UDP_LOG=1: print every datagram the station sends to the gateway (other than
-+            // its DNS/DHCP/NTP) as `[udp] t=<s> dport=<port> <hex payload>`, so a test can see
-+            // what the firmware puts on the network (e.g. a DDP or Art-Net stream it sends).
-+            17 if body.len() >= 8 && dip == self.gw_ip && ![53u16, 67, 123].contains(&be16(&body[2..4]))
++            // ESP32SIM_UDP_LOG=1: print every datagram the station sends to the gateway or to a
++            // broadcast address (other than its DNS/DHCP/NTP) as `[udp] t=<s> dport=<port> <hex
++            // payload>`, so a test can see what the firmware puts on the network (e.g. a DDP or
++            // Art-Net stream it sends, or a discovery broadcast).
++            17 if body.len() >= 8 && (dip == self.gw_ip || dip[3] == 255) && ![53u16, 67, 68, 123].contains(&be16(&body[2..4]))
 +                && std::env::var_os("ESP32SIM_UDP_LOG").filter(|v| v != "0").is_some() => {
 +                let hex: String = body[8..].iter().map(|b| format!("{:02x}", b)).collect();
 +                eprintln!("[udp] t={:.6} dport={} {}", self.now_us as f64 / 1e6, be16(&body[2..4]), hex);

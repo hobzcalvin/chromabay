@@ -57,6 +57,11 @@ struct Settings {
     // RELAY_DEFAULT = never set, so the board default applies (GPIO37 on ESP32-S3, else none).
     int8_t   relayPin     = -2;     // -1 = none
     bool     relayInv     = false;  // true = active LOW
+    // Play together (play_together.h): join the devices on this WiFi with the same group name,
+    // and let the least constrained one render for all of them. WiFi mode only.
+    bool     ptEnable     = false;
+    String   ptGroup      = "Home";
+    bool     ptPrefer     = false;  // prefer this device as the leader
 };
 static const int8_t RELAY_DEFAULT = -2;
 
@@ -89,6 +94,9 @@ inline Settings load() {
     s.lastNonZeroBright = p.getUChar("lnzb", s.lastNonZeroBright);
     s.relayPin     = p.getChar("rly", s.relayPin);
     s.relayInv     = p.getBool("rlyinv", s.relayInv);
+    s.ptEnable     = p.getBool("pten", s.ptEnable);
+    if (p.isKey("ptgrp")) s.ptGroup = p.getString("ptgrp", s.ptGroup);
+    s.ptPrefer     = p.getBool("ptpref", s.ptPrefer);
     p.end();
     return s;
 }
@@ -114,6 +122,9 @@ inline void save(const Settings& s) {
     p.putUChar("lnzb", s.lastNonZeroBright);
     p.putChar("rly", s.relayPin);
     p.putBool("rlyinv", s.relayInv);
+    p.putBool("pten", s.ptEnable);
+    p.putString("ptgrp", s.ptGroup);
+    p.putBool("ptpref", s.ptPrefer);
     p.end();
     Serial.printf("[Settings] saved: mode=%u ssid='%s' fb=%u sleep=%u rgbtest=%u\n",
                   s.commMode, s.wifiSsid.c_str(), s.wifiFallback, s.sleepMinutes, s.rgbTest);
