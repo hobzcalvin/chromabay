@@ -1,7 +1,7 @@
 {
-  "version": "1.2.442",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.442.zip",
-  "buildDate": "2026-12-19T23:23:41Z",
-  "commitHash": "046a92459301ddab37b71a560fda6ceeaeb9ee52",
-  "commitMessage": "Firmware: device info reports ph, the heap the current pattern holds"
+  "version": "1.2.443",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.443.zip",
+  "buildDate": "2026-12-19T23:32:30Z",
+  "commitHash": "a57014ae56358d11042f486e66c5f50c3f98e874",
+  "commitMessage": "Editor: check the pattern fits each device's memory"
 }
