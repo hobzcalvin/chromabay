@@ -577,7 +577,7 @@ inline void recordDisconnect() { sentry::metric_count("device.ble_disconnect"); 
 inline void recordVitals(uint32_t fpsTimes10) {
     sentry::metric_gauge("device.free_heap", (int64_t)ESP.getFreeHeap(), "byte");
     sentry::metric_gauge("device.min_free_heap", (int64_t)ESP.getMinFreeHeap(), "byte");
-    // The closest the loop task has come to the bottom of its 8 KB, in bytes (ESP-IDF's
+    // The closest the loop task has come to the bottom of its 12 KB (main.cpp), in bytes (ESP-IDF's
     // high-water mark is bytes, not the words plain FreeRTOS returns). Worth a slot because
     // this is the task that renders the LEDs AND runs sentry_flush(), which puts a 2 KB
     // envelope buffer on the caller's stack on top of whatever the caller already holds —
@@ -909,7 +909,7 @@ inline void reportLastBoot() {
              sentry_reset_reason_name(dev.reset_reason));
     if (!attached) event.message = message;
 
-    // 2 KB of the setup() stack (the Arduino loop task has 8 KB), released on return.
+    // 2 KB of the setup() stack (the loop task has 12 KB: main.cpp), released on return.
     uint8_t envelope[SENTRY_MICRO_ENVELOPE_BUFFER_BYTES];
     size_t len = sentry_envelope_write((char *)envelope, sizeof(envelope), &event);
     if (len >= sizeof(envelope)) return;  // nothing usable was written

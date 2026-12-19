@@ -55,6 +55,12 @@
 #include "driver/rtc_io.h"   // rtc_gpio_is_valid_gpio (deep-sleep wake on USB power)
 #include "esp_sleep.h"
 
+// The loop task renders the LEDs and also runs sentry_flush(), which puts a 2 KB envelope on
+// this stack on top of whatever the caller holds. At Arduino's default 8 KB, devices reported
+// as little as 1.4 KB to spare (device.loop_stack_free), and a stack overflow's only warning
+// is the crash. 12 KB costs 4 KB of heap.
+SET_LOOP_TASK_STACK_SIZE(12 * 1024);
+
 // Survives deep sleep (not a power cut): why and at what reading the board last put itself to
 // sleep, so DIAGNOSTICS can say so after it wakes.
 static RTC_DATA_ATTR float gSleptAtVolts = 0.0f;
