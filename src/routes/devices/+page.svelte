@@ -1253,7 +1253,6 @@
                   {#if adverts[device.deviceId]}
                     <p class="device-playing">{describeAdvert(adverts[device.deviceId], knownPatternNames)}</p>
                   {/if}
-                  <p class="device-id">{device.deviceId}</p>
                   <span class="status-badge available">Available</span>
                 </div>
                 <div class="device-actions">
