@@ -1,7 +1,7 @@
 {
-  "version": "1.2.424",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.424.zip",
-  "buildDate": "2026-12-19T20:49:51Z",
-  "commitHash": "5c4cd186d6bfe30b37c631a95bd846e8bb1f2c44",
-  "commitMessage": "Firmware: Find, layout document, and Play together"
+  "version": "1.2.425",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.425.zip",
+  "buildDate": "2026-12-19T20:51:31Z",
+  "commitHash": "a8ee3319d2bd33be324a5f33b8080d27a07cb1bd",
+  "commitMessage": "Code node: the code is the state; inputs follow the code"
 }
