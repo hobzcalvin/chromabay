@@ -1914,6 +1914,7 @@ export interface LedStripConfig {
   // 'nolink' (no WiFi this boot); and how many frames it has sent. Never sent back.
   netStatus?: string;
   netFrames?: number;
+  netFps?: number;      // frames a second the device holds networked strips to (0 = every frame)
 }
 
 export interface LedConfiguration {
@@ -1981,6 +1982,18 @@ export const NetworkProtocols = [
   { chipset: LedChipsets.NET_ARTNET, name: 'Art-Net', port: 6454, offsetLabel: 'Start universe', offsetMin: 0 },
   { chipset: LedChipsets.NET_SACN, name: 'sACN (E1.31)', port: 5568, offsetLabel: 'Start universe', offsetMin: 1 },
 ] as const;
+
+/**
+ * The send budget networked strips share (net_output.h SEND_BUDGET_PX_PER_S): frames a second
+ * the device holds them to for this many pixels in all; 0 = every rendered frame.
+ */
+export const NETWORK_SEND_BUDGET_PX_PER_S = 160000;
+export function networkSendFps(totalPixels: number): number {
+  if (totalPixels * 40 <= NETWORK_SEND_BUDGET_PX_PER_S) return 0;
+  if (totalPixels * 30 <= NETWORK_SEND_BUDGET_PX_PER_S) return 30;
+  if (totalPixels * 20 <= NETWORK_SEND_BUDGET_PX_PER_S) return 20;
+  return 10;
+}
 
 /** A target the firmware's network output can resolve: an IPv4 address or a DNS / mDNS name. */
 export function validNetHost(host: string | undefined): boolean {
@@ -2115,6 +2128,7 @@ export async function getLedConfiguration(deviceId: string): Promise<LedConfigur
           ...(typeof strip.noff === 'number' ? { netOffset: strip.noff } : {}),
           ...(typeof strip.nst === 'string' ? { netStatus: strip.nst } : {}),
           ...(typeof strip.nfr === 'number' ? { netFrames: strip.nfr } : {}),
+          ...(typeof strip.nfps === 'number' ? { netFps: strip.nfps } : {}),
         };
       })
     };

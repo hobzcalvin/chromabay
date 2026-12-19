@@ -798,6 +798,39 @@ export const scenarios = [
   },
 
   {
+    name: 'net-budget',
+    what: 'networked strips share a send budget: over 4,000 pixels at 40 fps they all drop to 30 frames a second, together (the same frames), and the read-back says so',
+    async run() {
+      const h = await handles(S3);
+      const SET = need(h, 'LED_CONFIG_SET').handle, GET = need(h, 'LED_CONFIG_GET').handle;
+      const GW = '10.0.2.2';
+      const net = (o) => ({ co: 0, rmt: 0, h: 1, ort: 0, gm: 100, wp: 0xffffff, de: false, pin: 0, cs: 70, host: GW, noff: 0, ...o });
+      const SMALL = 20, BIG = 4600; // 4,620 px: x40 is over 160,000 px/s, x30 is under
+      const cfg = { gb: 255, strips: [
+        { cs: 22, pin: 8, num: STRIP, co: 2, rmt: 0, w: STRIP, h: 1, ort: 0, gm: 100, wp: 0xffffff, de: false },
+        net({ num: SMALL, w: SMALL }),
+        net({ num: BIG, w: BIG, port: 4050 }),
+      ] };
+      const sc = new Script().connect(CONNECT).mtu(3.05, 517).write(3.1, need(h, 'BRIGHTNESS').handle, [255]);
+      pushPattern(sc, 3.2, h, solid('EmuBudget', 160), false);
+      sc.write(3.6, SET, msgpackEncode(cfg)).readLong(4.6, GET);
+      sc.write(6.0, need(h, 'COMM_CONFIG').handle, msgpackEncode({ mode: 'wifi', ssid: WIFI_SSID, pass: WIFI_PASS }));
+      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 14,
+                                 extra: ['--wifi', `ssid=${WIFI_SSID},psk=${WIFI_PASS}`] });
+      checkHealthy(run, { expectedResets: 1 });
+      const got = msgpackDecode(oneRead(run, GET, 4.6, 'LED config'));
+      check(got.strips?.[1]?.nfps === 30 && got.strips?.[2]?.nfps === 30, () => `read-back nfps: ${got.strips?.map((x) => x.nfps)}; want 30`, run);
+
+      const T0 = 10, T1 = 14;
+      const small = run.udp.filter((u) => u.port === 4048 && u.t >= T0 && u.t < T1);
+      const bigPush = run.udp.filter((u) => u.port === 4050 && u.t >= T0 && u.t < T1 && (u.bytes[0] & 0x01));
+      const fps = small.length / (T1 - T0);
+      check(fps > 20 && fps <= 31, `the small strip sent ${fps.toFixed(1)} frames/s; want about 30 (held to the budget)`, run);
+      check(Math.abs(bigPush.length - small.length) <= 1, `the strips sent different frames: ${small.length} small, ${bigPush.length} big`, run);
+    },
+  },
+
+  {
     name: 'play-together',
     what: 'Play together: a device hears a preferred leader\'s beacon, follows it (beacons name the leader), shows the leader\'s DDP stream although its own streaming is off, takes the group brightness, and plays its own pattern again once the leader is gone; then, with a weaker peer, it leads (beacons say so, with a newer term), fetches the peer\'s layout document over HTTP and streams the peer\'s strip to it as DDP. Find over BLE answers at once that there is no network to search',
     async run() {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { LedConfiguration, LedStripConfig } from '$lib/ble';
-  import { LedChipsets, ColorOrders, isFourWireChipset, isSingleCoreChip, uploadStripLayout, getStripLayout, defaultSpiKhz, outputPinProblem, isNetworkChipset, validNetHost, NETWORK_OUTPUT_FEAT, shapeFromTarget, type TargetShape, type TargetStrip } from '$lib/ble';
+  import { LedChipsets, ColorOrders, isFourWireChipset, isSingleCoreChip, uploadStripLayout, getStripLayout, defaultSpiKhz, outputPinProblem, isNetworkChipset, validNetHost, NETWORK_OUTPUT_FEAT, shapeFromTarget, networkSendFps, type TargetShape, type TargetStrip } from '$lib/ble';
   import { isWifiId } from '$lib/transport';
   import NetworkStripTarget from './NetworkStripTarget.svelte';
   import { getRotation, getFlipH, getSerpentine, setRotation, setFlipH, setSerpentine } from '$lib/ble';
@@ -258,6 +258,16 @@
   // size as a strip here shows the same picture.
   const canNetwork = $derived((settings.deviceInfo?.feat ?? 0) >= NETWORK_OUTPUT_FEAT);
   const onWifi = $derived(isWifiId(deviceId) || (settings.deviceInfo?.mode ?? settings.mode_active) === 'wifi');
+  // What the networked strips put on the air, at the rate the device will send them (it holds
+  // them to a shared budget: networkSendFps). Assumes ~40 fps when within it.
+  const network = $derived.by(() => {
+    const px = (settings.ledConfig?.strips ?? []).filter((s: LedStripConfig) => isNetworkChipset(s.chipset))
+      .reduce((n: number, s: LedStripConfig) => n + (s.numLeds ?? 0), 0);
+    const capped = networkSendFps(px);
+    const fps = capped || 40;
+    return { px, capped, mbit: (px * 3 * 8 * fps) / 1e6 };
+  });
+
   function addNetworked() {
     if (!settings.ledConfig) return;
     const strip: LedStripConfig = {
@@ -452,6 +462,14 @@
             {/if}
           </span>
         </div>
+        {#if network.px > 0}
+          <p class="net-total" class:over={network.capped > 0}>
+            Networked: {network.px.toLocaleString()} LEDs ≈ {network.mbit.toFixed(1)} Mbit/s{network.capped ? ` at ${network.capped} frames a second` : ''}.
+            {#if network.capped}
+              That's more than WiFi carries well, so the device sends them {network.capped} times a second (patterns still render at full speed). Fewer networked LEDs send smoother.
+            {/if}
+          </p>
+        {/if}
 
         {#each settings.ledConfig.strips as strip, index}
           {@const pl = parsedLayout(index)}
@@ -776,6 +794,8 @@
   .section-header h5 {
     margin: 0;
   }
+  .net-total { margin: -0.5rem 0 1rem; font-size: 0.8rem; opacity: 0.8; }
+  .net-total.over { opacity: 1; color: #fbbf24; }
   .add-buttons { display: flex; gap: 0.5rem; flex-wrap: wrap; justify-content: flex-end; }
 
   .strip-card {

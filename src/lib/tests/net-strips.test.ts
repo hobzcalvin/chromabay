@@ -126,3 +126,16 @@ describe('targetFromReport', () => {
     expect(wled({ num: 3 }, undefined)).toBeNull();
   });
 });
+
+describe('networkSendFps', () => {
+  it('matches the firmware budget tiers', async () => {
+    const { networkSendFps, NETWORK_SEND_BUDGET_PX_PER_S } = await import('$lib/ble');
+    const src = fs.readFileSync(path.resolve('esp32/src/net_output.h'), 'utf8');
+    expect(src).toContain(`SEND_BUDGET_PX_PER_S = ${NETWORK_SEND_BUDGET_PX_PER_S};`);
+    expect(networkSendFps(0)).toBe(0);
+    expect(networkSendFps(4000)).toBe(0);
+    expect(networkSendFps(4620)).toBe(30);
+    expect(networkSendFps(8000)).toBe(20);
+    expect(networkSendFps(8001)).toBe(10);
+  });
+});

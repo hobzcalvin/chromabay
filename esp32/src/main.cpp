@@ -1025,7 +1025,7 @@ uint8_t* serializeLedConfigMpack(size_t* outLen) {
         // white point and dither to defaults whenever any LED setting was saved.
         const bool net = strip.isNetwork();
         const size_t si = stripIdx;
-        mpack_start_map(&writer, net ? 21 : 16);
+        mpack_start_map(&writer, net ? 22 : 16);
         if (net) {
             mpack_write_cstr(&writer, LedConfig::ConfigKeys::NET_HOST);   mpack_write_cstr(&writer, strip.host);
             mpack_write_cstr(&writer, LedConfig::ConfigKeys::NET_PORT);   mpack_write_u16(&writer, strip.netPort);
@@ -1036,6 +1036,9 @@ uint8_t* serializeLedConfigMpack(size_t* outLen) {
             const NetOutputBus* nb = bus ? bus->netBus() : nullptr;
             mpack_write_cstr(&writer, "nst"); mpack_write_cstr(&writer, NetOut::statusOf(nb ? nb->slot() : -1).c_str());
             mpack_write_cstr(&writer, "nfr"); mpack_write_u32(&writer, nb ? nb->framesSent() : 0);
+            // Frames a second the networked strips are held to (0 = every frame; see the send
+            // budget in net_output.h).
+            mpack_write_cstr(&writer, "nfps"); mpack_write_u8(&writer, (uint8_t)NetOut::sendFpsFor(NetOut::totalPixels()));
         }
         mpack_write_cstr(&writer, "cs");  mpack_write_u8(&writer, static_cast<uint8_t>(strip.chipset));
         mpack_write_cstr(&writer, "pin"); mpack_write_u8(&writer, strip.pin);

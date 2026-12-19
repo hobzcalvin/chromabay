@@ -180,6 +180,22 @@ inline void startResolver() {}
 #endif
 
 // Short human-readable state of a target for the app's status line.
+// ---- Send budget -----------------------------------------------------------------------------
+// Every byte crosses the air twice (sender -> AP -> target), and a busy channel drops the
+// sender's own control traffic first. So the networked strips share a budget of pixels per
+// second: under it they send every rendered frame; over it they all drop together to 30, 20,
+// then 10 frames a second. The render rate doesn't change, only how often frames go out.
+// The app shows the same tiers (networkSendFps in src/lib/ble.ts).
+static const uint32_t SEND_BUDGET_PX_PER_S = 160000;   // ~3.8 Mbit/s of RGB
+inline volatile uint32_t& totalPixels() { static volatile uint32_t t = 0; return t; }
+inline uint32_t sendFpsFor(uint32_t px) {
+    if ((uint64_t)px * 40 <= SEND_BUDGET_PX_PER_S) return 0;   // 0 = every frame
+    if ((uint64_t)px * 30 <= SEND_BUDGET_PX_PER_S) return 30;
+    if ((uint64_t)px * 20 <= SEND_BUDGET_PX_PER_S) return 20;
+    return 10;
+}
+inline uint32_t sendIntervalMs() { uint32_t f = sendFpsFor(totalPixels()); return f ? 1000 / f : 0; }
+
 inline String statusOf(int slot) {
     if (!linkUp()) return "nolink";
     uint32_t ip = ipOf(slot);
@@ -217,7 +233,11 @@ public:
         : _proto(proto), _port(port ? port : NetOut::defaultPort(proto)), _offset(offset) {
         _px.assign((size_t)count * 3, 0);
         strncpy(_host, host ? host : "", sizeof(_host) - 1);
+        NetOut::totalPixels() += count;
     }
+    ~NetOutputBus() { NetOut::totalPixels() -= (uint32_t)(_px.size() / 3); }
+    NetOutputBus(const NetOutputBus&) = delete;
+    NetOutputBus& operator=(const NetOutputBus&) = delete;
 
     void Begin() { _slot = NetOut::acquire(_host); }
     bool CanShow() const { return true; }
@@ -243,6 +263,14 @@ public:
     void Show(bool /*consistent*/ = false) {
 #if NETOUT_ENABLED
         if (!NetOut::linkUp() || _px.empty()) return;
+        // Over budget: send only on the first frame of each interval. A shared time bucket,
+        // not a per-strip timer, so all networked strips send the same frames.
+        const uint32_t iv = NetOut::sendIntervalMs();
+        if (iv) {
+            const uint32_t bucket = millis() / iv;
+            if (bucket == _lastBucket) return;
+            _lastBucket = bucket;
+        }
         uint32_t ip = NetOut::ipOf(_slot);
         if (!ip) return;
         IPAddress dst(ip);
@@ -265,6 +293,7 @@ private:
     int _slot = -1;
     uint8_t _seq = 0;
     uint32_t _frames = 0;
+    uint32_t _lastBucket = 0xFFFFFFFF;
 
     inline uint8_t scale(uint8_t v) const { return _lum == 255 ? v : (uint8_t)(((uint16_t)v * (_lum + 1)) >> 8); }
 

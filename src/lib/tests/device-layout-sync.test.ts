@@ -8,6 +8,8 @@ vi.mock('$lib/ble', () => ({
   getLedConfiguration: vi.fn(async () => ({ globalBrightness: 255, strips: [
     { chipset: 26, pin: 32, numLeds: 144, colorOrder: 0, rmtChannel: 0, width: 48, height: 3, orientation: 0 }] })),
   getStripLayout: vi.fn(() => layoutRead()),
+  LAYOUT_DOC_FEAT: 13,
+  readLayoutDocument: vi.fn(async () => null),
 }));
 
 const { deviceLayouts, recordDeviceConfig, recordStripLayout, syncDeviceLayout } = await import('../stores/deviceLayoutStore');
