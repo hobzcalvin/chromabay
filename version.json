@@ -1,7 +1,7 @@
 {
-  "version": "1.2.421",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.421.zip",
-  "buildDate": "2026-12-19T19:54:42Z",
-  "commitHash": "91320f0434aa1c2027100b39e9dee1dd7136b79c",
-  "commitMessage": "Code node: ChromaScript, a pattern language compiled in the app and run on the ESP32"
+  "version": "1.2.422",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.422.zip",
+  "buildDate": "2026-12-19T20:25:34Z",
+  "commitHash": "fe277bb88811fbcfa17cacf630347c7d8d274470",
+  "commitMessage": "Streaming: stage frames in the pattern renderer's lanes instead of a buffer of their own"
 }
