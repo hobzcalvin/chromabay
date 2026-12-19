@@ -335,6 +335,7 @@ void PatternRendererBase::setPattern(Pattern&& pattern) {
             hasOutgoing = true;
             currentPattern = std::move(pattern);
             hasPattern = true;
+            patHeap = pendingParseHeap; pendingParseHeap = 0; measureNextFrame = true;
             if (!fadeOp) fadeOp = OperatorRegistry::getInstance().createOperator("blend");
             if (fadeOp && planCrossfade()) {
                 fadeActive = true;
@@ -399,11 +400,17 @@ void PatternRendererBase::setPattern(Pattern&& pattern) {
 
     currentPattern = std::move(pattern);
     hasPattern = true;
+    // Kept operators keep their buffers, and what they hold doesn't change; new ones are
+    // measured: the parse, then their first frame.
+    if (!preserved) { patHeap = pendingParseHeap; measureNextFrame = true; }
+    pendingParseHeap = 0;
     Serial.printf("Pattern set: %u node(s), operator state %s\n",
                   (unsigned)currentPattern.nodes.size(), preserved ? "PRESERVED" : "fresh");
 }
 
 void PatternRendererBase::clearPattern() {
+    patHeap = 0;
+    measureNextFrame = false;
     endCrossfade();
     hasPattern = false;
     currentPattern.nodes.clear();
@@ -656,6 +663,16 @@ const CRGB* PatternRendererBase::renderCrossfadeAt(uint16_t width, uint16_t heig
 }
 
 void PatternRendererBase::render() {
+    if (!measureNextFrame || !hasPattern || !buffersAllocated) { renderFrame(); return; }
+    // A new pattern's first frame: operators allocate their buffers now (sized to each strip).
+    measureNextFrame = false;
+    const uint32_t before = ESP.getFreeHeap();
+    renderFrame();
+    const uint32_t after = ESP.getFreeHeap();
+    if (before > after) patHeap += before - after;
+}
+
+void PatternRendererBase::renderFrame() {
     if (!hasPattern || !ledManager || !buffersAllocated) return;
     if (ledManager->getNumStrips() == 0) return;
 
@@ -764,6 +781,7 @@ void PatternRendererBase::render() {
 }
 
 bool PatternRendererBase::loadPatternFromMessagePack(const uint8_t* data, unsigned int size) {
+    const uint32_t heapBefore = ESP.getFreeHeap();
     mpack_tree_t tree;
     mpack_tree_init_data(&tree, (const char*)data, size);
     mpack_tree_parse(&tree);
@@ -1041,7 +1059,11 @@ bool PatternRendererBase::loadPatternFromMessagePack(const uint8_t* data, unsign
     }
     
     mpack_tree_destroy(&tree);
-    
+
+    // What parsing kept: the new operators (and the pattern's params). The old pattern is
+    // still alive here, so this is the new one's alone.
+    const uint32_t heapAfter = ESP.getFreeHeap();
+    pendingParseHeap = heapBefore > heapAfter ? heapBefore - heapAfter : 0;
     setPattern(std::move(pattern));
     return true;
 }

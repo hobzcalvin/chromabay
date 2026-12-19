@@ -58,6 +58,14 @@ protected:
     CRGB** buffers; // Dynamically allocated buffers
     Pattern currentPattern;
     bool hasPattern = false;
+    // Heap the current pattern holds: its operators (measured across the parse) plus what they
+    // allocate on their first frame (measured across it). The render lanes aren't included:
+    // they are held whatever the pattern. Reported as "ph" in device info, so the app can tell
+    // how much a different pattern could use (free heap + this).
+    uint32_t patHeap = 0;
+    uint32_t pendingParseHeap = 0;
+    bool measureNextFrame = false;
+    void renderFrame();
     unsigned long lastFrameTime;
     unsigned long frameStartTime;
     unsigned long globalTime;
@@ -220,6 +228,7 @@ public:
     // Rendering
     void update();
     void render();
+    uint32_t patternHeapBytes() const { return patHeap; }
     
     // Buffer access
     const CRGB* getBuffer(int bufferIndex) const;

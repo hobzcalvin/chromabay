@@ -903,6 +903,9 @@ String buildDeviceInfoJson() {
     j += "\"cyc\":" + String(cyclingActive ? 1 : 0) + ",";
     j += "\"cyci\":" + String((unsigned long)cycleIntervalMs) + ",";
     j += "\"cycf\":" + String((unsigned long)cycleCrossfadeMs) + ",";
+    // What the current pattern holds (its operators and their buffers): free heap + this is
+    // what a different pattern could use. The app checks a pattern against it before sending.
+    j += "\"ph\":" + String(patternRenderer ? patternRenderer->patternHeapBytes() : 0) + ",";
     j += "\"heap\":" + String(ESP.getFreeHeap());
     j += "}";
     return j;

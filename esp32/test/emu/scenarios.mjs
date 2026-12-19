@@ -403,6 +403,32 @@ export const scenarios = [
   },
 
   {
+    name: 'pattern-heap',
+    what: 'device info "ph" is the heap the current pattern holds (its operators and the buffers they take on their first frame): a Fluid pattern reports more than a solid one, and swapping back frees what it reported, so free heap + ph is what the app can count on for a different pattern',
+    async run() {
+      const h = await handles(S3);
+      const I = need(h, 'DEVICE_INFO').handle;
+      const sc = new Script().connect(CONNECT).mtu(3.05, 517).write(3.1, need(h, 'BRIGHTNESS').handle, [255]);
+      pushPattern(sc, 3.2, h, solid('EmuSmall', 32), false);
+      sc.readLong(4.0, I);
+      pushPattern(sc, 4.2, h, onePattern('EmuFluid', 'fluid', { rain: 1 }), false);
+      sc.readLong(5.0, I);
+      pushPattern(sc, 5.2, h, solid('EmuSmall2', 96), false);
+      sc.readLong(6.0, I);
+      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 6.4 });
+      checkHealthy(run);
+      const [small, fluid, back] = [4.0, 5.0, 6.0].map((t) => json(run, oneRead(run, I, t, 'device info'), 'device info'));
+      check([small, fluid, back].every((i) => typeof i.ph === 'number'), () => `device info lacks "ph": ${JSON.stringify(small)}`, run);
+      check(small.ph < 2048, () => `a one-node solid pattern holds ${small.ph} B`, run);
+      check(fluid.ph > small.ph + 1024, () => `a Fluid pattern should hold more than a solid one: ${fluid.ph} vs ${small.ph}`, run);
+      // What Fluid held comes back when it goes (within a few hundred bytes of other traffic).
+      const freed = back.heap - fluid.heap, reported = fluid.ph - back.ph;
+      check(Math.abs(freed - reported) < Math.max(512, reported * 0.2),
+        () => `swapping Fluid out freed ${freed} B but it reported holding ${reported} B more than the solid pattern`, run);
+    },
+  },
+
+  {
     name: 'pattern-sync',
     what: 'an animated pattern (start hue swept by a sawtooth automation) after a TIMESTAMP_SYNC: every frame the device shows is the WASM preview\'s frame at the synced clock, within one steady offset',
     async run() {
