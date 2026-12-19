@@ -47,7 +47,10 @@
 //     "nst" status and "nfr" frames sent); Find (NET_FIND a0be83e0: "scan", "shape:<host>");
 //     the layout document on port 8081 (/layout, /layout.mpk); Play together (settings "pt",
 //     "ptgrp", "ptpref"; on WiFi boots "ptrole", "ptlead", "ptleadip", "ptpeers", "ptstrips")
-#define FIRMWARE_FEATURES 12
+//  13 LAYOUT_GET 0xF8 answers with the layout document (msgpack, every strip and its custom
+//     layout); Play together: device info carries "id" and, while on, "ptg" (group), "ptr"
+//     (role) and "ptl" (leader's id), and the mDNS TXT record "id", "pt", "grp", "role", "lead"
+#define FIRMWARE_FEATURES 13
 
 // --- Firmware Signature Verification ---
 // ECDSA P-256 Public Key (Raw 64-byte format: 32-byte X + 32-byte Y coordinates)

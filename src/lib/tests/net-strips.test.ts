@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { decode as msgpackDecode } from '@msgpack/msgpack';
 import {
-  encodeLedConfig, isNetworkChipset, validNetHost, shapeFromReport, NetworkProtocols, LedChipsets,
+  encodeLedConfig, isNetworkChipset, validNetHost, shapeFromReport, targetFromReport, NetworkProtocols, LedChipsets,
   type LedConfiguration, type LedStripConfig,
 } from '$lib/ble';
 
@@ -69,9 +69,9 @@ describe('shapeFromReport', () => {
     const r = { shape: { v: 1, strips: [{ num: 256, w: 16, h: 16, ort: 0 }] }, host: 'a.local', kind: 'chromabay' };
     expect(shapeFromReport(r)).toEqual({ numLeds: 256, width: 16, height: 16, kind: 'chromabay' });
   });
-  it('lines several strips up end to end, leaving out the target’s own network strips', () => {
+  it('lines several strips up end to end, the target’s own networked strips too (it relays them)', () => {
     const r = { shape: { strips: [{ num: 60, w: 60, h: 1 }, { num: 500, w: 500, h: 1, net: 1 }, { num: 40, w: 8, h: 5 }] }, kind: 'chromabay' };
-    expect(shapeFromReport(r)).toEqual({ numLeds: 100, width: 100, height: 1, kind: 'chromabay' });
+    expect(shapeFromReport(r)).toEqual({ numLeds: 600, width: 600, height: 1, kind: 'chromabay' });
   });
   it('reads WLED’s count and matrix', () => {
     expect(shapeFromReport({ shape: { strips: [{ num: 300 }] }, kind: 'wled' })).toEqual({ numLeds: 300, width: 300, height: 1, kind: 'wled' });
@@ -80,5 +80,49 @@ describe('shapeFromReport', () => {
   it('is null when the target didn’t say', () => {
     expect(shapeFromReport({ shape: null, host: 'x' })).toBeNull();
     expect(shapeFromReport(null)).toBeNull();
+  });
+});
+
+describe('decodeLayoutDocument', () => {
+  it('reads the firmware’s msgpack document, custom layouts included', async () => {
+    const { encode } = await import('@msgpack/msgpack');
+    const { decodeLayoutDocument } = await import('$lib/ble');
+    const map = new Uint8Array(8);
+    new DataView(map.buffer).setInt16(0, 3, true); new DataView(map.buffer).setInt16(2, -1, true);
+    new DataView(map.buffer).setInt16(4, 1, true); new DataView(map.buffer).setInt16(6, 0, true);
+    const doc = encode({ v: 1, id: 0xa1b2c3d4e5f6, strips: [
+      { num: 60, w: 60, h: 1, ort: 0 },
+      { num: 3, w: 2, h: 2, ort: 8, net: 1, lw: 2, lh: 2, map },
+    ] });
+    expect(decodeLayoutDocument(doc)).toEqual({ id: 'a1b2c3d4e5f6', strips: [
+      { num: 60, width: 60, height: 1, orientation: 0, network: false, layout: null },
+      { num: 3, width: 2, height: 2, orientation: 8, network: true, layout: { width: 2, height: 2, map: [3, -1, 1, 0] } },
+    ] });
+  });
+});
+
+describe('targetFromReport', () => {
+  const b64 = (vals: number[]) => {
+    const b = new Uint8Array(vals.length * 2);
+    vals.forEach((v, i) => new DataView(b.buffer).setInt16(i * 2, v, true));
+    return btoa(String.fromCharCode(...b));
+  };
+  it('keeps each ChromaBay strip, its wiring and its custom layout', () => {
+    const r = { kind: 'chromabay', shape: { strips: [
+      { num: 60, w: 60, h: 1, ort: 2 },
+      { num: 3, w: 3, h: 1, ort: 0, layout: { w: 2, h: 2, map: b64([2, -1, 0, 1]) } },
+    ] } };
+    expect(targetFromReport(r)).toEqual({ kind: 'chromabay', strips: [
+      { numLeds: 60, width: 60, height: 1, orientation: 2, layout: null },
+      { numLeds: 3, width: 3, height: 1, orientation: 0, layout: { width: 2, height: 2, map: [2, -1, 0, 1] } },
+    ] });
+  });
+  it('reads a WLED ledmap: with its own size, as the matrix, or along the strip', () => {
+    const wled = (strip: any, ledmap: any) => targetFromReport({ kind: 'wled', shape: { strips: [strip] }, ledmap })!.strips[0].layout;
+    expect(wled({ num: 4 }, { width: 2, height: 2, map: [3, 2, 1, 0] })).toEqual({ width: 2, height: 2, map: [3, 2, 1, 0] });
+    expect(wled({ num: 4, w: 2, h: 2 }, { map: [0, 1, 3, 2] })).toEqual({ width: 2, height: 2, map: [0, 1, 3, 2] });
+    expect(wled({ num: 3 }, { map: [2, 1, 0] })).toEqual({ width: 3, height: 1, map: [2, 1, 0] });
+    expect(wled({ num: 3 }, { map: 'nope' })).toBeNull();
+    expect(wled({ num: 3 }, undefined)).toBeNull();
   });
 });

@@ -23,8 +23,8 @@
 #include "net_http.h"
 #include "net_find.h"   // Find: pixel receivers on the network (mDNS + ArtPoll), for the network-strip picker
 #include <mbedtls/sha1.h>    // WebSocket handshake (Sec-WebSocket-Accept = base64(sha1(key+GUID)))
-#include <mbedtls/base64.h>
 #endif
+#include <mbedtls/base64.h> // the layout document's JSON (custom layouts as base64)
 #include "esp_ota_ops.h" // For OTA updates
 #include "esp_heap_caps.h" // largest contiguous block — the number that decides an OTA
 #include "esp_chip_info.h" // Report which ESP32 variant we're running on (device-info JSON)
@@ -226,6 +226,9 @@ static uint16_t currentConnHandle = 0xFFFF;
 // Parsing lives in the app (src/lib/wledImport.ts) to keep JSON out of the firmware.
 static volatile bool gHasWledFiles = false;
 static const uint8_t WLED_FILE_CFG = 0xF0, WLED_FILE_LEDMAP = 0xF1, WLED_FILE_LAST = 0xFA, WLED_RETIRE = 0xFF;
+// LAYOUT_GET 0xF8: the layout document (msgpack, see LayoutDoc), all strips in one answer.
+static const uint8_t LAYOUT_DOC_REQUEST = 0xF8;
+static const std::vector<uint8_t>& layoutDocMpk();
 static void wledFilePath(uint8_t code, char* out, size_t n) {
     if (code == WLED_FILE_CFG) snprintf(out, n, "/cfg.json");
     else if (code == WLED_FILE_LEDMAP) snprintf(out, n, "/ledmap.json");
@@ -2940,7 +2943,15 @@ void processLayoutGetRequest() {
     }
     uint8_t* data = nullptr;
     size_t len = 0;
-    if (LittleFS.exists(path)) {
+    if (idx == LAYOUT_DOC_REQUEST) {
+        // Frames carry a u16 total: a document past that answers "nothing" and the app falls
+        // back to reading strip by strip.
+        const std::vector<uint8_t>& doc = layoutDocMpk();
+        if (!doc.empty() && doc.size() <= 65535 && (data = (uint8_t*)malloc(doc.size()))) {
+            memcpy(data, doc.data(), doc.size());
+            len = doc.size();
+        }
+    } else if (LittleFS.exists(path)) {
         File f = LittleFS.open(path, FILE_READ);
         if (f) {
             size_t sz = f.size();
@@ -4926,6 +4937,7 @@ namespace RtStream {
         }
     }
 } // namespace RtStream
+#endif // CHROMABAY_WIFI
 
 // ---- Layout document ----------------------------------------------------------------------
 // What this device physically is: its strips' shapes and custom layouts, in strip order. A
@@ -4934,13 +4946,17 @@ namespace RtStream {
 //   GET /layout       JSON  {"v":1,"id":"<mac hex>","rev":N,"name":..,"strips":[{num,w,h,ort,
 //                           "net":1?, "layout":{"w","h","map":<base64 of i16 LE>}}]}
 //   GET /layout.mpk   the same as msgpack (map as bin), for peers, which have no JSON parser
+// and over LAYOUT_GET (request 0xF8, the msgpack) on every boot, Bluetooth too: the app reads
+// all of a device's layouts in one request instead of one per strip.
 // Network strips are listed too (marked "net"): the leader renders them like any other strip
 // and the follower relays their pixels on, and the follower's pixel offsets count them.
 // Play together's own runtime strips are not part of this device and are left out.
 namespace LayoutDoc {
     static const uint16_t DOC_PORT = 8081;
+#if CHROMABAY_WIFI
     static WiFiServer server(DOC_PORT);
     static bool serverStarted = false;
+#endif
     static uint32_t cachedKey = 0;
     static bool cacheValid = false;
     static String cachedJson;
@@ -5022,7 +5038,9 @@ namespace LayoutDoc {
     }
     static uint32_t rev() { refresh(); return cachedRev; }
     static void invalidate() { cacheValid = false; }
+    static const std::vector<uint8_t>& mpk() { refresh(); return cachedMpk; }
 
+#if CHROMABAY_WIFI
     static void tick() {
         if (!serverStarted) { server.begin(); serverStarted = true; }
         WiFiClient c = server.available();
@@ -5050,7 +5068,12 @@ namespace LayoutDoc {
         c.flush();
         c.stop();
     }
+#endif
 } // namespace LayoutDoc
+
+static const std::vector<uint8_t>& layoutDocMpk() { return LayoutDoc::mpk(); }
+
+#if CHROMABAY_WIFI
 
 // ---- Play together (glue; the protocol and election are in play_together.h) --------------
 namespace PlayTogether {

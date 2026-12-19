@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { LedConfiguration, LedStripConfig } from '$lib/ble';
-  import { LedChipsets, ColorOrders, isFourWireChipset, isSingleCoreChip, uploadStripLayout, getStripLayout, defaultSpiKhz, outputPinProblem, isNetworkChipset, validNetHost, NETWORK_OUTPUT_FEAT } from '$lib/ble';
+  import { LedChipsets, ColorOrders, isFourWireChipset, isSingleCoreChip, uploadStripLayout, getStripLayout, defaultSpiKhz, outputPinProblem, isNetworkChipset, validNetHost, NETWORK_OUTPUT_FEAT, shapeFromTarget, type TargetShape, type TargetStrip } from '$lib/ble';
   import { isWifiId } from '$lib/transport';
   import NetworkStripTarget from './NetworkStripTarget.svelte';
   import { getRotation, getFlipH, getSerpentine, setRotation, setFlipH, setSerpentine } from '$lib/ble';
@@ -222,6 +222,7 @@
       await onSaveConfig(deviceId, 'led');
       lastSent = cur;
       saveDone(tok);
+      if (pendingLayouts.size) await flushLayouts();
     } catch (e: any) {
       saveFail(tok, 'Couldn’t apply: ' + (e?.message ?? e));
     } finally {
@@ -274,6 +275,76 @@
       netOffset: 0,
     };
     settings.ledConfig.strips = [...settings.ledConfig.strips, strip];
+  }
+
+  // ---- Copy shape from target ----------------------------------------------------------------
+  // Layouts are stored per strip index on the device, so they go up only once the config with
+  // these strips has been applied (applyNow flushes them). null clears a layout.
+  let pendingLayouts = new Map<number, TargetStrip['layout']>();
+
+  function shapeStrip(i: number, from: TargetStrip) {
+    const st = settings.ledConfig.strips[i];
+    st.numLeds = from.numLeds;
+    st.width = from.width;
+    st.height = from.height;
+    st.orientation = from.orientation;
+    delete stripMode[i];
+    if (from.layout) pendingLayouts.set(i, from.layout);
+    else if (onDevice[i]) pendingLayouts.set(i, null);
+  }
+
+  /**
+   * Make network strip `index` show what its target would: its size, wiring and custom layout.
+   * A ChromaBay with several strips gives each its own canvas, which one strip can't copy, so
+   * over DDP each further target strip gets a networked strip of its own at the right start
+   * pixel (added at the end, so the other strips keep their places and layouts). Art-Net and
+   * sACN universes don't split at strip boundaries: there the target stays one long strip.
+   */
+  function applyTarget(index: number, t: TargetShape): string {
+    const strip = settings.ledConfig.strips[index];
+    if (t.strips.length === 1 || strip.chipset !== LedChipsets.NET_DDP) {
+      const one = t.strips.length === 1 ? t.strips[0] : { ...shapeFromTarget(t)!, orientation: 0, layout: null };
+      shapeStrip(index, one);
+      return `Copied: ${one.numLeds} LEDs${one.height > 1 ? `, ${one.width}×${one.height}` : ''}${one.layout ? ', with its custom layout' : ''}.`;
+    }
+    const base = strip.netOffset ?? 0;
+    let offset = base + t.strips[0].numLeds;
+    shapeStrip(index, t.strips[0]);
+    const added: string[] = [];
+    for (const from of t.strips.slice(1)) {
+      settings.ledConfig.strips = [...settings.ledConfig.strips, {
+        chipset: strip.chipset, pin: 0, clockPin: 0, numLeds: null, colorOrder: ColorOrders.RGB, rmtChannel: 0,
+        width: null, height: null, orientation: 0, host: strip.host, netPort: strip.netPort ?? 0, netOffset: offset,
+      } as LedStripConfig];
+      const i = settings.ledConfig.strips.length - 1;
+      shapeStrip(i, from);
+      added.push(`Strip ${i + 1} from pixel ${offset}`);
+      offset += from.numLeds;
+    }
+    return `The target has ${t.strips.length} strips, each with its own shape: this strip copies the first, and ${added.join(', ')} copy the rest.`;
+  }
+
+  function targetPicked(index: number, t: TargetShape): string {
+    const msg = applyTarget(index, t);
+    // Same shape as before: no config write is coming to carry the layouts up after it.
+    if (pendingLayouts.size && snapshot(settings.ledConfig) === lastSent) flushLayouts();
+    return msg;
+  }
+
+  async function flushLayouts() {
+    const todo = [...pendingLayouts];
+    pendingLayouts = new Map();
+    for (const [i, layout] of todo) {
+      try {
+        await uploadStripLayout(deviceId, i, layout);
+        onDevice[i] = !!layout;
+        layoutJson[i] = layout ? JSON.stringify(layout) : '';
+        layoutMsg[i] = layout ? `Copied the target's ${layout.width}×${layout.height} layout` : '';
+        recordStripLayout(deviceId, i, layout);
+      } catch (e: any) {
+        layoutMsg[i] = 'Couldn’t copy the target’s layout: ' + (e?.message ?? e);
+      }
+    }
   }
 
   // Build ID with prefix
@@ -394,7 +465,7 @@
             <div class="strip-controls">
               {#if net}
               <NetworkStripTarget {strip} {deviceId} {onWifi} ownName={settings.deviceInfo?.name ?? ''}
-                idFor={(base) => buildId(base, index)} onShape={() => { delete stripMode[index]; }} />
+                idFor={(base) => buildId(base, index)} onTarget={(t) => targetPicked(index, t)} />
               {:else}
               <div class="control-row">
                 <label class="full">

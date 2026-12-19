@@ -1043,15 +1043,16 @@ export const scenarios = [
 
   {
     name: 'content-gen',
-    what: 'device info reports content generations (feat 9): storing a custom layout bumps only "glay", a library pattern only "glib", and the live brightness is reported as "bri" — so the app can reuse its cached config/layouts/library when nothing changed',
+    what: 'device info reports content generations (feat 9): storing a custom layout bumps only "glay", a library pattern only "glib", and the live brightness is reported as "bri" — so the app can reuse its cached config/layouts/library when nothing changed; LAYOUT_GET 0xF8 answers with the layout document (feat 13), the new layout in it',
     async run() {
       const h = await handles(S3);
-      const I = need(h, 'DEVICE_INFO').handle, B = need(h, 'BRIGHTNESS').handle, L = need(h, 'LAYOUT_SET').handle;
+      const I = need(h, 'DEVICE_INFO').handle, B = need(h, 'BRIGHTNESS').handle, L = need(h, 'LAYOUT_SET').handle, G = need(h, 'LAYOUT_GET');
       // Strip 0: a 2x2 layout, LEDs 0..3. Body = [u8 strip][u16 W][u16 H][u16 count][count x i16].
       const body = [0, 2, 0, 2, 0, 4, 0, 0, 0, 1, 0, 2, 0, 3, 0];
       const frame = [body.length & 0xff, body.length >> 8, 0, 0, ...body];
       const sc = new Script().connect(CONNECT).mtu(3.05, 517).write(3.1, B, [77]);
       sc.readLong(3.4, I).write(3.6, L, frame).readLong(4.2, I);
+      sc.subscribe(4.25, G.ccc).write(4.3, G.handle, [0xf8]);
       pushPattern(sc, 4.4, h, solid('EmuGen', 40), true);
       sc.readLong(5.2, I);
       const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 5.6 });
@@ -1064,6 +1065,20 @@ export const scenarios = [
       check(a.bri === 77, () => `device info bri ${a.bri}, want 77`, run);
       check(b.glay === a.glay + 1 && b.gcfg === a.gcfg && b.glib === a.glib, () => `after a layout: ${gens(a)} -> ${gens(b)} (want only lay +1)`, run);
       check(c.glib > b.glib && c.gcfg === b.gcfg && c.glay === b.glay, () => `after a library pattern: ${gens(b)} -> ${gens(c)} (want only lib up)`, run);
+
+      // The layout document: every strip in one answer, framed [u16 total][u16 offset][bytes].
+      const frames = run.bleOf('notify').filter((n) => n.handle === G.handle);
+      check(frames.length > 0, 'no answer to LAYOUT_GET 0xF8', run);
+      const total = frames[0].value.readUInt16LE(0);
+      const doc = Buffer.alloc(total);
+      let got = 0;
+      for (const f of frames) { f.value.copy(doc, f.value.readUInt16LE(2), 4); got += f.value.length - 4; }
+      check(total > 0 && got === total, `layout document: ${got} of ${total} bytes`, run);
+      const d = msgpackDecode(doc);
+      const s0 = d.strips?.[0];
+      const map = s0?.map && [...Array(s0.map.length / 2).keys()].map((k) => Buffer.from(s0.map).readInt16LE(k * 2));
+      check(c.feat >= 13 && d.v === 1 && d.strips.length >= 1 && s0.lw === 2 && s0.lh === 2 && JSON.stringify(map) === '[0,1,2,3]',
+        () => `layout document: ${JSON.stringify(d, (k, v) => (v instanceof Uint8Array ? Buffer.from(v).toString('hex') : typeof v === 'bigint' ? v.toString() : v))}`, run);
     },
   },
 

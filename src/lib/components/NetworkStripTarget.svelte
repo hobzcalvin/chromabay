@@ -2,8 +2,8 @@
   // Where a network strip sends its pixels: the target, the protocol, and where on the target
   // they start. Find asks the DEVICE to search its own network (it is the one that sends, so
   // its network is the one that matters) and adds the ChromaBays this app already knows.
-  import type { LedStripConfig, NetFindResult } from '$lib/ble';
-  import { NetworkProtocols, LedChipsets, findNetworkTargets, fetchNetworkTargetShape, validNetHost } from '$lib/ble';
+  import type { LedStripConfig, NetFindResult, TargetShape } from '$lib/ble';
+  import { NetworkProtocols, LedChipsets, findNetworkTargets, fetchNetworkTarget, validNetHost } from '$lib/ble';
   import { wifiDevices } from '$lib/stores/wifiDeviceStore';
 
   let {
@@ -12,7 +12,7 @@
     onWifi,
     ownName = '',
     idFor,
-    onShape,
+    onTarget,
   }: {
     strip: LedStripConfig;
     deviceId: string;
@@ -20,8 +20,11 @@
     onWifi: boolean;
     ownName?: string;
     idFor: (base: string) => string;
-    /** The strip's size was replaced (by Copy shape or a Find pick). */
-    onShape: () => void;
+    /**
+     * Make this strip (and, for a target with several strips, more networked strips) match
+     * the target. Returns what was done, for the line under the button.
+     */
+    onTarget: (t: TargetShape) => string;
   } = $props();
 
   const proto = $derived(NetworkProtocols.find((p) => p.chipset === strip.chipset) ?? NetworkProtocols[0]);
@@ -81,7 +84,7 @@
     }
     strip.netPort = 0;
     findOpen = false;
-    if (r.leds && !strip.numLeds) applyShape({ numLeds: r.leds, width: r.leds, height: 1 });
+    if (r.leds && !strip.numLeds) onTarget({ kind: r.kind, strips: [{ numLeds: r.leds, width: r.leds, height: 1, orientation: 0, layout: null }] });
     if ((r.kind === 'chromabay' || r.kind === 'wled') && onWifi) await copyShape();
   }
 
@@ -89,23 +92,15 @@
   let shapeMsg = $state('');
   let copying = $state(false);
 
-  function applyShape(s: { numLeds: number; width: number; height: number }) {
-    strip.numLeds = s.numLeds;
-    strip.width = s.width;
-    strip.height = s.height;
-    onShape();
-  }
-
   async function copyShape() {
     if (!validNetHost(strip.host)) { shapeMsg = 'Enter the target first.'; return; }
     if (!onWifi) { shapeMsg = 'The device asks the target, so it needs to be on WiFi.'; return; }
     copying = true;
     shapeMsg = 'Asking the target…';
     try {
-      const s = await fetchNetworkTargetShape(deviceId, strip.host!);
-      if (s) {
-        applyShape(s);
-        shapeMsg = `Copied: ${s.numLeds} LEDs${s.height > 1 ? `, ${s.width}×${s.height}` : ''}.`;
+      const t = await fetchNetworkTarget(deviceId, strip.host!);
+      if (t) {
+        shapeMsg = onTarget(t);
       } else {
         shapeMsg = 'The target didn’t say its size. Enter the LED count below.';
       }

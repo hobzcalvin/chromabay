@@ -13,7 +13,7 @@
 // when the copy in deviceCache.ts is still current. Device info is always read: it is the
 // tiny message that says whether anything else changed.
 import {
-  getDeviceInfo, getLedConfiguration, getStripLayout, pullDeviceLibrary,
+  getDeviceInfo, getLedConfiguration, getStripLayout, pullDeviceLibrary, readLayoutDocument, LAYOUT_DOC_FEAT,
   type DeviceInfo, type LedConfiguration,
 } from './ble';
 import { cached, store, currentGen, onInvalidate, forgetSession, type StripLayout } from './deviceCache';
@@ -96,6 +96,20 @@ export function syncLayouts(deviceId: string, opts: { force?: boolean } = {}): P
       }
       return queued(deviceId, async () => {
         const gen = core.info ? currentGen(deviceId, 'lay') : undefined;
+        // Firmware with the layout document answers for every strip at once.
+        if ((core.info?.feat ?? 0) >= LAYOUT_DOC_FEAT) {
+          try {
+            const doc = await readLayoutDocument(deviceId);
+            if (doc && doc.strips.length === count) {
+              const layouts: StripLayout[] = doc.strips.map((st) => st.layout);
+              layouts.forEach((l, i) => recordStripLayout(deviceId, i, l));
+              store(deviceId, 'lay', gen, layouts);
+              return { layouts, complete: true, fromCache: false };
+            }
+          } catch (e) {
+            console.warn('[deviceSync] layout document read failed; reading strip by strip', deviceId, e);
+          }
+        }
         const layouts: (StripLayout | undefined)[] = [];
         for (let i = 0; i < count; i++) {
           try {

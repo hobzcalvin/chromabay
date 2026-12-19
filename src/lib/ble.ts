@@ -2352,6 +2352,52 @@ export const WLED_IMPORT_FEAT = 8;
 /** Firmware that has network strips, Find and Play together. */
 export const NETWORK_OUTPUT_FEAT = 12;
 
+/** Firmware that answers LAYOUT_GET 0xF8 with the layout document, and reports its group. */
+export const LAYOUT_DOC_FEAT = 13;
+const LAYOUT_DOC_REQUEST = 0xf8;
+
+/** One strip as a device's layout document describes it, in the LED config's strip order. */
+export interface LayoutDocStrip {
+  num: number;
+  width: number;
+  height: number;
+  orientation: number;
+  network: boolean;
+  /** The strip's custom layout; null = none (grid mapping). */
+  layout: { width: number; height: number; map: number[] } | null;
+}
+export interface LayoutDocument { id: string; strips: LayoutDocStrip[] }
+
+/** Decode the layout document's MessagePack (firmware LayoutDoc). Exported for tests. */
+export function decodeLayoutDocument(bytes: Uint8Array): LayoutDocument {
+  const d = msgpackDecode(bytes) as any;
+  if (!d || !Array.isArray(d.strips)) throw new Error('not a layout document');
+  const id = typeof d.id === 'bigint' ? d.id.toString(16) : Number(d.id ?? 0).toString(16);
+  return {
+    id: id.padStart(12, '0'),
+    strips: d.strips.map((s: any) => {
+      let layout: LayoutDocStrip['layout'] = null;
+      if (s.map instanceof Uint8Array && s.lw > 0 && s.lh > 0 && s.map.length === s.lw * s.lh * 2) {
+        const v = new DataView(s.map.buffer, s.map.byteOffset, s.map.byteLength);
+        const map: number[] = [];
+        for (let k = 0; k < s.lw * s.lh; k++) map.push(v.getInt16(k * 2, true));
+        layout = { width: s.lw, height: s.lh, map };
+      }
+      return { num: s.num ?? 0, width: s.w ?? 0, height: s.h ?? 0, orientation: s.ort ?? 0, network: !!s.net, layout };
+    }),
+  };
+}
+
+/**
+ * Every strip's layout in one request (feat >= 13). null when the device answered with
+ * nothing (a document too big for one transfer): read strip by strip instead.
+ */
+export async function readLayoutDocument(deviceId: string): Promise<LayoutDocument | null> {
+  const r = await readLayoutChannelResult(deviceId, LAYOUT_DOC_REQUEST, 8000);
+  if (!r.answered) throw new Error("Couldn't read the device's layouts");
+  return r.bytes && r.bytes.length ? decodeLayoutDocument(r.bytes) : null;
+}
+
 /** Read one of WLED's files from the device as text (null if absent or unreadable). */
 export async function readWledFile(deviceId: string, code: number): Promise<string | null> {
   const bytes = await readLayoutChannel(deviceId, code & 0xff, 15000);
@@ -2667,13 +2713,19 @@ export interface NetFindReport {
   found: NetFindResult[];
 }
 
-/** The size a target reports for itself, for "Copy shape from target". */
-export interface NetTargetShape {
+/** One of a target's strips, for "Copy shape from target". */
+export interface TargetStrip {
   numLeds: number;
   width: number;
   height: number;
-  kind?: string;
+  orientation: number;
+  /** The strip's custom layout (cell -> LED index, -1 = gap), or null for a plain grid. */
+  layout: { width: number; height: number; map: number[] } | null;
 }
+/** What a target says about itself: its strips, in the order its pixels are addressed. */
+export interface TargetShape { kind?: string; strips: TargetStrip[] }
+/** The target as one strip: every pixel end to end (or its one strip's grid). */
+export interface NetTargetShape { numLeds: number; width: number; height: number; kind?: string }
 
 function parseJsonSafe(text: string): any {
   try { return JSON.parse(text); } catch { return null; }
@@ -2714,22 +2766,63 @@ export async function findNetworkTargets(deviceId: string): Promise<NetFindRepor
 }
 
 /**
- * The size of a target: a ChromaBay's layout document, or a WLED's LED count and matrix.
- * null when the target didn't say (or isn't either).
+ * What a target is: a ChromaBay's layout document (every strip, custom layouts included), or a
+ * WLED's LED count, matrix and ledmap. null when the target didn't say (or isn't either).
  */
-export async function fetchNetworkTargetShape(deviceId: string, host: string): Promise<NetTargetShape | null> {
+export async function fetchNetworkTarget(deviceId: string, host: string): Promise<TargetShape | null> {
   const j = await netFindRequest(deviceId, `shape:${host.trim()}`, (j) => (j && 'shape' in j ? j : undefined), 10000);
-  return shapeFromReport(j);
+  return targetFromReport(j);
 }
 
-/** Reduce a target's report to one strip's shape. Exported for tests. */
-export function shapeFromReport(j: any): NetTargetShape | null {
-  const strips = Array.isArray(j?.shape?.strips) ? j.shape.strips.filter((s: any) => !s.net && s.num > 0) : [];
-  if (!strips.length) return null;
-  const total = strips.reduce((n: number, s: any) => n + s.num, 0);
-  // One strip: keep its grid. Several: they line up end to end, as the device streams them.
-  if (strips.length === 1 && strips[0].w > 0 && strips[0].h > 0 && strips[0].w * strips[0].h >= total) {
-    return { numLeds: total, width: strips[0].w, height: strips[0].h, kind: j.kind };
+function base64ToI16(b64: string): number[] {
+  const bin = atob(b64);
+  const out: number[] = [];
+  for (let k = 0; k + 1 < bin.length; k += 2) {
+    const v = bin.charCodeAt(k) | (bin.charCodeAt(k + 1) << 8);
+    out.push(v >= 0x8000 ? v - 0x10000 : v);
   }
-  return { numLeds: total, width: total, height: 1, kind: j.kind };
+  return out;
+}
+
+/** Read the device's answer to "shape:<host>". Exported for tests. */
+export function targetFromReport(j: any): TargetShape | null {
+  const raw = Array.isArray(j?.shape?.strips) ? j.shape.strips.filter((s: any) => s.num > 0) : [];
+  if (!raw.length) return null;
+  const strips: TargetStrip[] = raw.map((s: any) => {
+    const n = s.num;
+    const grid = s.w > 0 && s.h > 0 && s.w * s.h >= n;
+    let layout: TargetStrip['layout'] = null;
+    // ChromaBay: {"layout":{"w","h","map":<base64 i16 LE>}}
+    if (s.layout?.w > 0 && s.layout?.h > 0 && typeof s.layout.map === 'string') {
+      const map = base64ToI16(s.layout.map);
+      if (map.length === s.layout.w * s.layout.h) layout = { width: s.layout.w, height: s.layout.h, map };
+    }
+    return { numLeds: n, width: grid ? s.w : n, height: grid ? s.h : 1, orientation: s.ort ?? 0, layout };
+  });
+  // WLED: ledmap.json maps each cell (a W×H matrix, or the strip in order) to a physical LED.
+  const lm = j?.ledmap;
+  if (j?.kind === 'wled' && strips.length === 1 && Array.isArray(lm?.map) && lm.map.length > 0 && lm.map.every((v: any) => Number.isInteger(v))) {
+    const s = strips[0];
+    let w = lm.width > 0 ? lm.width : 0, h = lm.height > 0 ? lm.height : 0;
+    if (!(w * h === lm.map.length)) {
+      if (s.width * s.height === lm.map.length) { w = s.width; h = s.height; }
+      else { w = lm.map.length; h = 1; }
+    }
+    s.layout = { width: w, height: h, map: lm.map.map((v: number) => (v < 0 ? -1 : v)) };
+  }
+  return { kind: j.kind, strips };
+}
+
+/** The target as one strip, for protocols that can't split it (Art-Net and sACN universes). */
+export function shapeFromTarget(t: TargetShape | null): NetTargetShape | null {
+  if (!t || !t.strips.length) return null;
+  const total = t.strips.reduce((n, s) => n + s.numLeds, 0);
+  // One strip: keep its grid. Several: they line up end to end, as the target addresses them.
+  if (t.strips.length === 1) return { numLeds: total, width: t.strips[0].width, height: t.strips[0].height, kind: t.kind };
+  return { numLeds: total, width: total, height: 1, kind: t.kind };
+}
+
+/** Exported for tests: the report reduced to one strip. */
+export function shapeFromReport(j: any): NetTargetShape | null {
+  return shapeFromTarget(targetFromReport(j));
 }

@@ -9,6 +9,9 @@ const dev = {
   library: [{ meta: { name: 'A' } }, { meta: { name: 'B' } }] as any[],
 };
 const calls = { info: 0, config: 0, layout: 0, library: 0 };
+// Firmware feat >= 13: the layout document (every strip at once); null = too big, read per strip.
+let docReads = 0;
+let docAnswer: () => any = () => ({ id: 'aabbccddeeff', strips: dev.layouts.map((layout) => ({ num: 1, width: 1, height: 1, orientation: 0, network: false, layout })) });
 
 vi.mock('$lib/ble', async () => {
   const cache = await import('$lib/deviceCache');
@@ -17,6 +20,8 @@ vi.mock('$lib/ble', async () => {
     getLedConfiguration: vi.fn(async () => { calls.config++; return JSON.parse(JSON.stringify(dev.config)); }),
     getStripLayout: vi.fn(async (_id: string, i: number) => { calls.layout++; return dev.layouts[i]; }),
     pullDeviceLibrary: vi.fn(async () => { calls.library++; return { patterns: dev.library, complete: true }; }),
+    readLayoutDocument: vi.fn(async () => { docReads++; return docAnswer(); }),
+    LAYOUT_DOC_FEAT: 13,
   };
 });
 
@@ -103,4 +108,30 @@ test('the config returned is the caller\'s own copy', async () => {
   a.config.strips[0].numLeds = 1;
   const b = await syncCore(ID);
   expect(b.config.strips[0].numLeds).toBe(144);
+});
+
+test('firmware with the layout document reads every layout in one request', async () => {
+  dev.info = { ...dev.info, feat: 13 };
+  docReads = 0;
+  disconnect(); connect();
+  const lay = await syncLayouts(ID);
+  expect(docReads).toBe(1);
+  expect(calls.layout).toBe(0);
+  expect(lay.complete).toBe(true);
+  expect(lay.layouts).toEqual(dev.layouts);
+  dev.info = { ...dev.info, feat: 9 };
+});
+
+test('a document the device could not send, or one that disagrees with the config, falls back to strip by strip', async () => {
+  dev.info = { ...dev.info, feat: 13 };
+  for (const answer of [() => null, () => ({ id: 'x', strips: [] })]) {
+    docAnswer = answer;
+    _resetDeviceCache(); _resetDeviceSync();
+    Object.assign(calls, { info: 0, config: 0, layout: 0, library: 0 });
+    disconnect(); connect();
+    const lay = await syncLayouts(ID);
+    expect(calls.layout).toBe(2);
+    expect(lay.layouts).toEqual(dev.layouts);
+  }
+  dev.info = { ...dev.info, feat: 9 };
 });
