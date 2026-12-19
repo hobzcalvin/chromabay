@@ -1,7 +1,7 @@
 {
-  "version": "1.2.417",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.417.zip",
-  "buildDate": "2026-12-19T07:02:41Z",
-  "commitHash": "5d6e6832c5bc9f760d62ac02932e873791c889a4",
-  "commitMessage": "WiFi Devices expander: no count in the title"
+  "version": "1.2.418",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.418.zip",
+  "buildDate": "2026-12-19T07:04:09Z",
+  "commitHash": "99eb4657a4c189916c9a487e95026ff96ff226e5",
+  "commitMessage": "iOS WiFi discovery: drop found devices when the phone leaves the LAN (WiFi off, airplane mode)"
 }
