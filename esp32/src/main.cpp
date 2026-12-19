@@ -1755,12 +1755,14 @@ static void onDeviceNameWrite(const uint8_t* data, size_t len, Endpoints::Link& 
 // What the advertisement says about the device's state, so an app can see what a device is
 // playing before connecting (feat 11). Manufacturer data, company id 0xFFFF (the id set aside for
 // testing/unregistered use; the service UUID beside it is what says this is a ChromaBay), then:
-//   [u8 format = 1][u8 flags][u32 FNV-1a hash of the current pattern name, LE]
+//   [u8 format = 2][u8 flags][u8 global brightness 0-255]
+//   [u24 low 3 bytes of the FNV-1a hash of the current pattern name, LE]
 //   flags: bit0 cycling, bit1 the pattern is Live only (not in the library), bit2 nothing loaded
-// The format byte comes first so a later layout can't be misread as this one. With the 128-bit
+// (Format 1, the older firmware's, had no brightness and a full u32 hash.) The format byte comes
+// first so a later layout can't be misread as this one. With the 128-bit
 // service UUID and the flags this fills the advertisement exactly (31 bytes); the name moves to
 // the scan response. The app matches the hash against the pattern names it knows.
-static const uint8_t ADV_STATE_FORMAT = 1;
+static const uint8_t ADV_STATE_FORMAT = 2;
 static uint32_t fnv1a32(const char* s) {
     uint32_t h = 2166136261u;
     for (const uint8_t* p = (const uint8_t*)s; *p; p++) { h ^= *p; h *= 16777619u; }
@@ -1770,8 +1772,8 @@ static std::string advStatePayload() {
     const char* name = patternRenderer ? patternRenderer->getCurrentPatternName() : "";
     uint8_t flags = (cyclingActive ? 1 : 0) | (currentPatternIsLibrary() ? 0 : 2) | (*name ? 0 : 4);
     uint32_t h = fnv1a32(name);
-    uint8_t d[8] = { 0xFF, 0xFF, ADV_STATE_FORMAT, flags,
-                     (uint8_t)h, (uint8_t)(h >> 8), (uint8_t)(h >> 16), (uint8_t)(h >> 24) };
+    uint8_t d[8] = { 0xFF, 0xFF, ADV_STATE_FORMAT, flags, ledMgr.getGlobalBrightness(),
+                     (uint8_t)h, (uint8_t)(h >> 8), (uint8_t)(h >> 16) };
     return std::string((const char*)d, sizeof(d));
 }
 static std::string gAdvertisedState;

@@ -18,15 +18,27 @@ describe('advertised device state', () => {
 
   it('reads format 1 and names the pattern from known names', () => {
     const s = parseAdvertState(payload(1, 0, patternNameHash('Rainbow')));
-    expect(s).toEqual({ cycling: false, live: false, empty: false, patternHash: patternNameHash('Rainbow') });
+    expect(s).toEqual({ cycling: false, live: false, empty: false, patternHash: patternNameHash('Rainbow'), hashBits: 32, brightness: null });
     expect(describeAdvert(s, ['Fire', 'Rainbow'])).toBe('Playing Rainbow');
     expect(describeAdvert(s, ['Fire'])).toBe('Playing a pattern not in My Patterns');
     expect(describeAdvert(parseAdvertState(payload(1, 1, patternNameHash('Fire'))), ['Fire'])).toBe('Cycling · now Fire');
     expect(describeAdvert(parseAdvertState(payload(1, 4, patternNameHash(''))), ['Fire'])).toBe('Nothing playing');
   });
 
+  it('reads format 2: brightness and a 24-bit name hash', () => {
+    const v2 = (flags: number, bri: number, name: string) => {
+      const h = patternNameHash(name);
+      return { '65535': new DataView(new Uint8Array([2, flags, bri, h & 255, (h >> 8) & 255, (h >> 16) & 255]).buffer) };
+    };
+    const s = parseAdvertState(v2(0, 255, 'Rainbow'));
+    expect(s?.brightness).toBe(255);
+    expect(describeAdvert(s, ['Fire', 'Rainbow'])).toBe('Playing Rainbow · 100% brightness');
+    expect(describeAdvert(parseAdvertState(v2(1, 102, 'Fire')), ['Fire'])).toBe('Cycling · now Fire · 40% brightness');
+    expect(describeAdvert(parseAdvertState(v2(4, 0, '')), [])).toBe('Nothing playing · 0% brightness');
+  });
+
   it('ignores formats it does not know and other companies', () => {
-    expect(parseAdvertState(payload(2, 0, 1))).toBeNull();
+    expect(parseAdvertState(payload(3, 0, 1))).toBeNull();
     expect(parseAdvertState({ '76': new DataView(new Uint8Array(6).buffer) })).toBeNull();
     expect(parseAdvertState(undefined)).toBeNull();
   });

@@ -121,8 +121,9 @@ sync/online path needs, and it's small.
   - Older firmware (feat < 11) always takes on the app's state.
 - **Advertised state.** Devices advertise what they're playing, so the app can show it before
   connecting. Manufacturer data (company 0xFFFF):
-  `[format = 1][flags: bit0 cycling, bit1 live/unsaved, bit2 nothing playing][u32 LE FNV-1a
-  hash of the pattern name]`. With the 128-bit service UUID this fills the 31-byte advert, so
+  `[format = 2][flags: bit0 cycling, bit1 live/unsaved, bit2 nothing playing][u8 global
+  brightness][low 3 bytes, LE, of the FNV-1a hash of the pattern name]`. (Format 1, from older
+  firmware, has no brightness and the full u32 hash; the app reads both.) With the 128-bit service UUID this fills the 31-byte advert, so
   the device name moves to the scan response. The app shows the name when the hash matches a
   pattern it knows; a new format byte means a new layout, which older apps ignore.
 
