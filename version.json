@@ -1,7 +1,7 @@
 {
-  "version": "1.2.411",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.411.zip",
-  "buildDate": "2026-12-19T03:56:45Z",
-  "commitHash": "4aec367dba7d2509d0bd8992ee9049c40d4b9873",
-  "commitMessage": "Advertise global brightness (advert format 2)"
+  "version": "1.2.412",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.412.zip",
+  "buildDate": "2026-12-19T06:30:24Z",
+  "commitHash": "d8a70474f2e7caeae0beb12444f6afb8f0b43479",
+  "commitMessage": "Scan list: WiFi badge just says WiFi; a dark device (brightness 0) shows Off, not its pattern"
 }
