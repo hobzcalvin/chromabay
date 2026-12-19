@@ -333,7 +333,7 @@
 
         <h5 class="sub">Realtime streaming</h5>
         {#if activeMode === 'ble'}
-          <p class="hint">Art-Net, sACN and DDP arrive over WiFi, so they do nothing while this device is on Bluetooth. (Settings already chosen are kept.)</p>
+          <p class="hint">Requires WiFi.</p>
         {/if}
         <fieldset class="rt" disabled={activeMode === 'ble'}>
         {#each RT_OPTIONS as opt (opt.bit)}

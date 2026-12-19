@@ -105,13 +105,17 @@
 {#if available}
 <details class="wifi-section">
   <summary class="wifi-title">WiFi Devices ({others.length})</summary>
-  {#if usesBrowserPermission}
-    <p class="wifi-intro lna-note">
-      Chrome will ask for Local Network Access the first time you connect. Choose Allow.
-    </p>
-  {:else if usesBonjourDiscovery}
+  <!-- The app finds devices on the network itself (Bonjour) and lists those under Devices, so
+       what's left here can't be seen right now. A browser can't search the network at all, so
+       here every device you've used is listed and you try it. -->
+  {#if usesBonjourDiscovery}
     <p class="wifi-intro lna-note">
       You've connected to these WiFi devices before but they aren't discoverable on your current network.
+    </p>
+  {:else}
+    <p class="wifi-intro lna-note">
+      You've connected to these WiFi devices before. A browser can't search the network for them, so tap Connect to try one.
+      {#if usesBrowserPermission} Chrome asks for Local Network Access the first time; choose Allow.{/if}
     </p>
   {/if}
   {#if discoveryError}
