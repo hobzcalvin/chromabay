@@ -1,7 +1,7 @@
 {
-  "version": "1.2.427",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.427.zip",
-  "buildDate": "2026-12-19T21:21:55Z",
-  "commitHash": "21686b71f84c6f17c98a27a03a465fbab96bf21f",
-  "commitMessage": "ChromaScript: private goes in front of param (private param seed = 7)"
+  "version": "1.2.428",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.428.zip",
+  "buildDate": "2026-12-19T21:25:34Z",
+  "commitHash": "17c6eed7d1211e68564e0fd3de8dad731acfd514",
+  "commitMessage": "Firmware: one copy of the text fonts (-14.6 KB flash)"
 }
