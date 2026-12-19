@@ -1,7 +1,7 @@
 {
-  "version": "1.2.403",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.403.zip",
-  "buildDate": "2026-12-18T23:37:42Z",
-  "commitHash": "db46e476901800ff8e5f44449e63444f52d457b8",
-  "commitMessage": "Merge remote-tracking branch 'origin/main'"
+  "version": "1.2.404",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.404.zip",
+  "buildDate": "2026-12-19T00:24:55Z",
+  "commitHash": "279e24b1274be2f6ee53f1591da3399bea3b3364",
+  "commitMessage": "Devices: every setting in one tab set; save badge on the control; page cleanup"
 }
