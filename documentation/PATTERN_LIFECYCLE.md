@@ -172,3 +172,24 @@ form) + UI gating across the Devices and Patterns pages. Parked for now.
    (+ slide animation bonus).
 5. **Identity** — stable `id` + `author` + `updatedAt` on `SerializedPattern.meta`;
    last-writer-wins sync over BLE + cloud; rename/copy = fork.
+
+## 9. Will it fit? The pattern memory check (2026-12)
+
+A pattern's operators allocate on the device's heap (Fluid's grids, Particles' pool, Blur's
+scratch), and how much grows with the strip sizes. The editor checks before that's a crash:
+
+- **Device side.** Device info carries `"ph"`, the heap its current pattern holds: what the parse
+  took plus what the operators allocate on their first frame (`PatternRendererBase::patternHeapBytes`).
+  `heap + ph` is what a different pattern can have; `heap` alone is what's free while a new
+  pattern is built, because the old one is still there until the new one replaces it.
+- **App side** (`src/lib/patternMemory.ts`). The operators are the same C++ in the WASM engine, so
+  each node is created there, given its parameters, and rendered at each of the device's strip
+  sizes for 4 s of pattern time (Particles grows as it runs). The need is the peak of the WASM
+  heap in use (`getHeapBytesInUse`), plus 360 B per node of device bookkeeping. Checked against
+  the emulator: within 25% of what the firmware reports.
+- **The check.** It fails when `need > heap + ph − 20 KB` or the build part `> heap − 20 KB`, and
+  it's "tight" within 10% of either. The 20 KB stays free for BLE/WiFi, the incoming pattern's
+  MessagePack tree and Sentry. The editor shows a chip ("Memory on Desk: 12 KB of 160 KB"), which
+  turns into a warning when the pattern is tight or over; tapping it lists the biggest nodes. It
+  warns and doesn't block. Device info is re-read 4 s after live pushes stop, so the numbers follow
+  edits. Devices without `ph` (older firmware) or with unknown strip sizes aren't checked.

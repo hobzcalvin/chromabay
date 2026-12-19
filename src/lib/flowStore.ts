@@ -6,6 +6,7 @@ import { renderConfig, type RenderConfig } from './renderConfig';
 import { operatorInputCount, isDualInputType, nodeInputHandles } from './operatorArity';
 import { SCRIPT_TYPE, scriptSlotParameters, scriptParams, rewriteParamDefault, rewriteParamInteractive, isScriptSlot } from './script/nodeParams';
 import { screenScratch } from './ledDisplay';
+import { setOperatorParams } from './patternMemory';
 const nodeThumbToScreen = screenScratch();
 
 // Global start time for synchronized animations across all nodes
@@ -589,60 +590,20 @@ class WasmOperatorManager {
     const instanceId = this.operatorInstances.get(nodeId);
     const operatorType = this.operatorTypes.get(nodeId);
     if (instanceId === undefined || !this.wasmModule || !operatorType) return;
-    
-    try {
-      const paramCount = this.wasmModule.ccall('getOperatorParameterCount', 'number', ['string'], [operatorType]);
-      
-      for (let i = 0; i < paramCount; i++) {
-        try {
-          const paramInfoJson = this.safeGetString('getOperatorParameterInfo', ['string', 'number'], [operatorType, i]);
-          if (!paramInfoJson) continue;
-          
-          const paramInfo = JSON.parse(paramInfoJson);
-          const value = nodeParams.get(paramInfo.name);
-          
-          if (value !== undefined) {
-            switch (paramInfo.type) {
-              case 0: // FLOAT
-                this.wasmModule.ccall('setOperatorFloatParameter', null, ['number', 'number', 'number'], [instanceId, i, parseFloat(value) || 0]);
-                break;
-              case 1: // INT
-                this.wasmModule.ccall('setOperatorIntParameter', null, ['number', 'number', 'number'], [instanceId, i, parseInt(value) || 0]);
-                break;
-              case 2: // BOOL
-                this.wasmModule.ccall('setOperatorBoolParameter', null, ['number', 'number', 'number'], [instanceId, i, value ? 1 : 0]);
-                break;
-              case 3: // COLOR
-                if (typeof value === 'string' && value.startsWith('#') && value.length === 7) {
-                  const r = parseInt(value.substring(1, 3), 16) || 0;
-                  const g = parseInt(value.substring(3, 5), 16) || 0;
-                  const b = parseInt(value.substring(5, 7), 16) || 0;
-                  this.wasmModule.ccall('setOperatorColorParameter', null, ['number', 'number', 'number', 'number', 'number'], [instanceId, i, r, g, b]);
-                }
-                break;
-              case 4: // SELECT — an enum: send the integer option index, not the label.
-                this.wasmModule.ccall('setOperatorIntParameter', null, ['number', 'number', 'number'], [instanceId, i, parseInt(value as any, 10) || 0]);
-                break;
-              case 5: // STRING — free text.
-                this.wasmModule.ccall('setOperatorStringParameter', null, ['number', 'number', 'string'], [instanceId, i, String(value ?? '')]);
-                break;
-            }
-          }
 
-          // Sync parameter automation: numeric sliders (float=0, integer=1) can be modulated;
-          // the WASM applies it over the base value each frame. Push/clear so edits take effect.
-          const modCfg = (paramInfo.type === 0 || paramInfo.type === 1) ? getModulator(nodeId, paramInfo.name) : null;
-          if (modCfg) {
-            // seed decorrelates Random/Perlin per automation instance; same value the device gets.
-            this.wasmModule.ccall('setOperatorModulator', null, ['number', 'number', 'number', 'number', 'number', 'number', 'number'],
-              [instanceId, i, modCfg.shape, modCfg.min, modCfg.max, modCfg.period, modulatorSeedFor(nodeId, paramInfo.name, modCfg)]);
-          } else {
-            this.wasmModule.ccall('clearOperatorModulator', null, ['number', 'number'], [instanceId, i]);
-          }
-        } catch (paramError) {
-          console.error(`Error setting parameter ${i} for node ${nodeId}:`, paramError);
+    try {
+      setOperatorParams(this.wasmModule, instanceId, operatorType, (name) => nodeParams.get(name), (i, paramInfo) => {
+        // Sync parameter automation: numeric sliders (float=0, integer=1) can be modulated;
+        // the WASM applies it over the base value each frame. Push/clear so edits take effect.
+        const modCfg = (paramInfo.type === 0 || paramInfo.type === 1) ? getModulator(nodeId, paramInfo.name) : null;
+        if (modCfg) {
+          // seed decorrelates Random/Perlin per automation instance; same value the device gets.
+          this.wasmModule.ccall('setOperatorModulator', null, ['number', 'number', 'number', 'number', 'number', 'number', 'number'],
+            [instanceId, i, modCfg.shape, modCfg.min, modCfg.max, modCfg.period, modulatorSeedFor(nodeId, paramInfo.name, modCfg)]);
+        } else {
+          this.wasmModule.ccall('clearOperatorModulator', null, ['number', 'number'], [instanceId, i]);
         }
-      }
+      });
     } catch (error) {
       console.error(`Failed to set parameters for node ${nodeId}:`, error);
     }

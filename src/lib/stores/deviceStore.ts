@@ -10,6 +10,7 @@ export interface ConnectedDevice {
     fw_ver: string;
     hw_ver: string;
     heap?: number;
+    ph?: number;   // heap the current pattern holds (see patternMemory.ts)
     id?: string;
     name?: string;
     chip?: string;

@@ -12,6 +12,7 @@
 
 #include <FastLED.h>
 #include <emscripten/emscripten.h>
+#include <malloc.h> // mallinfo, for getHeapBytesInUse
 
 // Include the base operator system
 #include "BaseOperator.h"
@@ -34,6 +35,14 @@ static const bool g_audioDefaultSource = (Audio::g_source = Audio::SOURCE_SIMULA
 static const bool g_motionDefaultSource = (Motion::g_source = Motion::SOURCE_SIMULATED, true);
 
 extern "C" {
+    // Bytes of heap in use right now (dlmalloc's count, chunk overhead included). The app
+    // measures a pattern's memory with it: create a node's operator, run it for a frame at a
+    // device's size, and the difference is what the device will need (patternMemory.ts).
+    EMSCRIPTEN_KEEPALIVE
+    unsigned int getHeapBytesInUse() {
+        return (unsigned int)mallinfo().uordblks;
+    }
+
     // ========================================
     // OPERATOR DISCOVERY AND METADATA API
     // ========================================

@@ -135,6 +135,7 @@ export interface DeviceInfo {
   sleep?: number;           // sleep-timer minutes (0 = off)
   rgbtest?: number;         // 1 = boot RGB test on
   heap?: number;
+  ph?: number;              // heap the current pattern holds: free heap + ph is what a replacement can have (patternMemory.ts)
   wled?: number;            // 1 = WLED's cfg.json is still on the device's filesystem (feat>=8; see wledMigration.ts)
   id?: string;              // factory eFuse MAC, 12 hex: the device_id its own Sentry events carry (feat>=7)
   // Content generations (feat>=9): bumped on every change to the LED config, the custom
@@ -1613,11 +1614,35 @@ export async function syncPatternToAllDevices(only?: string[]): Promise<void> {
     await Promise.allSettled(syncPromises);
     console.log('Pattern sync completed for all devices');
     scheduleSourceSettle(serializedPattern, deviceIds);
+    scheduleHeapRefresh(deviceIds);
     
   } catch (error) {
     console.error('Error during pattern sync:', error);
     throw error;
   }
+}
+
+// ── The device's heap, once edits settle ────────────────────────────────────────────────────
+// The editor compares a pattern's memory need with what each device has (patternMemory.ts:
+// free heap + what its pattern holds). Both change with the pattern, so the info is read again
+// once pushes stop for a few seconds. Only devices that report "ph" (newer firmware): the
+// others have nothing for the check to use.
+const HEAP_REFRESH_MS = 4000;
+let heapRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+const heapRefreshIds = new Set<string>();
+
+function scheduleHeapRefresh(deviceIds: string[]): void {
+  const devices = get(connectedDeviceStore);
+  for (const id of deviceIds) if (typeof devices.get(id)?.deviceInfo?.ph === 'number') heapRefreshIds.add(id);
+  if (!heapRefreshIds.size) return;
+  if (heapRefreshTimer) clearTimeout(heapRefreshTimer);
+  heapRefreshTimer = setTimeout(async () => {
+    heapRefreshTimer = null;
+    const ids = [...heapRefreshIds];
+    heapRefreshIds.clear();
+    const connected = new Set(getConnectedDevices());
+    for (const id of ids) if (connected.has(id)) await getDeviceInfo(id).catch(() => {});
+  }, HEAP_REFRESH_MS);
 }
 
 // ── Code node source on the device, once edits settle ───────────────────────────────────────

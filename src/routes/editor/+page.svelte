@@ -22,6 +22,12 @@
   import { previewAudioSource, previewAudioError, togglePreviewMic, usesAudio } from '$lib/audioPreview';
   import { previewMotionSource, previewMotionError, togglePhoneMotion, usesMotion } from '$lib/motionPreview';
   import { modulators } from '$lib/stores/modulatorStore';
+  import { patternMemoryByDevice, watchPatternMemory } from '$lib/stores/patternMemoryStore';
+  import { formatBytes } from '$lib/patternMemory';
+  onMount(() => watchPatternMemory());
+  // The device with the least to spare leads; the others are in the breakdown.
+  const memRows = $derived([...$patternMemoryByDevice].sort((a, b) => b.check.need / Math.max(1, b.check.available) - a.check.need / Math.max(1, a.check.available)));
+  let showMem = $state(false);
   // Hidden for now: import PatternSerializationPanel from '$lib/components/PatternSerializationPanel.svelte';
 
   // Initialize patterns on mount
@@ -536,6 +542,31 @@
       {#if $previewMotionError}<span class="audio-err" style:top="72px">{$previewMotionError}</span>{/if}
     {/if}
 
+    {#if memRows.length}
+      {@const top = memRows[0]}
+      <button class="mem-chip" class:tight={top.check.state === 'tight'} class:over={top.check.state === 'over'}
+        title="Memory this pattern needs on the device, out of what the device has for a pattern"
+        onclick={() => (showMem = !showMem)}>
+        {top.check.state === 'over' ? '⚠️ Too big for' : top.check.state === 'tight' ? '⚠️ Nearly full:' : 'Memory on'} {top.name}:
+        {formatBytes(top.check.need)} of {formatBytes(Math.max(0, top.check.available))}{memRows.length > 1 ? ` (+${memRows.length - 1})` : ''}
+      </button>
+      {#if showMem}
+        <div class="mem-pop">
+          {#each memRows as row (row.deviceId)}
+            <div class="mem-dev" class:over={row.check.state === 'over'}>
+              <b>{row.name}</b>: {formatBytes(row.check.need)} of {formatBytes(Math.max(0, row.check.available))}
+              {#if row.check.state === 'over'}<div class="mem-note">It may not run there: it can fail to load, or the device can run out of memory and restart. Try fewer or smaller nodes.</div>{/if}
+            </div>
+            <ul>
+              {#each [...row.nodes].sort((a, b) => b.total - a.total).slice(0, 6) as n}
+                <li><span>{getNodeDefinition(n.t)?.name ?? n.t}</span><span>{formatBytes(n.total)}</span></li>
+              {/each}
+            </ul>
+          {/each}
+        </div>
+      {/if}
+    {/if}
+
     <PatternActions
       bind:showAddNodeDropdown
       bind:addNodeDropdownRef
@@ -652,6 +683,21 @@
     cursor: pointer;
   }
   .interact-btn:hover { background: rgba(0, 0, 0, 0.5); }
+  .mem-chip {
+    display: inline-block; margin: 0.25rem auto 0; padding: 2px 10px; border-radius: 999px;
+    font-size: 0.75rem; color: #cbd5e1; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.15); cursor: pointer;
+  }
+  .mem-chip.tight { color: #fde68a; border-color: #f59e0b; }
+  .mem-chip.over { color: #fecaca; border-color: #ef4444; background: rgba(239,68,68,0.15); }
+  .mem-pop {
+    position: absolute; left: 50%; transform: translateX(-50%); top: 100%; z-index: 30; min-width: 260px; text-align: left;
+    background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 10px 12px; font-size: 0.8rem; color: #e2e8f0;
+    box-shadow: 0 10px 25px rgba(0,0,0,0.35);
+  }
+  .mem-dev.over b { color: #fca5a5; }
+  .mem-note { color: #fca5a5; font-size: 0.75rem; margin-top: 2px; }
+  .mem-pop ul { list-style: none; margin: 4px 0 8px; padding: 0; }
+  .mem-pop li { display: flex; justify-content: space-between; gap: 12px; color: #94a3b8; }
   .audio-btn { left: auto; right: 0; }
   .audio-btn.live { border-color: #22d3ee; box-shadow: 0 0 0 1px #22d3ee inset; }
   .audio-err { position: absolute; right: 0; top: 46px; font-size: 0.75rem; color: #fca5a5; }
