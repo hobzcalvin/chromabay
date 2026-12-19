@@ -30,8 +30,11 @@ The app does all the work; the board only runs the result.
    type, with suggestions for misspelled names.
 2. The bytecode (a few hundred bytes, base64) is stored in the node's `code` parameter, like any
    other parameter, so saving, sharing, the library, cloud sync and BLE/WiFi pushes work
-   unchanged. The source is kept in `src` for the app; **it is stripped before a pattern goes to
-   a board** (`stripAppOnlyParams`).
+   unchanged. The source is kept in `src` for the app; **live pushes strip it**
+   (`stripAppOnlyParams`). A pattern **saved to a board's library** carries it as the node-level
+   `s`, which the firmware ignores but stores with the pattern, so pulling the library back
+   restores an editable program (`withScriptSourceForLibrary` / `restoreScriptSource`). If that
+   would pass the board's 16 KB pattern limit, the source is left out.
 3. **The board runs it** in a tiny register VM (`native/ScriptVM.h`, header-only C++11), the same
    code the editor preview runs as WASM. The bytecode is verified when it loads (every opcode,
    register, jump and array index checked) and every section has an instruction budget, so a

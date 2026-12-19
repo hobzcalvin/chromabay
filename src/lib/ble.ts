@@ -1,5 +1,5 @@
 import { migrateLegacyPattern } from './legacyOperators';
-import { stripAppOnlyParams } from './script/nodeParams';
+import { stripAppOnlyParams, withScriptSourceForLibrary } from './script/nodeParams';
 import { BleClient, numbersToDataView, dataViewToNumbers, dataViewToText, textToDataView } from '@capacitor-community/bluetooth-le';
 import { Capacitor } from '@capacitor/core';
 // @ts-ignore - MessagePack types issue
@@ -1646,15 +1646,22 @@ export async function setCycleOnDevice(
  * Push a single named pattern to ONE device. The device upserts it into its library
  * by name (meta.name) and shows it. ("Here's your pattern now.")
  */
+/** The largest pattern the firmware reassembles (esp32/src/main.cpp, pattern sync totalLen). */
+const DEVICE_PATTERN_MAX_BYTES = 16384;
+
 export async function sendSinglePatternToDevice(deviceId: string, pattern: any): Promise<void> {
   // Strip app/cloud-sync metadata (id/updatedAt/deleted) — the device wire is name+output only.
   // lib:true → this is a deliberate "sync": the device adds it to its cycled library without
   // showing it (what's playing stays playing).
   const name: string = pattern?.meta?.name ?? '';
   // Retired node types are converted here: the firmware doesn't know them (legacyOperators.ts).
-  const clean = { ...stripAppOnlyParams(migrateLegacyPattern(pattern)), meta: { name, output: pattern?.meta?.output ?? 1 }, lib: true };
+  // A Code node's source goes with it (node-level `s`, ignored by the firmware) so the program
+  // can be edited again after pulling it back, unless that would pass the device's 16 KB limit.
+  const migrated = migrateLegacyPattern(pattern);
+  const meta = { name, output: pattern?.meta?.output ?? 1 };
+  let msgpackData = msgpackEncode({ ...withScriptSourceForLibrary(migrated), meta, lib: true }) as Uint8Array;
+  if (msgpackData.byteLength > DEVICE_PATTERN_MAX_BYTES) msgpackData = msgpackEncode({ ...stripAppOnlyParams(migrated), meta, lib: true }) as Uint8Array;
   invalidateDeviceCache(deviceId, 'lib');
-  const msgpackData = msgpackEncode(clean) as Uint8Array;
   bleEvent('pattern push (library)', { ble_id: deviceId, name, bytes: msgpackData.byteLength }, { log: false });
 
   // Wait for the device to say it stored the pattern before returning, so a caller pushing a

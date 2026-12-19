@@ -39,7 +39,7 @@
     return baked;
   })();
   const fromDevice = !appliedSrc && !!nodeMap()?.get('code');
-  let src = $state(appliedSrc || (fromDevice ? '// This program came from a device, which keeps only the compiled code.\n// Write a new one (or pick an example) to replace it.\n' : STARTER));
+  let src = $state(appliedSrc || (fromDevice ? '// This program came from a device without its source (saved before devices kept it, or too big).\n// Write a new one (or pick an example) to replace it.\n' : STARTER));
   let result: CompileResult = $derived(compileScript(src));
   // The program the preview runs: the latest one that compiled.
   let good = $state<CompileResult | null>(null);

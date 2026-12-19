@@ -92,6 +92,31 @@ export function scriptNodeValues(src: string = STARTER, previousSrc = '', curren
 }
 
 /**
+ * The pattern for a device's LIBRARY (a deliberate save, not a live push): each Code node's
+ * source rides along as the node-level `s`, which the firmware ignores (so it never parses it
+ * into RAM) but keeps, byte for byte, with the saved pattern. Pulling the library back then
+ * restores the program (restoreScriptSource), not just its bytecode.
+ */
+export function withScriptSourceForLibrary<P extends { nodes?: any[] }>(pattern: P): P {
+  const stripped = stripAppOnlyParams(pattern);
+  if (stripped === pattern) return pattern;
+  return {
+    ...stripped,
+    nodes: stripped.nodes!.map((n, i) => {
+      const src = pattern.nodes![i]?.p?.src;
+      return n?.t === SCRIPT_TYPE && typeof src === 'string' && src ? { ...n, s: src } : n;
+    }),
+  };
+}
+
+/** A node read back from a device: a Code node's source in `s` goes back into its params. */
+export function restoreScriptSource<N extends { t?: string; s?: unknown; p?: Record<string, any> }>(node: N): N {
+  if (node?.t !== SCRIPT_TYPE || typeof node.s !== 'string' || node.p?.src) return node;
+  const { s, ...rest } = node as any;
+  return { ...rest, p: { ...(node.p ?? {}), src: s } };
+}
+
+/**
  * The pattern as the device gets it: a Code node's source text stays in the app (the device
  * runs the compiled `code`), which keeps BLE pushes and the device's flash small.
  */

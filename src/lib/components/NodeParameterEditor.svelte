@@ -510,7 +510,7 @@
       <div class="script-panel">
         <button type="button" class="code-btn" onclick={openCodeEditor}>✎ Edit code</button>
         {#if !scriptSrc && $nodeParameters.get(node.id)?.get('code')}
-          <p class="script-note">This program came from a device, which keeps only the compiled code. Edit to replace it.</p>
+          <p class="script-note">This program came from a device without its source (saved before devices kept it, or too big). Edit to replace it.</p>
         {:else if scriptInfo?.stats}
           <p class="script-note">{scriptInfo.stats.bytes} bytes · {scriptInfo.stats.instructions.pixel} ops per pixel</p>
         {/if}

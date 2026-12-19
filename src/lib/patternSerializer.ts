@@ -21,7 +21,7 @@ import { interactiveParameters, setParameterInteractive } from './stores/interac
 import { modulators, setModulator, modulatorSeedFor } from './stores/modulatorStore';
 import { get } from 'svelte/store';
 import { isDualInputType } from './operatorArity';
-import { SCRIPT_TYPE, scriptParams } from './script/nodeParams';
+import { SCRIPT_TYPE, scriptParams, restoreScriptSource } from './script/nodeParams';
 
 /**
  * Compact representation of a node in the serialized pattern
@@ -49,6 +49,9 @@ export interface SerializedNode {
   /** Automated parameters - paramName -> { s:shape, lo:min, hi:max, pr:period(sec), sd:seed,
    *  iv?: interactive fields (subset of ['shape','min','max','period']; legacy: 1 === ['period']) } */
   m?: Record<string, { s: number; lo: number; hi: number; pr: number; sd?: number; iv?: number | string[] }>;
+
+  /** Code node only, in a device's library: its source (the firmware ignores it; see nodeParams). */
+  s?: string;
 }
 
 /**
@@ -849,7 +852,8 @@ export function deserializePattern(
   const indexToNode = new Map<number, Node>();
 
   // Step 2: Create nodes based on serialized data
-  serializedPattern.nodes.forEach((sNode, index) => {
+  serializedPattern.nodes.forEach((rawNode, index) => {
+    const sNode = restoreScriptSource(rawNode); // a Code node's source as saved on a device
     const nodeDefinition = getNodeDefinition(sNode.t);
     if (!nodeDefinition) {
       console.warn(`Unknown node type during deserialization: ${sNode.t}`);

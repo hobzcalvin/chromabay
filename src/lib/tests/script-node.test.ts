@@ -120,3 +120,17 @@ test('private goes in front of param', () => {
   // `private` stays an ordinary name elsewhere
   expect(compileScript('let private = 0.5\npixel { return x * private }').ok).toBe(true);
 });
+
+test('a device library keeps the source beside the bytecode, outside the params', async () => {
+  const { withScriptSourceForLibrary, restoreScriptSource } = await import('../script/nodeParams');
+  const v = scriptNodeValues();
+  const pat = { nodes: [{ t: 'plasma', o: 0, p: { speed: 1 } }, { t: 'script', o: 1, p: { ...v } }], meta: { output: 1 } };
+  const lib = withScriptSourceForLibrary(pat) as any;
+  expect(lib.nodes[1].p).not.toHaveProperty('src');   // never parsed into the device's RAM
+  expect(lib.nodes[1].s).toBe(v.src);
+  expect(lib.nodes[0]).toBe(pat.nodes[0]);
+  const back = restoreScriptSource(lib.nodes[1]);
+  expect(back.p.src).toBe(v.src);
+  expect(back).not.toHaveProperty('s');
+  expect(back.p.code).toBe(v.code);
+});
