@@ -35,6 +35,7 @@
 #include "device_settings.h" // NVS-backed comm mode / WiFi creds / sleep timer / rgb-test
 #include "diag_log.h"
 #include "endpoints.h"      // one endpoint table, carried by BLE or Wi-Fi alike
+#include "esp_sntp.h"       // SNTP (UTC) when on WiFi
 #include <time.h>           // wall-clock: time()/localtime for the on/off schedule
 #include <sys/time.h>       // settimeofday() — feed the system clock from app sync / NTP
 
@@ -4497,7 +4498,14 @@ namespace WifiLink {
         // Start SNTP so the device learns the time on its own (no app needed) — this
         // is what lets a WiFi-only device run the on/off schedule after a power loss.
         // UTC (offset 0); we apply the timezone offset ourselves for the schedule.
-        configTime(0, 0, "pool.ntp.org", "time.nist.gov", "time.google.com");
+        // configTime() minus its setTimeZone(): the clock stays UTC, and skipping the TZ string
+        // parse (tzset → siscanf) keeps newlib's scanf engine out of the firmware.
+        if (sntp_enabled()) sntp_stop();
+        sntp_setoperatingmode(SNTP_OPMODE_POLL);
+        sntp_setservername(0, (char*)"pool.ntp.org");
+        sntp_setservername(1, (char*)"time.nist.gov");
+        sntp_setservername(2, (char*)"time.google.com");
+        sntp_init();
         startServer();
     }
 
