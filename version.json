@@ -1,7 +1,7 @@
 {
-  "version": "1.2.420",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.420.zip",
-  "buildDate": "2026-12-19T19:18:15Z",
-  "commitHash": "4990e52ff2cffcb968e7910c1b34587244e8660b",
-  "commitMessage": "Streaming: show whole frames (DDP PUSH, ArtSync, sACN sync); design for network strips + Play together"
+  "version": "1.2.421",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.421.zip",
+  "buildDate": "2026-12-19T19:54:42Z",
+  "commitHash": "91320f0434aa1c2027100b39e9dee1dd7136b79c",
+  "commitMessage": "Code node: ChromaScript, a pattern language compiled in the app and run on the ESP32"
 }
