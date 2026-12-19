@@ -1,7 +1,7 @@
 {
-  "version": "1.2.426",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.426.zip",
-  "buildDate": "2026-12-19T21:06:45Z",
-  "commitHash": "0ac63271b592d875d680954f01def10f3fba4423",
-  "commitMessage": "App: Add Networked strips, Find, and Play together settings"
+  "version": "1.2.427",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.427.zip",
+  "buildDate": "2026-12-19T21:21:55Z",
+  "commitHash": "21686b71f84c6f17c98a27a03a465fbab96bf21f",
+  "commitMessage": "ChromaScript: private goes in front of param (private param seed = 7)"
 }
