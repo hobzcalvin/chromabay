@@ -104,7 +104,7 @@
 
 {#if available}
 <details class="wifi-section">
-  <summary class="wifi-title">WiFi Devices ({others.length})</summary>
+  <summary class="wifi-title">WiFi Devices</summary>
   <!-- The app finds devices on the network itself (Bonjour) and lists those under Devices, so
        what's left here can't be seen right now. A browser can't search the network at all, so
        here every device you've used is listed and you try it. -->
