@@ -1,7 +1,7 @@
 {
-  "version": "1.2.404",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.404.zip",
-  "buildDate": "2026-12-19T00:24:55Z",
-  "commitHash": "279e24b1274be2f6ee53f1591da3399bea3b3364",
-  "commitMessage": "Devices: every setting in one tab set; save badge on the control; page cleanup"
+  "version": "1.2.405",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.405.zip",
+  "buildDate": "2026-12-19T00:29:01Z",
+  "commitHash": "88cb6d7a582e106462a5f371d19e209dfe35c08e",
+  "commitMessage": "Devices: firmware moves into Hardware; Upgrade firmware button; Settings disclosure"
 }
