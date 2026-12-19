@@ -22,7 +22,7 @@ function isWeb(): boolean {
   return Capacitor.getPlatform() === 'web';
 }
 
-// BLE-only GATT state. This is deliberately NOT the app's connected-device list: Wi-Fi
+// BLE-only GATT state. This is deliberately NOT the app's connected-device list: WiFi
 // devices have no GATT server, but are still ordinary connected devices at the protocol layer.
 const bleConnections = new Map<string, any>();
 
@@ -688,12 +688,12 @@ export async function connectToDevice(device: any): Promise<void> {
 }
 
 export async function disconnectFromDevice(deviceId: string): Promise<void> {
-  // A Wi-Fi device is disconnected by closing its socket; everything after that (store
+  // A WiFi device is disconnected by closing its socket; everything after that (store
   // cleanup, stopping timers) is the same work, so it shares the tail of this function.
   if (isWifiId(deviceId)) {
     noReconnect.add(deviceId);
     try { await getTransport(deviceId).disconnect(); }
-    catch (error) { console.warn('Wi-Fi disconnect failed; treating as already disconnected:', error); }
+    catch (error) { console.warn('WiFi disconnect failed; treating as already disconnected:', error); }
     unregisterTransport(deviceId);
     handleDeviceDisconnected(deviceId, true);
     console.log(`Disconnected from ${hostFromWifiId(deviceId)}`);
@@ -731,7 +731,7 @@ export async function disconnectFromDevice(deviceId: string): Promise<void> {
  * old version. Drop the link now, as an UNEXPECTED drop rather than a user disconnect, so the
  * normal auto-reconnect brings the device back and the page re-reads it (new version and all).
  *
- * Wi-Fi links have no auto-reconnect of their own; the caller reconnects those.
+ * WiFi links have no auto-reconnect of their own; the caller reconnects those.
  */
 export async function dropLinkForReboot(deviceId: string): Promise<void> {
   if (!get(connectedDeviceStore).has(deviceId)) return; // already gone
@@ -898,7 +898,7 @@ function bleTransportFor(deviceId: string): Transport {
   return t;
 }
 
-// Any deviceId that is not a registered Wi-Fi device resolves to Bluetooth.
+// Any deviceId that is not a registered WiFi device resolves to Bluetooth.
 setBleTransportFactory(bleTransportFor);
 
 // --- Characteristic primitives (transport-agnostic) -------------------------------------
@@ -980,7 +980,7 @@ export function getConnectedDeviceCount(): number {
   return get(connectedDeviceStore).size;
 }
 
-/** Start the link-independent session work after either BLE or Wi-Fi joins deviceStore. */
+/** Start the link-independent session work after either BLE or WiFi joins deviceStore. */
 export async function initializeConnectedDevice(deviceId: string): Promise<void> {
   startTimestampSync(deviceId);
   // Who takes on whose pattern and cycle: see deviceSession.ts.
@@ -1239,7 +1239,7 @@ export async function stopOTAStatusNotifications(deviceId: string): Promise<void
  */
 export function firmwareCacheKey(version: string, firmwareUrl: string): string {
   // The URL contains /<version>/<chip>/<filename>; retaining it makes every chip and
-  // Wi-Fi/no-Wi-Fi variant distinct while remaining deterministic across launches.
+  // WiFi/no-WiFi variant distinct while remaining deterministic across launches.
   return `${version}:${firmwareUrl}`;
 }
 
@@ -1424,7 +1424,7 @@ async function streamFirmwareOverBle(
       ackWaiter = () => done(resolve);
     });
 
-    // The device ACKs each chunk by notifying OTA_DATA. Over Wi-Fi that is the same
+    // The device ACKs each chunk by notifying OTA_DATA. Over WiFi that is the same
     // characteristic on the same channel, so the window works there unchanged.
     await startBinaryNotifications(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_OTA_DATA, () => onAck());
     otaDataNotificationsStartedForAck = true;
@@ -1442,7 +1442,7 @@ async function streamFirmwareOverBle(
     // update transferred all 1.4 MB and then died at the finalize, unable to allocate the
     // 16 KB signature-verification task (OTA_ERR_TASK_CREATE). Firmware now reserves that
     // task up front, but keeping the window small is the other half — it leaves the device
-    // room to render, receive and write while the transfer runs. 24 KiB is three of Wi-Fi's
+    // room to render, receive and write while the transfer runs. 24 KiB is three of WiFi's
     // 8 KiB writes, still ~3x fewer round-trips than stop-and-wait; BLE (500 B) stays at eight.
     // 8 KiB. Measured on a classic ESP32 ballasted to ~64 KB free: 4 KiB writes three deep
     // failed every time and two deep succeeded every time, because the socket buffer has to
@@ -2162,7 +2162,7 @@ export async function uploadStripLayout(
 
   // Chunk it: each frame is [u16 totalLen][u16 offset][bytes]. Writes are serialized via
   // bleSerial, so the device reassembles in order. Lifts the single-write size limit.
-  // The transport owns its safe write size: BLE stays at the proven 180 B body, while Wi-Fi
+  // The transport owns its safe write size: BLE stays at the proven 180 B body, while WiFi
   // uses an 8188 B body and turns a maximum layout from ~90 WebSocket messages into two.
   const CHUNK = getTransport(deviceId).maxWriteLen - 4;
   await serializeDeviceBulk(deviceId, async () => {

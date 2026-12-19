@@ -508,7 +508,7 @@
 
 <main>
   <div class="header">
-    <h1>Pattern Editor</h1>
+    <h1 class="page-title">Pattern Editor</h1>
 
     <button class="interact-btn" title="Interact with this pattern" aria-label="Interact" onclick={() => goto(`${base}/interact`)}>🖐️</button>
     {#if patternUsesAudio}
@@ -529,8 +529,8 @@
     {/if}
 
     <PatternActions
-      bind:showAddNodeDropdown 
-      bind:addNodeDropdownRef 
+      bind:showAddNodeDropdown
+      bind:addNodeDropdownRef
       {handleAddNode}
     />
   </div>
@@ -616,19 +616,14 @@
     box-sizing: border-box;
   }
   
+  /* Centered title (.page-title, as on every tab), 🖐️ in the top-left corner and the
+     audio/motion preview toggles in the top-right. */
   .header {
     text-align: center;
     color: white;
     flex-shrink: 0;
     margin-bottom: 1rem;
     position: relative;
-  }
-  
-  .header h1 {
-    margin: 0;
-    font-size: 2.5rem;
-    font-weight: 700;
-    text-shadow: 0 2px 4px rgba(0,0,0,0.3);
   }
 
   /* Jump to the Interact page for the current pattern (mirrors the 🖐️ on Patterns). */
@@ -660,19 +655,6 @@
     box-sizing: border-box;
   }
   
-  /* Mobile responsive adjustments */
-  @media (max-width: 768px) {
-    .header h1 {
-      font-size: 2rem;
-    }
-  }
-  
-  @media (max-width: 480px) {
-    .header h1 {
-      font-size: 1.75rem;
-    }
-  }
-
   /* Connection grabbers — 50% larger (16 → 24px) so they're easier to hit on touch. */
   :global(.svelte-flow__handle-bottom) {
     width: 24px !important;

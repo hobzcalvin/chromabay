@@ -110,7 +110,7 @@
 </script>
 
 <main>
-  <h1>Settings</h1>
+  <h1 class="page-title">Settings</h1>
 
   <h2 class="section">Account</h2>
 
@@ -241,7 +241,6 @@
 </main>
 
 <style>
-  h1 { margin: 0 0 0.5rem; font-size: 1.6rem; }
   .sub { margin: 0 0 1rem; font-size: 1.1rem; }
   .muted { color: rgba(255,255,255,0.8); font-size: 0.9rem; line-height: 1.4; margin: 0 0 1rem; }
   .card { background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 1rem; max-width: 420px; }
@@ -269,7 +268,7 @@
   .err { color: #fca5a5; }
   .btn-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   a.btn { text-decoration: none; font-size: 0.85rem; }
-  .section { margin: 1.75rem 0 0.75rem; font-size: 1.25rem; }
+  .section { margin: 1.5rem 0 0.75rem; font-size: 1.2rem; }
   .card.video { padding: 0; overflow: hidden; }
   .video iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; }
   .video-link { position: relative; display: block; aspect-ratio: 16 / 9; background: #000; }

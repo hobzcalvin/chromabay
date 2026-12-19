@@ -24,9 +24,9 @@
   let preparing = $state(false);
   // Cache key of the image resolved for a WLED board (set once the registry is reachable).
   let targetKey = $state<string | null>(null);
-  // The cache holds every chip and both Wi-Fi variants (the startup prefetch fills it), so pick
+  // The cache holds every chip and both WiFi variants (the startup prefetch fills it), so pick
   // the classic-ESP32 image explicitly: the one just resolved, or offline the newest cached
-  // classic-ESP32 no-Wi-Fi build (paths are …/<version>/<chip>/firmware-nowifi.bin).
+  // classic-ESP32 no-WiFi build (paths are …/<version>/<chip>/firmware-nowifi.bin).
   let target = $derived(
     cached.find((c) => c.key === targetKey) ??
       cached.find((c) => c.key.endsWith('/esp32/firmware-nowifi.bin')) ??
@@ -43,7 +43,7 @@
   }
 
   // Fetch the ChromaBay firmware and stash it locally so the conversion works once we're
-  // joined to the WLED device's Wi-Fi (which has no internet). Needs internet, so we do it
+  // joined to the WLED device's WiFi (which has no internet). Needs internet, so we do it
   // the moment this section opens. WLED boards are classic ESP32 with ≥1.4MB app slots, so
   // the no-WiFi build always fits; once it's ChromaBay it can upgrade to the WiFi build OTA.
   async function prepare() {
@@ -92,7 +92,7 @@
       message += keptNote;
     } catch (e: any) {
       result = 'error';
-      message = `Couldn't reach the device. Make sure you're joined to its "${WLED_AP_SSID}" Wi-Fi. (${e?.message ?? e})`;
+      message = `Couldn't reach the device. Make sure you're joined to its "${WLED_AP_SSID}" WiFi. (${e?.message ?? e})`;
     } finally {
       busy = false;
     }
@@ -112,16 +112,16 @@
         <!-- Automated path (native app only) -->
         <div class="path">
           <h5>Let the app do it</h5>
-          <p class="lead">Flash ChromaBay onto a WLED board over its Wi-Fi — no cable.</p>
+          <p class="lead">Flash ChromaBay onto a WLED board over its WiFi — no cable.</p>
           <ol>
-            <li>In <strong>Settings → Wi-Fi</strong>, join the WLED device's network
+            <li>In <strong>Settings → WiFi</strong>, join the WLED device's network
               <code>{WLED_AP_SSID}</code> (password <code>{WLED_AP_PASS}</code>), then come back here.</li>
             <li>Tap <strong>Convert</strong>. The device reboots into ChromaBay when it's done.</li>
           </ol>
           {#if preparing}
             <p class="cached">Getting firmware ready…</p>
           {:else if !ready}
-            <p class="warn">Couldn't get the firmware — connect to the internet and reopen this section (it's needed before you join the WLED Wi-Fi).</p>
+            <p class="warn">Couldn't get the firmware — connect to the internet and reopen this section (it's needed before you join the WLED WiFi).</p>
           {:else}
             <p class="cached">✓ Firmware ready.</p>
           {/if}

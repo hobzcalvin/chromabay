@@ -435,9 +435,9 @@
 
 <main class="patterns-page" onclick={handleDocumentClick}>
   <div class="header">
-    <h1>Patterns</h1>
-    <p class="subtitle">Tap to select • 🖐️ interact • ✏️ edit • 🔗 share • 🗑️ delete</p>
-    <p class="subtitle">Import patterns from the “New From Devices” and “Online” sections below.</p>
+    <h1 class="page-title">Patterns</h1>
+    <p class="page-subtitle">Tap to select • 🖐️ interact • ✏️ edit • 🔗 share • 🗑️ delete</p>
+    <p class="page-subtitle">Import patterns from the “New From Devices” and “Online” sections below.</p>
   </div>
 
   <!-- Cycle control: always shown. When ON, each connected device plays its own stored
@@ -691,18 +691,6 @@
     margin-bottom: 2rem;
     position: relative;
   }
-  .header h1 {
-    margin: 0 0 0.5rem 0;
-    font-size: 2rem;
-    font-weight: 700;
-    color: white;
-  }
-  
-  .subtitle {
-    margin: 0;
-    color: rgba(255, 255, 255, 0.8);
-    font-size: 0.9rem;
-  }
   
   .patterns-grid {
     display: flex;
@@ -719,7 +707,7 @@
   /* Sections: My Patterns / New From Devices / Per Device / Online */
   .pattern-section { margin: 0 0 1.5rem; }
   .section-title {
-    margin: 0 0 0.6rem; font-size: 1.1rem; font-weight: 700; color: #fff;
+    margin: 0 0 0.6rem; font-size: 1.2rem; font-weight: 700; color: #fff;
   }
   .section-summary { cursor: pointer; user-select: none; }
   .section-empty { color: rgba(255, 255, 255, 0.7); font-size: 0.9rem; margin: 0 0 0.75rem; }

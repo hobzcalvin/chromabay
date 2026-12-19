@@ -1,4 +1,4 @@
-// Wi-Fi carriage for the ChromaBay characteristic protocol.
+// WiFi carriage for the ChromaBay characteristic protocol.
 //
 // This file knows about WebSockets and nothing else. It does not know what a pattern is, what
 // OTA means, or what any characteristic does — it moves bytes for the same read/write/notify
@@ -13,7 +13,7 @@
 //
 // Browser reality: raw TCP is impossible in a browser but WebSocket is native. In the iOS app
 // (WKWebView) ws:// to a LAN device works with an ATS exception; local dev (http) works too.
-// The deployed https site cannot (mixed content), so Wi-Fi control is native + dev only.
+// The deployed https site cannot (mixed content), so WiFi control is native + dev only.
 import { OP, channelForUuid, wifiIdFor, type Transport } from './transport';
 
 export const WIFI_PORT = 8080;
@@ -71,7 +71,7 @@ export class WifiTransport implements Transport {
         if (done) return;
         done = true;
         try { ws.close(); } catch { /* already gone */ }
-        reject(new Error('Wi-Fi connect timed out'));
+        reject(new Error('WiFi connect timed out'));
       }, timeoutMs);
       ws.onopen = () => { if (done) return; done = true; clearTimeout(t); this.connected = true; resolve(); };
       ws.onerror = () => { if (!done) { done = true; clearTimeout(t); reject(new Error(`Could not reach ${url}`)); } };
@@ -81,7 +81,7 @@ export class WifiTransport implements Transport {
         // Fail every waiter rather than leaving callers hanging until their own timeout.
         const waiters = [...this.pendingReads.values()].flat();
         this.pendingReads.clear();
-        for (const w of waiters) w.fail(new Error('Wi-Fi link closed'));
+        for (const w of waiters) w.fail(new Error('WiFi link closed'));
         this.onClose?.();
       };
       ws.onmessage = (e) => this.onMessage(new Uint8Array(e.data as ArrayBuffer));
@@ -118,7 +118,7 @@ export class WifiTransport implements Transport {
   }
 
   private sendRaw(m: Uint8Array) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) throw new Error('Wi-Fi device not connected');
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) throw new Error('WiFi device not connected');
     this.ws.send(m);
   }
 
@@ -129,7 +129,7 @@ export class WifiTransport implements Transport {
       const timer = setTimeout(() => {
         const i = q.indexOf(waiter);
         if (i >= 0) q.splice(i, 1);
-        reject(new Error(`Wi-Fi read of ${characteristic} timed out`));
+        reject(new Error(`WiFi read of ${characteristic} timed out`));
       }, timeoutMs);
       const waiter = {
         ok: (v: DataView) => { clearTimeout(timer); resolve(v); },

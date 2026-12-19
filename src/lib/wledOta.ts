@@ -1,4 +1,4 @@
-// Convert a WLED device to ChromaBay over its own Wi-Fi access point.
+// Convert a WLED device to ChromaBay over its own WiFi access point.
 //
 // WLED exposes POST /update (multipart/form-data, file field "update"). Sending
 // `skipValidation=1` bypasses WLED's firmware-metadata gate, so a ChromaBay image can be
@@ -13,7 +13,7 @@
 // prefetch the image while online, then convert while joined to WLED-AP (no internet).
 //
 // Constraints:
-//  - The phone must already be joined to the device's Wi-Fi AP. iOS can't auto-join an
+//  - The phone must already be joined to the device's WiFi AP. iOS can't auto-join an
 //    arbitrary network without the Hotspot-Configuration entitlement, so the user joins
 //    "WLED-AP" (password wled1234) in Settings first; the UI hand-holds this.
 //  - WLED sends no CORS headers and reboots on success, so the POST response is usually

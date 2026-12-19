@@ -40,7 +40,7 @@ what happened, including the ring's colors over time for LED checks.
 | `brightness` | Brightness changes mid-pattern scale the ring: 255 → 64 → 8 → 0 (black, then no more frames) |
 | `playlist` | Two library pushes (both acknowledged on PATTERN_SYNC), a TIMESTAMP_SYNC and a 2 s PLAYLIST_SYNC: the ring goes A, B, A, B with each switch within 150 ms of the synced clock's boundary |
 | `library-dump` | Three patterns stored over PATTERN_SYNC come back byte for byte from LIBRARY_DUMP at MTU 517, reassembled as `pullDeviceLibrary` does, ending with the done sentinel |
-| `stream` | The device switches to Wi-Fi over COMM_CONFIG, reboots and joins esp32sim's virtual AP. An Art-Net frame and then a DDP frame at a pixel offset reach the dithered strip as raw values × global brightness (128), the boot pattern plays before the stream and is back 2 s (`rtto`) after it stops, and no unopened socket is polled. **Bug 1, streaming half** |
+| `stream` | The device switches to WiFi over COMM_CONFIG, reboots and joins esp32sim's virtual AP. An Art-Net frame and then a DDP frame at a pixel offset reach the dithered strip as raw values × global brightness (128), the boot pattern plays before the stream and is back 2 s (`rtto`) after it stops, and no unopened socket is polled. **Bug 1, streaming half** |
 | `diagnostics` | DIAGNOSTICS (problem reports, `documentation/PROBLEM_REPORTS.md`) returns the device's state and its recent events in order (`boot ok`, `ble connect`, `bri rx 80`, `bri set 80`, `pat rx`, `pat show …`), with the same `id` as device info (feat ≥ 7) |
 | `blink-calibration` | Blink Pins drives the LED pin by GPIO for 10 s (≥ 9 edges, no RMT frames meanwhile) and restores the pattern. Calibration mode 2 holds every LED at the requested level, mode 1 shows the all-on frame and the bit-plane frames (LED *i* lit iff bit *b* of *i*), and STOP restores the pattern |
 | `ota-unsigned` | A full BLE OTA of the S3 emu image the way the app streams it: MTU 517, 500-byte writes without response, at most 8 unacknowledged, each next one released by the device's ack notification; `END_OTA_UNSIGNED`. The device reports `OTA_UNSIGNED_ACCEPTED`, `OTA_SUCCESS_REBOOTING`, boots app1 (it was on app0), finds it PENDING VERIFICATION and marks it valid |
@@ -200,8 +200,8 @@ These came out of the first session in the emulator. Each was traced to the firm
 
 ## Limits and future work
 
-- **Wi-Fi.** The device joins esp32sim's virtual AP and receives injected UDP (`stream`), but
-  there is still no inbound TCP, so the WebSocket control transport (and OTA over Wi-Fi) can't
+- **WiFi.** The device joins esp32sim's virtual AP and receives injected UDP (`stream`), but
+  there is still no inbound TCP, so the WebSocket control transport (and OTA over WiFi) can't
   be driven, and sACN is untested (it arrives by multicast; the injection is unicast).
 - **MTU.** Tests that don't raise it run at the default 23, like a central that never
   negotiates; the app's own transfers (`ota-*`, `library-dump`, `stream`) exchange 517.

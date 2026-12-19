@@ -10,7 +10,7 @@
 // UserDefaults would not be).
 
 export interface CachedFirmware {
-  /** Unique image identity (version + chip + Wi-Fi variant). */
+  /** Unique image identity (version + chip + WiFi variant). */
   key: string;
   version: string;
   date: string;
@@ -22,7 +22,7 @@ export interface CachedFirmware {
 const DB_NAME = 'chromabay-firmware';
 const STORE = 'images';
 const DB_VERSION = 2;
-// Two variants (Wi-Fi/no-Wi-Fi) for each of our three chip families, plus a little
+// Two variants (WiFi/no-WiFi) for each of our three chip families, plus a little
 // headroom for the previous release. This intentionally trades ~8–12 MB for the ability
 // to update any supported device after the phone goes offline.
 const MAX_CACHED = 12;
@@ -36,7 +36,7 @@ function openDb(): Promise<IDBDatabase> {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
-      // v1 keyed only by version, so esp32/esp32s3/esp32c3 and Wi-Fi/no-Wi-Fi images
+      // v1 keyed only by version, so esp32/esp32s3/esp32c3 and WiFi/no-WiFi images
       // overwrote one another. Recreate it with a true per-image key. Old entries are
       // deliberately discarded and immediately replenished by the app-start prefetch.
       if (db.objectStoreNames.contains(STORE)) db.deleteObjectStore(STORE);

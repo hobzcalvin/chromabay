@@ -793,6 +793,14 @@ export interface DeserializeOptions {
   applyModulators?: boolean;
 }
 
+// Node ids must be unique across EVERY deserialize, not just within one pattern: the live
+// editor and all the patterns-list thumbnails share the WASM operator instances and the
+// modulators store, both keyed by node id. With ids built only from type + Date.now() + index,
+// two patterns loaded in the same millisecond (the list renders many previews at once) got the
+// same id for a same-type node in the same slot, so one pattern ran with the other's operator
+// state and automation — and the editor autosaved that blend under the new pattern's name.
+let deserializeSeq = 0;
+
 export function deserializePattern(
   serializedPattern: SerializedPattern,
   options: DeserializeOptions = {}
@@ -849,7 +857,7 @@ export function deserializePattern(
       return;
     }
     
-    const nodeId = `deserialized_${sNode.t}_${Date.now()}_${index}`;
+    const nodeId = `deserialized_${sNode.t}_${Date.now()}_${index}_${++deserializeSeq}`;
     
     // Position node by output-buffer lane (x) and dependency level (y). X is the lane
     // for the node's output buffer and must stay exact. If that lane+row is already
@@ -1001,7 +1009,7 @@ export function deserializePattern(
   // in the editor as the display target.
   const outputDef = getNodeDefinition('output');
   if (outputDef) {
-    const outputNodeId = `deserialized_output_${Date.now()}`;
+    const outputNodeId = `deserialized_output_${Date.now()}_${++deserializeSeq}`;
     const maxLevel = (dependencyLevels.size ? Math.max(...Array.from(dependencyLevels.values())) : 0) + 1;
     // -1 = "nothing wired to output"; place it in lane 0 and leave it unconnected.
     const finalOutputBuffer = serializedPattern.meta?.output !== undefined ? serializedPattern.meta.output : 0;

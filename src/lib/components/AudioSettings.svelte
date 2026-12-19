@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { saveStart, saveDone, saveFail, type SaveToken } from '$lib/saveIndicator';
   // The device's microphone. Everything applies as you change it (no Save): sliders and
   // buttons send small patches to AUDIO_CONFIG, and the device saves them to flash once you
   // stop. The live meter polls the device so you can tune by ear. Names are plain-language;
@@ -70,7 +71,8 @@
   let sending = false;
   let lastSent = 0;
   let noteTimer: ReturnType<typeof setTimeout> | undefined;
-  function send(patch: AudioSettingsPatch) {
+  let saveTok: SaveToken = 0;
+  function send(patch: AudioSettingsPatch) { saveTok = saveStart();
     pending = { ...pending, ...patch };
     void pump();
   }
@@ -83,9 +85,9 @@
     pending = {};
     try {
       await writeAudioSettings(deviceId, p);
-      note = 'Saved'; noteErr = false;
+      if (!Object.keys(pending).length) saveDone(saveTok);
     } catch (e: any) {
-      note = 'Couldn’t reach the device: ' + (e?.message ?? e); noteErr = true;
+      saveFail(saveTok, 'Couldn’t reach the device: ' + (e?.message ?? e));
     }
     clearTimeout(noteTimer);
     noteTimer = setTimeout(() => { if (!noteErr) note = ''; }, 1500);

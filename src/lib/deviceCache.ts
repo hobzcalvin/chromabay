@@ -6,7 +6,7 @@
 // BLE that's many KB and several seconds, and it all used to compete at connect.
 //
 // Keyed by the device's own id (eFuse MAC, "id" in device info) plus its firmware version: a
-// BLE deviceId is per-browser and a Wi-Fi id is per-address, and a new firmware may describe
+// BLE deviceId is per-browser and a WiFi id is per-address, and a new firmware may describe
 // the same content differently.
 //
 // No BLE imports here: ble.ts calls invalidate() whenever the app itself writes config,

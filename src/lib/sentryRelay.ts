@@ -12,7 +12,7 @@
  * the amount of code below, and never has to learn what an envelope is.
  *
  * Both links carry the identical frames: over BLE they are GATT notifications and writes on
- * three characteristics; over Wi-Fi they are WebSocket messages on channels 12 (relay) and 13
+ * three characteristics; over WiFi they are WebSocket messages on channels 12 (relay) and 13
  * (DSN). Everything below is keyed by an opaque RelayLink, so the protocol is written once.
  *
  * Wire protocol (sentry-micro `core/sentry_relay.h`), little-endian:
@@ -97,11 +97,11 @@ interface PendingRequest {
  *
  * There is deliberately no transport in this file any more. It used to carry a `bleLink` and
  * a hand-written `wifiLink` because the firmware mirrored a subset of characteristics by hand;
- * now that Wi-Fi carries every characteristic, the relay is just three characteristic
+ * now that WiFi carries every characteristic, the relay is just three characteristic
  * operations against a device id and works over whichever link that device is on.
  */
 interface RelayLink {
-  /** Identity for the maps below: the device id, BLE or Wi-Fi. */
+  /** Identity for the maps below: the device id, BLE or WiFi. */
   key: string;
   /** Subscribe to device → app frames. Rejects on firmware without the relay. */
   subscribe(onFrame: (dv: DataView) => void): Promise<void>;
@@ -439,8 +439,8 @@ export function watchSentryRelay(): void {
         }
       });
     }
-    // Every device is in this store now — BLE and Wi-Fi alike — so a single prune is correct.
-    // It used to be split, with a "don't prune Wi-Fi keys here" guard, because Wi-Fi devices
+    // Every device is in this store now — BLE and WiFi alike — so a single prune is correct.
+    // It used to be split, with a "don't prune WiFi keys here" guard, because WiFi devices
     // lived in a store of their own.
     for (const key of [...started]) if (!devices.has(key)) stopSentryRelay(key);
   });

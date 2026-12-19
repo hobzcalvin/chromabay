@@ -2,8 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- Allow cleartext HTTP to a device's own Wi-Fi AP (WLED-AP gateway 4.3.2.1) so the
-	     app can convert a WLED device over Wi-Fi. Scoped to that IP + local networking;
+	<!-- Allow cleartext HTTP to a device's own WiFi AP (WLED-AP gateway 4.3.2.1) so the
+	     app can convert a WLED device over WiFi. Scoped to that IP + local networking;
 	     NOT NSAllowsArbitraryLoads. -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
@@ -24,7 +24,7 @@
 	     (WebSocket control to <name>.local / private IPs) and to resolve/browse them via
 	     Bonjour. Info.plist is native, so adding these needs a new build — not a live update. -->
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>ChromaBay finds and controls your LED devices on your local Wi-Fi network.</string>
+	<string>ChromaBay finds and controls your LED devices on your local WiFi network.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_chromabay._tcp</string>

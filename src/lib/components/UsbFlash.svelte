@@ -73,9 +73,9 @@
           <p class="hint">The install dialog offers an <strong>Erase device</strong> option — it's a full-chip
             wipe before flashing.</p>
           <p class="hint"><strong>Leave it off</strong> to update ChromaBay and keep everything: your stored
-            patterns, LED-strip config, Wi-Fi credentials, device name, and settings all survive.</p>
+            patterns, LED-strip config, WiFi credentials, device name, and settings all survive.</p>
           <p class="hint"><strong>Turn it on</strong> for a clean slate — wipes all of that, so the board comes
-            up factory-fresh (Bluetooth, no Wi-Fi, no patterns). Use it when <em>converting from WLED or other
+            up factory-fresh (Bluetooth, no WiFi, no patterns). Use it when <em>converting from WLED or other
             firmware</em> (their old data would be stale under ChromaBay's layout), or to reset a misbehaving
             device.</p>
         </details>

@@ -1,9 +1,9 @@
 // The protocol is singular — this test is what keeps it that way.
 //
-// Bluetooth and Wi-Fi carry the same characteristics. That property used to be maintained by
-// hand (a firmware enum of Wi-Fi channels, mirrored against the BLE characteristics), and it
+// Bluetooth and WiFi carry the same characteristics. That property used to be maintained by
+// hand (a firmware enum of WiFi channels, mirrored against the BLE characteristics), and it
 // drifted: 22 characteristics against 11 channels, so OTA, layouts, calibration, the button
-// and the crash relay silently did not exist over Wi-Fi.
+// and the crash relay silently did not exist over WiFi.
 //
 // Now the firmware's ENDPOINTS table is the single source of truth and channels are derived
 // from UUIDs. These tests check that mechanically, so adding a characteristic to one side and
@@ -50,7 +50,7 @@ function appCharacteristics(): Map<string, string> {
   return out;
 }
 
-describe('BLE/Wi-Fi protocol parity', () => {
+describe('BLE/WiFi protocol parity', () => {
   it('every characteristic the app uses is an endpoint in the firmware', () => {
     const fw = new Set(firmwareEndpoints().values());
     const missing = [...appCharacteristics()]
@@ -77,14 +77,14 @@ describe('BLE/Wi-Fi protocol parity', () => {
     }
   });
 
-  it('rejects a UUID that could not be carried over Wi-Fi', () => {
-    expect(() => channelForUuid('0000180f-0000-1000-8000-00805f9b34fb')).toThrow(/no Wi-Fi channel/);
+  it('rejects a UUID that could not be carried over WiFi', () => {
+    expect(() => channelForUuid('0000180f-0000-1000-8000-00805f9b34fb')).toThrow(/no WiFi channel/);
   });
 
   it('no operation reaches Bluetooth directly above the transport layer', () => {
     // The bug this catches: a high-level operation that calls BleClient/Web Bluetooth itself
     // instead of the shared primitives. It works perfectly over BLE and throws
-    // "Device not connected" over Wi-Fi — which is exactly how getLedConfiguration,
+    // "Device not connected" over WiFi — which is exactly how getLedConfiguration,
     // sendBrightnessToDevice, getStripLayout and pullDeviceLibrary were found to be broken.
     const src = read('src/lib/ble.ts');
     const marker = '// --- Characteristic primitives (transport-agnostic) ---';
@@ -96,12 +96,12 @@ describe('BLE/Wi-Fi protocol parity', () => {
       if (line.trim().startsWith('//') || line.trim().startsWith('*')) return;
       if (/\bBleClient\.|isWeb\(\)/.test(line)) offenders.push(`${i}: ${line.trim()}`);
     });
-    expect(offenders, 'these bypass the transport and will fail over Wi-Fi').toEqual([]);
+    expect(offenders, 'these bypass the transport and will fail over WiFi').toEqual([]);
   });
 
   it('all-device live actions enumerate the shared device store, not BLE GATT state', () => {
-    // A Wi-Fi connection is registered in deviceStore but intentionally has no BLE/GATT
-    // entry. Using the private BLE map here made a pattern-card tap silently skip Wi-Fi while
+    // A WiFi connection is registered in deviceStore but intentionally has no BLE/GATT
+    // entry. Using the private BLE map here made a pattern-card tap silently skip WiFi while
     // the explicit per-device "Sync" button worked.
     const src = read('src/lib/ble.ts');
     const listFn = src.slice(
@@ -118,7 +118,7 @@ describe('BLE/Wi-Fi protocol parity', () => {
     expect(liveSyncFn).not.toContain('bleConnections');
   });
 
-  it('Wi-Fi connection initialization and layout commit acknowledgements stay symmetric', () => {
+  it('WiFi connection initialization and layout commit acknowledgements stay symmetric', () => {
     const wifiStore = read('src/lib/stores/wifiDeviceStore.ts');
     const app = read('src/lib/ble.ts');
     const firmware = read('esp32/src/main.cpp');

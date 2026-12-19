@@ -63,6 +63,9 @@
   import DeviceSettingsPanel from '$lib/components/DeviceSettingsPanel.svelte';
   import { firmwareChannel, setFirmwareChannel, firmwareRegistryUrl, firmwareVersionChannel, fetchChannels, MAIN_CHANNEL, type Channel } from '$lib/channel';
   import WifiDevices from '$lib/components/WifiDevices.svelte';
+  import WledImportPanel from '$lib/components/WledImportPanel.svelte';
+  import { saveStart, saveDone, saveFail, showProblem } from '$lib/saveIndicator';
+  import { checkForAppUpdate } from '$lib/appUpdate';
   import { connectWifi, wifiDevices, wifiStatus } from '$lib/stores/wifiDeviceStore';
   import { isWifiId, hostFromWifiId, wifiIdFor } from '$lib/transport';
 
@@ -72,7 +75,10 @@
   let devices: any[] = $state([]);
   // What each found device advertises it's playing (firmware feat >= 11; advertState.ts).
   let adverts: Record<string, AdvertState | null> = $state({});
-  let statusMessage = $state('');
+  // A failure worth telling the user about (connect/scan errors); shown under the scan status.
+  let notice = $state('');
+  // Why Bluetooth can't scan, when it can't: no permission, or no Bluetooth here at all.
+  let blePermissionDenied = $state(false);
   // Names an advertised pattern hash can be matched against: My Patterns, and every device
   // library the app has seen.
   const knownPatternNames = $derived(new Set([
@@ -83,7 +89,6 @@
     const ev = $lastButtonEvent;
     if (!ev) return;
     const name = untrack(() => $connectedDevices.get(ev.deviceId)?.name) ?? 'Device';
-    statusMessage = ev.event === 'cycle' ? `${name}: button turned cycling on/off` : `${name} → next pattern`;
   });
   // deviceId -> last advertisement time (ms). Discovered devices are pruned from `devices`
   // once they've gone quiet for STALE_DEVICE_MS, so a powered-off/out-of-range device stops
@@ -129,8 +134,8 @@
   // the boot itself, then the reconnect backoff. Keep its card (showing "restarting…") meanwhile.
   const REBOOT_GRACE_MS = 45000;
   const shownList = $derived(Object.values(shown));
-  // Wi-Fi devices the app can see right now (Bonjour, iOS): listed under Found next to Bluetooth
-  // ones. The Wi-Fi section below keeps only remembered hosts that aren't visible.
+  // WiFi devices the app can see right now (Bonjour, iOS): listed under Found next to Bluetooth
+  // ones. The WiFi section below keeps only remembered hosts that aren't visible.
   const nearbyWifi = $derived($wifiDevices.filter((d) => d.discovered && !$connectedDevices.has(wifiIdFor(d.host))));
 
   function removeShown(id: string) {
@@ -208,6 +213,15 @@
     }
   }
 
+  // Tapping the version: check for (and offer) an app update now, and say what happened.
+  let updateChecking = $state(false);
+  let updateMsg = $state('');
+  async function checkUpdateNow() {
+    updateChecking = true; updateMsg = '';
+    try { updateMsg = (await checkForAppUpdate({ manual: true })) ?? ''; }
+    finally { updateChecking = false; }
+  }
+
   // Build information
   const buildInfo = {
     version: import.meta.env.VITE_VERSION || 'dev',
@@ -241,10 +255,11 @@
       await initBle();
       bleSupported = true;
       bleEnabled = await isBleEnabled();
-      statusMessage = bleEnabled ? 'Bluetooth is ready!' : 'Bluetooth is not enabled';
     } catch (error: any) {
       console.error('BLE initialization failed:', error);
-      statusMessage = 'BLE not supported on this platform';
+      // iOS: "BLE permission denied"; Android: "Permission denied." Anything else means this
+      // phone/browser has no Bluetooth we can use.
+      blePermissionDenied = /permission|denied|unauthori[sz]ed/i.test(String(error?.message ?? error));
     }
 
     // Native: react to the system Bluetooth toggle, and always scan (no button).
@@ -252,10 +267,8 @@
       startBleStateNotifications((enabled) => {
         bleEnabled = enabled;
         if (enabled) {
-          statusMessage = 'Bluetooth is ready!';
           handleStartScan();
         } else {
-          statusMessage = 'Bluetooth is off';
           scanning = false;
           devices = [];
           stopScan().catch(() => {});
@@ -326,7 +339,6 @@
 
         liveBrightness[fakeDeviceId] = fakeSettings.ledConfig.globalBrightness;
         
-        statusMessage = 'Fake test device created for debugging';
         console.log('Fake device created:', fakeDeviceId, fakeSettings);
       }, 2000);
     }
@@ -378,23 +390,28 @@
     try {
       await enableBle();
       bleEnabled = await isBleEnabled();
-      statusMessage = 'Bluetooth enabled successfully!';
     } catch (error: any) {
-      statusMessage = 'Failed to enable Bluetooth';
+      notice = 'Failed to enable Bluetooth';
       console.error('Enable BLE error:', error);
     }
   }
 
+  // The system settings page for this app (where its Bluetooth permission lives). iOS can't
+  // open the system Bluetooth switch itself; Android can.
+  async function openBleAppSettings() {
+    const { BleClient } = await import('@capacitor-community/bluetooth-le');
+    await BleClient.openAppSettings().catch((e) => console.warn('openAppSettings failed', e));
+  }
+  const isAndroid = Capacitor.getPlatform() === 'android';
+
   function handleStartScan() {
     if (!bleEnabled) {
-      statusMessage = 'Please enable Bluetooth first';
       return;
     }
 
     scanning = true;
     devices = [];
     lastSeen = {};
-    statusMessage = isWeb ? 'Opening device picker...' : 'Scanning for devices...';
 
     startScan((result) => {
       // Refresh the "last seen" time on every advertisement so pruneStaleDevices() keeps
@@ -412,9 +429,8 @@
 
       // Handle auto-connection for web
       if (isWeb && result.autoConnected) {
-        statusMessage = `Connected to ${result.device.name}!`;
       } else if (isWeb && result.connectError) {
-        statusMessage = `Device selected but connection failed: ${result.connectError.message}`;
+        notice = `Device selected but connection failed: ${result.connectError.message}`;
       }
     }).then(() => {
       // Web: the picker has closed. Native: requestLEScan resolves once the scan
@@ -423,11 +439,10 @@
     }).catch((error: any) => {
       scanning = false;
       if (error.name === 'NotFoundError') {
-        statusMessage = 'No device selected or no devices found';
       } else if (error.name === 'SecurityError') {
-        statusMessage = 'Bluetooth access denied. Make sure you clicked the button directly and your site is on HTTPS (or localhost).';
+        notice = 'Bluetooth access denied. Make sure you clicked the button directly and your site is on HTTPS (or localhost).';
       } else {
-        statusMessage = 'Failed to start scanning';
+        notice = 'Failed to start scanning';
       }
       console.error('Scan error:', error);
     });
@@ -437,10 +452,9 @@
     try {
       await stopScan();
       scanning = false;
-      statusMessage = `Scan stopped. Found ${devices.length} devices.`;
     } catch (error: any) {
       scanning = false;
-      statusMessage = 'Error stopping scan';
+      notice = 'Error stopping scan';
       console.error('Stop scan error:', error);
     }
   }
@@ -483,7 +497,6 @@
     if (!getRemembered().has(id)) return;            // not one of ours
     autoConnecting.add(id);
     try {
-      statusMessage = `Reconnecting to ${device.name || id}…`;
       await connectToDevice(device);
       rememberDevice(id);
     } catch (e) {
@@ -499,14 +512,12 @@
     getDeviceSettings(device.deviceId).phase = 'connecting';
     shown[device.deviceId] = device;
     try {
-      statusMessage = `Connecting to ${device.name}...`;
       await connectToDevice(device);
       rememberDevice(device.deviceId);
-      statusMessage = `Connected to ${device.name}!`;
       // Data loading happens in initConnectedDevice, triggered by reconcileShown once the
       // device lands in the connectedDevices store — same path web auto-connect uses.
     } catch (error: any) {
-      statusMessage = `Failed to connect to ${device.name}`;
+      notice = `Failed to connect to ${device.name}`;
       console.error('Connect error:', error);
       if (!get(connectedDevices).has(device.deviceId)) removeShown(device.deviceId); // failed → drop card
     }
@@ -546,7 +557,7 @@
     const { migrateFromWledIfNeeded } = await import('$lib/wledMigration');
     const wled = await migrateFromWledIfNeeded(deviceId, settings.deviceInfo);
     if (wled) {
-      statusMessage = `Kept your WLED settings: ${wled.summary}.${wled.warnings.length ? ' ' + wled.warnings.join(' ') : ''}`;
+      notice = `Kept your WLED settings: ${wled.summary}.${wled.warnings.length ? ' ' + wled.warnings.join(' ') : ''}`;
       try { await loadCore(deviceId, true); } catch (e) { console.error('reload after WLED import failed', e); }
     }
 
@@ -584,11 +595,22 @@
       if (wasOta) await stopOTAStatusNotifications(deviceId);
       await disconnectFromDevice(deviceId);
       forgetDevice(deviceId);
-      statusMessage = `Disconnected from ${name}`;
     } catch (error: any) {
-      statusMessage = 'Failed to disconnect';
+      notice = 'Failed to disconnect';
       console.error('Disconnect error:', error);
     }
+  }
+
+  // "Upgrade firmware" beside Disconnect: shown when the registry has a different build for this
+  // device (the same test the Firmware section uses). It opens Settings at that section.
+  const firmwareUpgradable = (settings: any) =>
+    !!settings.latestFirmware && !settings.otaInProgress && !settings.otaSuccess &&
+    settings.deviceInfo?.fw_ver !== settings.latestFirmware.version;
+  let fwJump: Record<string, number> = $state({});
+  async function openFirmware(deviceId: string) {
+    const settings = getDeviceSettings(deviceId);
+    if (!settings.showSettings) await toggleSettings(deviceId);
+    fwJump[deviceId] = (fwJump[deviceId] ?? 0) + 1;
   }
 
   async function toggleSettings(deviceId: string) {
@@ -606,7 +628,7 @@
   let renameValue: Record<string, string> = $state({});
   let buttonPinValue: Record<string, string> = $state({});
   // A WLED import (LedConfiguration → Import from WLED) also carries the device's name and
-  // button pin; put them in the form fields so the one Save Configuration writes them too.
+  // button pin; put them in the form fields, and the import's full write sends them too.
   function applyWledExtras(deviceId: string, r: { name?: string; buttonPin?: number }) {
     if (r.name) renameValue[deviceId] = r.name.slice(0, 31);
     if (r.buttonPin !== undefined && r.buttonPin >= 0 && r.buttonPin <= 48) buttonPinValue[deviceId] = String(r.buttonPin);
@@ -616,12 +638,12 @@
   // itself now — it steps through its own stored library. The app no longer pushes a
   // pattern back in response, so devices keep their independent local selection.)
 
-  // Single "Save Configuration" action. Name, button pin, and LED config are three
-  // separate BLE writes, but the user sets them all in one place — so one button pushes
-  // whatever's in the form. Everything is validated up front so we never half-apply a
-  // bad value, then the writes go out in sequence. Throws on a bad value or a failed write;
-  // the caller (LedConfiguration's Save bar) shows Saving… / Saved ✓ / the error.
-  async function saveConfiguration(deviceId: string) {
+  // Write the device's name, button pin and LED config: three separate writes. There's no
+  // Save button: LedConfiguration sends the LED config as you edit it (`only = 'led'`), the
+  // name and button pin go out when you leave their boxes (applyIdentity), and a WLED import
+  // sends all three. Everything is validated up front so we never half-apply a bad value.
+  // Throws on a bad value or a failed write; the caller shows the result.
+  async function saveConfiguration(deviceId: string, only?: 'led' | 'identity') {
     const settings = getDeviceSettings(deviceId);
 
     // --- Validate ---
@@ -631,7 +653,7 @@
       throw new Error('Button pin must be 0–48 (or blank for none).');
     }
     const name = (renameValue[deviceId] ?? settings.deviceInfo?.name ?? '').trim();
-    if (settings.ledConfig) {
+    if (settings.ledConfig && only !== 'identity') {
       for (const strip of settings.ledConfig.strips) {
         if (!strip.numLeds || strip.numLeds < 1) {
           throw new Error('Each strip needs a LED count before saving.');
@@ -646,8 +668,8 @@
     // --- Apply ---
     // (Not ledConfigLoading: that swaps the whole form for "Loading..." mid-save.)
     try {
-      // Name (skip if blank — never clear the device's name).
-      if (name) {
+      // Name (skip if blank — never clear the device's name — or unchanged).
+      if (only !== 'led' && name && name !== settings.deviceInfo?.name) {
         await setDeviceName(deviceId, name);
         if (settings.deviceInfo) settings.deviceInfo.name = name;
         connectedDevices.update(devices => {
@@ -657,9 +679,11 @@
           return next;
         });
       }
-      await setButtonPin(deviceId, pin);
-      settings.buttonPin = pin;
-      if (settings.ledConfig) {
+      if (only !== 'led' && pin !== (settings.buttonPin ?? null)) {
+        await setButtonPin(deviceId, pin);
+        settings.buttonPin = pin;
+      }
+      if (settings.ledConfig && only !== 'identity') {
         console.log(`[devices] 💾 saveConfiguration → ${deviceId}: ${settings.ledConfig.strips.length} strip(s)`, JSON.parse(JSON.stringify(settings.ledConfig)));
         await setLedConfiguration(deviceId, settings.ledConfig);
         recordDeviceConfig(deviceId, name || undefined, settings.ledConfig.strips);
@@ -669,6 +693,18 @@
       throw error;
     }
   }
+  // Name / button pin: applied when you leave the box (or press Return), not per keystroke —
+  // a rename re-advertises the device under the new name.
+  async function applyIdentity(deviceId: string) {
+    const tok = saveStart();
+    try {
+      await saveConfiguration(deviceId, 'identity');
+      saveDone(tok);
+    } catch (e: any) {
+      saveFail(tok, e?.message ?? String(e));
+    }
+  }
+
   // Device info + LED config, through deviceSync: read once per connection, and on firmware
   // that reports content generations the config isn't re-read at all when it hasn't changed.
   // `force` re-reads both (after a WLED import rewrote them).
@@ -757,7 +793,7 @@
     if (isWifiId(deviceId)) void reconnectWifiAfterReboot(deviceId, name);
   }
 
-  // BLE devices auto-reconnect (ble.ts scheduleReconnect); Wi-Fi ones don't, so retry here.
+  // BLE devices auto-reconnect (ble.ts scheduleReconnect); WiFi ones don't, so retry here.
   async function reconnectWifiAfterReboot(deviceId: string, name: string) {
     const host = hostFromWifiId(deviceId);
     const deadline = Date.now() + REBOOT_GRACE_MS;
@@ -796,11 +832,10 @@
           if (status.isComplete && !status.isError) settings.otaSuccess = true;
         }
       );
-      statusMessage = 'Firmware installed — device restarting…';
       manualFw[deviceId] = {};
       await afterOtaInstalled(deviceId);
     } catch (error: any) {
-      statusMessage = 'Manual firmware update failed';
+      showProblem(`Firmware update failed: ${error?.message ?? error}`);
       console.error('Manual OTA update error:', error);
       settings.otaInProgress = false;
       settings.otaSuccess = false;
@@ -845,7 +880,7 @@
   function handleBrightnessInput(deviceId: string, value: number) {
     batteryDim[deviceId] = null;
     const settings = getDeviceSettings(deviceId);
-    // Keep ledConfig in sync so a later "Save Configuration" persists the same value.
+    // Keep ledConfig in sync so the next LED config write carries the same value.
     if (settings.ledConfig) settings.ledConfig.globalBrightness = value;
     liveBrightness[deviceId] = value; // reactive, drives slider + readout in place
     sendBrightnessThrottled(deviceId, value);
@@ -925,10 +960,9 @@
         settings.latestFirmware.version,
         settings.latestFirmware.date
       );
-      statusMessage = 'Firmware installed — device restarting…';
       await afterOtaInstalled(deviceId);
     } catch (error: any) {
-      statusMessage = 'OTA update failed';
+      showProblem(`Firmware update failed: ${error?.message ?? error}`);
       console.error('OTA update error:', error);
       settings.otaInProgress = false;
       settings.otaSuccess = false;
@@ -977,11 +1011,13 @@
 
 {#snippet firmwareSection(device: any, settings: any)}
   {@const mf = manualFw[device.deviceId] ?? {}}
-  <!-- Connection (BLE/WiFi), sleep timer, startup-test toggle (firmware feat>=2) -->
-  <DeviceSettingsPanel deviceId={device.deviceId} deviceInfo={settings.deviceInfo} />
-  <!-- Firmware Update -->
-  <div class="settings-section">
-    <h4>Firmware Update</h4>
+  <div class="fw-section">
+    {#if settings.deviceInfo}
+      <div class="info-grid">
+        <div><strong>Installed:</strong> {settings.deviceInfo.fw_ver}</div>
+        {#if settings.deviceInfo.board === 'cb-ctrl-a'}<div><strong>Board:</strong> ChromaBay controller</div>{/if}
+      </div>
+    {/if}
     {#if fwChannels.length > 1 || $firmwareChannel}
       <label class="fw-channel">
         <span>Build</span>
@@ -1005,12 +1041,12 @@
     {:else}
       {#if settings.latestFirmware && settings.deviceInfo?.fw_ver === settings.latestFirmware.version}
         <p>Firmware is up to date - Current: {settings.deviceInfo.fw_ver}
-          {#if settings.firmwareChoice?.recommended?.wifi === false}<span class="fw-variant">(no-Wi-Fi build)</span>{/if}
+          {#if settings.firmwareChoice?.recommended?.wifi === false}<span class="fw-variant">(no-WiFi build)</span>{/if}
         </p>
       {:else if settings.latestFirmware}
         <div class="update-available">
           <p>Latest firmware: <strong>{settings.latestFirmware.version}</strong>
-            {#if settings.latestFirmware.wifi !== undefined}<span class="fw-variant">{settings.latestFirmware.wifi ? 'Wi-Fi build' : 'no-Wi-Fi build'}</span>{/if}
+            {#if settings.latestFirmware.wifi !== undefined}<span class="fw-variant">{settings.latestFirmware.wifi ? 'WiFi build' : 'no-WiFi build'}</span>{/if}
             (current: {settings.deviceInfo?.fw_ver || 'unknown'})</p>
           <div class="update-actions">
             <button class="btn success" onclick={() => handlePerformOTAUpdate(device.deviceId)}>
@@ -1022,9 +1058,9 @@
         <p>No firmware available in the registry yet.</p>
       {/if}
       {#if settings.firmwareChoice?.wifi && !settings.firmwareChoice.wifiFits}
-        <p class="fw-note">📶 A Wi-Fi build is available but is larger than this device's current
+        <p class="fw-note">📶 A WiFi build is available but is larger than this device's current
           partition, so it can't be installed over the air. Flash it via USB (repartitions the
-          device) to enable Wi-Fi / streaming.</p>
+          device) to enable WiFi / streaming.</p>
       {/if}
 
       <!-- Manual "install from a file" — a specific ChromaBay build, or another firmware
@@ -1063,12 +1099,81 @@
           </button>
         {/if}
       </details>
+    {/if}
+  </div>
+{/snippet}
 
-      <!-- USB flashing + raw image downloads, kept here with the other firmware actions.
-           USB flashing needs no BLE connection (it's for blank/other boards) so it also
-           lives in the "Install on a device" section below; on the app this shows the
-           download links + a "use desktop" note (Web Serial is desktop-Chromium only). -->
-      <UsbFlash />
+<!-- A connected device: name, live brightness, and (Settings ▸) every setting in tabs. -->
+{#snippet deviceCard(device: any, settings: any)}
+  <div class="device-card connected">
+    <div class="device-header">
+      <h3 class="device-name">{device.name}</h3>
+      {#if settings.ledConfig}
+        <div class="brightness-bar">
+          <span class="bri-label">Brightness</span>
+          <input type="range" min="0" max="255"
+            value={liveBrightness[device.deviceId] ?? settings.ledConfig.globalBrightness}
+            oninput={(e) => handleBrightnessInput(device.deviceId, parseInt(e.currentTarget.value))} />
+          <span class="bri-value">{liveBrightness[device.deviceId] ?? settings.ledConfig.globalBrightness}</span>
+        </div>
+        {#if batteryDim[device.deviceId]}
+          {@const dim = batteryDim[device.deviceId]!}
+          <div class="bat-dim">
+            <span>🔋 Battery low{dim.pct >= 0 ? ` (${dim.pct}%)` : ''}: dimmed from {dim.from} to make it last longer.</span>
+            <button class="btn secondary small" onclick={() => handleBrightnessInput(device.deviceId, dim.from)}>Back to {dim.from}</button>
+          </div>
+        {/if}
+      {/if}
+      <div class="device-actions">
+        <button class="btn danger small" onclick={() => handleDisconnect(device.deviceId)} disabled={settings.otaInProgress}>
+          Disconnect
+        </button>
+        {#if firmwareUpgradable(settings)}
+          <button class="btn success small" onclick={() => openFirmware(device.deviceId)}>Upgrade firmware</button>
+        {/if}
+      </div>
+    </div>
+
+    <button class="settings-toggle" aria-expanded={!!settings.showSettings} onclick={() => toggleSettings(device.deviceId)}>
+      <span class="tri" class:open={settings.showSettings} aria-hidden="true">▶</span> Settings
+    </button>
+    {#if settings.showSettings}
+      {#snippet leds()}
+        <LedConfigurationComponent
+          {settings}
+          deviceId={device.deviceId}
+          idPrefix={isWeb ? 'web' : ''}
+          onAddStrip={addLedStrip}
+          onRemoveStrip={removeLedStrip}
+          onSaveConfig={saveConfiguration}
+        />
+      {/snippet}
+      {#snippet nameField()}
+        <label class="stack">
+          <span>Name</span>
+          <input type="text" maxlength="31" placeholder="Device name"
+            value={renameValue[device.deviceId] ?? settings.deviceInfo?.name ?? device.name}
+            oninput={(e) => (renameValue[device.deviceId] = e.currentTarget.value)}
+            onchange={() => applyIdentity(device.deviceId)} />
+        </label>
+      {/snippet}
+      {#snippet buttonPinField()}
+        <label class="stack">
+          <span>Button pin</span>
+          <input type="number" min="0" max="48" placeholder="none"
+            value={buttonPinValue[device.deviceId] ?? (settings.buttonPin ?? '')}
+            oninput={(e) => (buttonPinValue[device.deviceId] = e.currentTarget.value)}
+            onchange={() => applyIdentity(device.deviceId)} />
+        </label>
+      {/snippet}
+      {#snippet firmware()}
+        {@render firmwareSection(device, settings)}
+        <WledImportPanel {settings} deviceId={device.deviceId} onSaveConfig={saveConfiguration} onWledImport={applyWledExtras} />
+      {/snippet}
+      <div class="device-settings">
+        <DeviceSettingsPanel deviceId={device.deviceId} deviceInfo={settings.deviceInfo}
+          {leds} {nameField} {buttonPinField} {firmware} showFirmware={fwJump[device.deviceId] ?? 0} />
+      </div>
     {/if}
   </div>
 {/snippet}
@@ -1089,227 +1194,53 @@
 
 <main>
   <header>
-    <h1>ChromaBay</h1>
-    <p class="company">by ReVolt Labs</p>
+    <h1 class="page-title">ChromaBay</h1>
+    <p class="page-subtitle byline">by <a href="https://revoltlabs.co" target="_blank" rel="noopener">ReVolt Labs</a></p>
   </header>
 
-  <section class="controls" data-tour-target="connect">
-    <div class="control-buttons">
-      {#if !bleEnabled && bleSupported}
-        <button class="btn primary" onclick={handleEnableBle}>
-          Enable Bluetooth
-        </button>
-      {/if}
-      
-      {#if bleEnabled}
-        {#if isWeb}
-          <button class="btn primary" onclick={handleStartScan}>Select ESP32 Device</button>
-        {:else}
-          <p class="scan-status">{scanning ? '🔍 Scanning for ESP32s…' : 'Starting scan…'}</p>
-        {/if}
-      {/if}
-    </div>
-  </section>
 
   <!-- Devices List -->
   <section class="devices">
-    {#if isWeb}
-      <h2>Connected Devices ({shownList.length})</h2>
-    {:else}
-      <h2>
-        {#if shownList.length > 0}
-          Devices ({devices.length + nearbyWifi.length} found, {shownList.length} connected)
+    <h2 class="page-section">Devices</h2>
+    <!-- Bluetooth: scanning (native, always on), the picker button (web), or why neither. -->
+    <div class="controls" data-tour-target="connect">
+      {#if isWeb}
+        {#if bleSupported}
+          <button class="btn primary" onclick={handleStartScan}>Select ESP32 Device</button>
         {:else}
-          Found Devices ({devices.length + nearbyWifi.length})
+          <p class="scan-status">This browser can't use Bluetooth. Use Chrome or Edge, or the ChromaBay app.</p>
         {/if}
-      </h2>
-    {/if}
+      {:else if blePermissionDenied}
+        <p class="scan-status">ChromaBay isn't allowed to use Bluetooth, so it can't find devices.</p>
+        <button class="btn primary small" onclick={openBleAppSettings}>Open Settings</button>
+      {:else if !bleSupported}
+        <p class="scan-status">Bluetooth isn't available on this device.</p>
+      {:else if !bleEnabled}
+        <p class="scan-status">Bluetooth is off, so ChromaBay can't find devices.{#if !isAndroid} Turn it on in Control Center or Settings.{/if}</p>
+        {#if isAndroid}<button class="btn primary small" onclick={handleEnableBle}>Turn on Bluetooth</button>{/if}
+      {:else if scanning}
+        <p class="scan-status"><span aria-hidden="true">🔍</span> Scanning…</p>
+      {:else}
+        <p class="scan-status">Not scanning for Bluetooth devices.</p>
+        <button class="btn primary small" onclick={handleStartScan}>Scan again</button>
+      {/if}
+      {#if notice}
+        <p class="notice">{notice} <button class="link-btn" onclick={() => (notice = '')} aria-label="Dismiss">✕</button></p>
+      {/if}
+    </div>
 
     <div class="device-list">
-      <!-- Show connected devices first on mobile -->
+      <!-- Connected devices (and ones still handshaking) first. -->
+      {#each shownList as device (device.deviceId)}
+        {@const settings = deviceSettings[device.deviceId]}
+        {#if settings?.phase === 'ready'}
+          {@render deviceCard(device, settings)}
+        {:else if settings}
+          {@render connectingCard(device)}
+        {/if}
+      {/each}
+
       {#if !isWeb}
-        {#each shownList as device (device.deviceId)}
-          {@const settings = deviceSettings[device.deviceId]}
-          {#if settings?.phase === 'ready'}
-            <div class="device-card connected">
-              <div class="device-header">
-                <h3 class="device-name">{device.name}</h3>
-                {#if settings.ledConfig}
-                  <div class="brightness-bar">
-                    <span class="bri-label">Brightness</span>
-                    <input type="range" min="0" max="255"
-                      value={liveBrightness[device.deviceId] ?? settings.ledConfig.globalBrightness}
-                      oninput={(e) => handleBrightnessInput(device.deviceId, parseInt(e.currentTarget.value))} />
-                    <span class="bri-value">{liveBrightness[device.deviceId] ?? settings.ledConfig.globalBrightness}</span>
-                  </div>
-                  {#if batteryDim[device.deviceId]}
-                    {@const dim = batteryDim[device.deviceId]!}
-                    <div class="bat-dim">
-                      <span>🔋 Battery low{dim.pct >= 0 ? ` (${dim.pct}%)` : ''}: dimmed from {dim.from} to make it last longer.</span>
-                      <button class="btn secondary small" onclick={() => handleBrightnessInput(device.deviceId, dim.from)}>Back to {dim.from}</button>
-                    </div>
-                  {/if}
-                {/if}
-                <div class="device-actions">
-                  <button class="btn danger small" onclick={() => handleDisconnect(device.deviceId)} disabled={settings.otaInProgress}>
-                    Disconnect
-                  </button>
-                  <button class="btn secondary small" onclick={() => toggleSettings(device.deviceId)}>
-                    {settings.showSettings ? 'Hide Settings' : 'Show Settings'}
-                  </button>
-                </div>
-              </div>
-
-            {#if settings.showSettings}
-              <div class="device-settings">
-                <!-- Device Info -->
-                {#if settings.deviceInfo}
-                  <div class="settings-section">
-                    <h4>Device Information</h4>
-                    <div class="rename-row">
-                      <label for={`rename-${device.deviceId}`}>Name</label>
-                      <input
-                        id={`rename-${device.deviceId}`}
-                        type="text"
-                        maxlength="31"
-                        placeholder="Device name"
-                        value={renameValue[device.deviceId] ?? settings.deviceInfo.name ?? device.name}
-                        oninput={(e) => (renameValue[device.deviceId] = e.currentTarget.value)}
-                      />
-                    </div>
-                    <div class="rename-row">
-                      <label for={`btnpin-${device.deviceId}`}>Button pin</label>
-                      <input
-                        id={`btnpin-${device.deviceId}`}
-                        type="number"
-                        min="0"
-                        max="48"
-                        placeholder="none"
-                        value={buttonPinValue[device.deviceId] ?? (settings.buttonPin ?? '')}
-                        oninput={(e) => (buttonPinValue[device.deviceId] = e.currentTarget.value)}
-                      />
-                    </div>
-                    <div class="info-grid">
-                      <div><strong>Firmware:</strong> {settings.deviceInfo.fw_ver}</div>
-                      {#if settings.deviceInfo.board === 'cb-ctrl-a'}<div><strong>Board:</strong> ChromaBay controller</div>{/if}
-                      {#if settings.deviceInfo.bat != null}<div><strong>Battery:</strong> {settings.deviceInfo.bat}%{settings.deviceInfo.usb === 1 ? ' · on USB' : ''} <span style="opacity:0.6">(at connect; live under Settings → Power)</span></div>{/if}
-                    </div>
-                  </div>
-                {/if}
-
-                <!-- LED Configuration -->
-                <LedConfigurationComponent 
-                  {settings}
-                  deviceId={device.deviceId}
-                  idPrefix=""
-                  onAddStrip={addLedStrip}
-                  onRemoveStrip={removeLedStrip}
-                  onSaveConfig={saveConfiguration}
-                  onWledImport={applyWledExtras}
-                />
-
-                {@render firmwareSection(device, settings)}
-              </div>
-            {/if}
-          </div>
-          {:else if settings}
-            {@render connectingCard(device)}
-          {/if}
-        {/each}
-      {/if}
-
-      <!-- Available/Found devices -->
-      {#if isWeb}
-        <!-- Web: Only show connected devices -->
-        {#each shownList as device (device.deviceId)}
-          {@const settings = deviceSettings[device.deviceId]}
-          {#if settings?.phase === 'ready'}
-            <div class="device-card connected">
-              <div class="device-header">
-                <h3 class="device-name">{device.name}</h3>
-                {#if settings.ledConfig}
-                  <div class="brightness-bar">
-                    <span class="bri-label">Brightness</span>
-                    <input type="range" min="0" max="255"
-                      value={liveBrightness[device.deviceId] ?? settings.ledConfig.globalBrightness}
-                      oninput={(e) => handleBrightnessInput(device.deviceId, parseInt(e.currentTarget.value))} />
-                    <span class="bri-value">{liveBrightness[device.deviceId] ?? settings.ledConfig.globalBrightness}</span>
-                  </div>
-                  {#if batteryDim[device.deviceId]}
-                    {@const dim = batteryDim[device.deviceId]!}
-                    <div class="bat-dim">
-                      <span>🔋 Battery low{dim.pct >= 0 ? ` (${dim.pct}%)` : ''}: dimmed from {dim.from} to make it last longer.</span>
-                      <button class="btn secondary small" onclick={() => handleBrightnessInput(device.deviceId, dim.from)}>Back to {dim.from}</button>
-                    </div>
-                  {/if}
-                {/if}
-                <div class="device-actions">
-                  <button class="btn danger small" onclick={() => handleDisconnect(device.deviceId)} disabled={settings.otaInProgress}>
-                    Disconnect
-                  </button>
-                  <button class="btn secondary small" onclick={() => toggleSettings(device.deviceId)}>
-                    {settings.showSettings ? 'Hide Settings' : 'Show Settings'}
-                  </button>
-                </div>
-              </div>
-
-            {#if settings.showSettings}
-              <div class="device-settings">
-                <!-- Device Info -->
-                {#if settings.deviceInfo}
-                  <div class="settings-section">
-                    <h4>Device Information</h4>
-                    <div class="rename-row">
-                      <label for={`rename-${device.deviceId}`}>Name</label>
-                      <input
-                        id={`rename-${device.deviceId}`}
-                        type="text"
-                        maxlength="31"
-                        placeholder="Device name"
-                        value={renameValue[device.deviceId] ?? settings.deviceInfo.name ?? device.name}
-                        oninput={(e) => (renameValue[device.deviceId] = e.currentTarget.value)}
-                      />
-                    </div>
-                    <div class="rename-row">
-                      <label for={`btnpin-${device.deviceId}`}>Button pin</label>
-                      <input
-                        id={`btnpin-${device.deviceId}`}
-                        type="number"
-                        min="0"
-                        max="48"
-                        placeholder="none"
-                        value={buttonPinValue[device.deviceId] ?? (settings.buttonPin ?? '')}
-                        oninput={(e) => (buttonPinValue[device.deviceId] = e.currentTarget.value)}
-                      />
-                    </div>
-                    <div class="info-grid">
-                      <div><strong>Firmware:</strong> {settings.deviceInfo.fw_ver}</div>
-                      {#if settings.deviceInfo.board === 'cb-ctrl-a'}<div><strong>Board:</strong> ChromaBay controller</div>{/if}
-                      {#if settings.deviceInfo.bat != null}<div><strong>Battery:</strong> {settings.deviceInfo.bat}%{settings.deviceInfo.usb === 1 ? ' · on USB' : ''} <span style="opacity:0.6">(at connect; live under Settings → Power)</span></div>{/if}
-                    </div>
-                  </div>
-                {/if}
-
-                <!-- LED Configuration -->
-                <LedConfigurationComponent 
-                  {settings}
-                  deviceId={device.deviceId}
-                  idPrefix="web"
-                  onAddStrip={addLedStrip}
-                  onRemoveStrip={removeLedStrip}
-                  onSaveConfig={saveConfiguration}
-                  onWledImport={applyWledExtras}
-                />
-
-                {@render firmwareSection(device, settings)}
-              </div>
-            {/if}
-          </div>
-          {:else if settings}
-            {@render connectingCard(device)}
-          {/if}
-        {/each}
-      {:else}
         <!-- Mobile: Show available devices to connect to -->
         {#each devices as device}
           {@const isConnected = !!shown[device.deviceId] || $connectedDevices.has(device.deviceId)}
@@ -1322,7 +1253,6 @@
                   {#if adverts[device.deviceId]}
                     <p class="device-playing">{describeAdvert(adverts[device.deviceId], knownPatternNames)}</p>
                   {/if}
-                  <p class="device-id">{device.deviceId}</p>
                   <span class="status-badge available">Available</span>
                 </div>
                 <div class="device-actions">
@@ -1341,7 +1271,7 @@
               <div class="device-info">
                 <h3>{d.name}</h3>
                 <p class="device-id">{d.host}</p>
-                <span class="status-badge available">Available · Wi-Fi</span>
+                <span class="status-badge available">Available · WiFi</span>
               </div>
               <div class="device-actions">
                 <button class="btn primary small" disabled={st?.state === 'connecting'} onclick={() => connectWifi(d.name, d.host).catch(() => {})}>
@@ -1370,35 +1300,15 @@
     <WledConvert />
   </section>
 
-  <!-- Status section moved to bottom and made smaller -->
-  <section class="status compact">
-    <div class="status-indicators">
-      <div class="indicator" class:active={bleSupported}>
-        <span class="icon">📡</span>
-        <span>BLE</span>
-      </div>
-      <div class="indicator" class:active={bleEnabled}>
-        <span class="icon">🔘</span>
-        <span>Enabled</span>
-      </div>
-      <div class="indicator" class:active={scanning}>
-        <span class="icon">🔍</span>
-        <span>Scanning</span>
-      </div>
-      <div class="indicator" class:active={shownList.length > 0}>
-        <span class="icon">🔗</span>
-        <span>Connected ({shownList.length})</span>
-      </div>
-    </div>
-    
-    <div class="status-message">
-      {statusMessage}
-    </div>
-  </section>
 
   <footer>
     <div class="build-info">
-      <p>📦 Version: <code>{buildInfo.version}</code> • <code>{buildInfo.commitHash.slice(0, 7)}</code> • 🕒 {formatBuildDate(buildInfo.buildDate)}</p>
+      <!-- Tap the version to check for an app update. -->
+      <button class="version-btn" onclick={checkUpdateNow} disabled={updateChecking}>
+        📦 Version <code>{buildInfo.version}</code> • <code>{buildInfo.commitHash.slice(0, 7)}</code> • 🕒 {formatBuildDate(buildInfo.buildDate)}
+      </button>
+      {#if updateChecking}<p class="update-msg">Checking for an update…</p>
+      {:else if updateMsg}<p class="update-msg">{updateMsg}</p>{/if}
     </div>
   </footer>
 </main>
@@ -1414,50 +1324,26 @@
   }
 
   header {
-    text-align: center;
-    margin-bottom: 2rem;
+    margin-bottom: 1rem;
   }
-
-  h1 {
-    font-size: 3rem;
-    margin: 0;
-    background: linear-gradient(45deg, #fff, #e0e7ff);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
-  }
-
-  .subtitle {
-    font-size: 1.2rem;
-    margin: 0.5rem 0;
-    opacity: 0.9;
-  }
-
-  .company {
-    font-size: 1rem;
-    margin: 0;
-    opacity: 0.7;
-  }
+  /* The byline belongs to the (centered) title, not to the page body. */
+  header .byline { text-align: center; }
 
   .controls {
-    margin-bottom: 2rem;
-  }
-
-  .control-buttons {
+    margin-bottom: 1rem;
     display: flex;
-    gap: 1rem;
-    justify-content: center;
     flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
   }
+  .scan-status { margin: 0; font-size: 0.95rem; opacity: 0.9; }
+  .notice { flex-basis: 100%; margin: 0; font-size: 0.85rem; color: #fde68a; }
+  .notice .link-btn { background: none; border: 0; color: inherit; cursor: pointer; padding: 0 0.25rem; }
 
   .devices {
     margin-bottom: 3rem;
   }
 
-  .devices h2 {
-    margin-bottom: 1.5rem;
-    text-align: center;
-  }
 
   .device-list {
     display: flex;
@@ -1590,6 +1476,25 @@
     font-family: monospace;
   }
 
+  /* One look for every field in a device's settings, whichever panel draws it (LEDs, Connection,
+     Behavior, Hardware, Audio, Motion, Power): the same box as the LED pin/count fields. The
+     LED panel sets the same values itself. Pin fields sit in a two-column grid with the label
+     above (.pin-grid / .stack), like Color Order and Pin. */
+  .device-settings :global(:is(input[type=text], input[type=number], input[type=time], select, .pw-input)) {
+    box-sizing: border-box;
+    padding: 0.45rem 0.55rem;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.25);
+    color: #fff;
+    font-size: 0.9rem;
+  }
+  .device-settings :global(:is(input, .pw-input)::placeholder) { color: rgba(255, 255, 255, 0.55); }
+  .device-settings :global(.pw-input) { padding-right: 2.4rem; }
+  .device-settings :global(.pin-grid) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem 1rem; }
+  .device-settings :global(.stack) { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; font-size: 0.85rem; }
+  .device-settings :global(.stack > :is(input, select)) { width: 100%; max-width: none; }
+
   .wifi-err { color: #fca5a5; font-size: 0.82rem; margin: 0.5rem 0 0; }
 
   .status-badge {
@@ -1616,28 +1521,16 @@
     align-items: center;
   }
 
+  .settings-toggle {
+    display: flex; align-items: center; gap: 0.5rem; width: 100%;
+    padding: 0.7rem 1rem; background: none; border: 0; border-top: 1px solid rgba(255, 255, 255, 0.1);
+    color: #fff; font-size: 1rem; font-weight: 700; text-align: left; cursor: pointer;
+  }
+  .settings-toggle .tri { display: inline-block; font-size: 0.75rem; transition: transform 0.15s ease; }
+  .settings-toggle .tri.open { transform: rotate(90deg); }
   .device-settings {
-    padding: 1.5rem;
-    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    padding: 0 1rem 1.25rem;
     background: rgba(255, 255, 255, 0.05);
-  }
-
-  /* Sections of one device blob: a header + content divided by a rule, not nested cards. */
-  .settings-section {
-    margin: 0;
-    padding: 1.25rem 0 0;
-    border-top: 1px solid rgba(255, 255, 255, 0.12);
-  }
-
-  .settings-section:first-child {
-    padding-top: 0;
-    border-top: none;
-  }
-
-  .settings-section h4 {
-    margin: 0 0 1rem 0;
-    font-size: 1.05rem;
-    opacity: 0.95;
   }
 
   .info-grid {
@@ -1647,33 +1540,6 @@
     margin-bottom: 1rem;
     font-size: 0.9rem;
   }
-
-  .rename-row {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin-bottom: 1rem;
-  }
-
-  .rename-row label {
-    flex: 0 0 auto;
-    font-size: 0.9rem;
-    opacity: 0.85;
-  }
-
-  /* Input takes the rest of the line once the label has its space. */
-  .rename-row input {
-    flex: 1;
-    min-width: 0;
-    padding: 0.5rem 0.6rem;
-    border: 1px solid rgba(255, 255, 255, 0.3);
-    border-radius: 4px;
-    background: rgba(0, 0, 0, 0.3);
-    color: white;
-    font-size: 0.9rem;
-  }
-
-
 
   .ota-progress {
     margin: 1rem 0;
@@ -1760,53 +1626,6 @@
   .fw-note.warn { color: #fbbf24; }
   .fw-note.err { color: #f87171; }
 
-  /* Compact status section */
-  .status.compact {
-    background: rgba(255, 255, 255, 0.05);
-    border-radius: 8px;
-    padding: 1rem;
-    margin-bottom: 2rem;
-  }
-
-  .status-indicators {
-    display: flex;
-    justify-content: center;
-    gap: 1rem;
-    margin-bottom: 1rem;
-    flex-wrap: wrap;
-  }
-
-  .indicator {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.5rem;
-    border-radius: 6px;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    font-size: 0.8rem;
-    min-width: 80px;
-    justify-content: center;
-  }
-
-  .indicator.active {
-    background: rgba(34, 197, 94, 0.2);
-    border-color: rgba(34, 197, 94, 0.5);
-  }
-
-  .icon {
-    font-size: 1rem;
-  }
-
-  .status-message {
-    text-align: center;
-    font-size: 0.9rem;
-    opacity: 0.8;
-    padding: 0.5rem;
-    background: rgba(255, 255, 255, 0.05);
-    border-radius: 6px;
-  }
-
   .btn {
     padding: 0.75rem 1.5rem;
     border: none;
@@ -1866,7 +1685,7 @@
   }
   .install-title {
     margin: 0;
-    font-size: 1.15rem;
+    font-size: 1.2rem;
   }
   .install-intro {
     margin: 0.35rem 0 0.5rem;
@@ -1886,6 +1705,8 @@
     font-size: 0.8rem;
   }
 
+  .version-btn { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0.25rem; }
+  .update-msg { margin: 0.35rem 0 0; }
   .build-info code {
     background: rgba(255, 255, 255, 0.1);
     padding: 0.2rem 0.4rem;
@@ -1898,15 +1719,6 @@
   @media (max-width: 768px) {
     main {
       padding: 1rem;
-    }
-
-    h1 {
-      font-size: 2rem;
-    }
-
-    .control-buttons {
-      flex-direction: column;
-      align-items: center;
     }
 
     .btn {
@@ -1926,10 +1738,6 @@
 
     .device-actions .btn {
       flex: 1;
-    }
-
-    .status-indicators {
-      justify-content: center;
     }
 
 
