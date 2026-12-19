@@ -1,7 +1,7 @@
 {
-  "version": "1.2.436",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.436.zip",
-  "buildDate": "2026-12-19T22:10:22Z",
-  "commitHash": "bd3be99159bc1e7b7b2f47bfa5c516f7a483e799",
-  "commitMessage": "Code node source reaches the device's current pattern once live edits settle"
+  "version": "1.2.437",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.437.zip",
+  "buildDate": "2026-12-19T22:16:47Z",
+  "commitHash": "6b4f345fac881edb3b8f9ca87fac6f8c375dfada",
+  "commitMessage": "Notes: frame timing and ESP-NOW ideas, and the iOS plugin change awaiting a release"
 }
