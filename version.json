@@ -1,7 +1,7 @@
 {
-  "version": "1.2.409",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.409.zip",
-  "buildDate": "2026-12-19T01:17:54Z",
-  "commitHash": "fb8749c22bdf9c76b7fa51b4d435211a5a7aadd7",
-  "commitMessage": "Hide the Bluetooth device UUID on available device cards"
+  "version": "1.2.410",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.410.zip",
+  "buildDate": "2026-12-19T03:38:07Z",
+  "commitHash": "6490e8f12c0ae04ad07ec6567308144d8933aa43",
+  "commitMessage": "Merge branch 'main' of https://github.com/hobzcalvin/chromabay"
 }
