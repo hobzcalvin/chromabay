@@ -1,7 +1,7 @@
 {
-  "version": "1.2.438",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.438.zip",
-  "buildDate": "2026-12-19T22:47:34Z",
-  "commitHash": "ee22e41f9a8b0dbcea33725c32558c68e9a10c4a",
-  "commitMessage": "Code nodes: name … in the code, and My nodes — saved named Code nodes in Add Node, synced across logins"
+  "version": "1.2.439",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.439.zip",
+  "buildDate": "2026-12-19T23:00:48Z",
+  "commitHash": "c22f917c1a6a22d6f2282b4c42a48f04af75fb6a",
+  "commitMessage": "Firmware: boot heap ledger — free heap after each setup() stage, on the console and in Sentry's boot log"
 }
