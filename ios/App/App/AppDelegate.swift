@@ -1,8 +1,16 @@
 import UIKit
 import Capacitor
+import Network
 
+/// Browses the LAN for `_chromabay._tcp` with Network framework's NWBrowser, then resolves each
+/// hit with NetService to get its `.local` host name and port.
+///
+/// NWBrowser rather than NetServiceBrowser: while Local Network access is pending (the first-run
+/// prompt) or denied, NetServiceBrowser fails for good with -72000 (NSNetServicesUnknownError) and
+/// never retries. NWBrowser instead waits (state `.waiting(PolicyDenied)`) and starts finding
+/// devices by itself as soon as the user allows access.
 @objc(BonjourDiscoveryPlugin)
-public class BonjourDiscoveryPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceBrowserDelegate, NetServiceDelegate {
+public class BonjourDiscoveryPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceDelegate {
     public let identifier = "BonjourDiscoveryPlugin"
     public let jsName = "BonjourDiscovery"
     public let pluginMethods: [CAPPluginMethod] = [
@@ -11,18 +19,17 @@ public class BonjourDiscoveryPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceBrow
         CAPPluginMethod(name: "getDevices", returnType: CAPPluginReturnPromise)
     ]
 
-    private var serviceBrowser: NetServiceBrowser?
+    private static let serviceType = "_chromabay._tcp"
+    private static let policyDenied = -65570 // kDNSServiceErr_PolicyDenied
+
+    private var browser: NWBrowser?
     private var services: [String: NetService] = [:]
+    private var txtNames: [String: String] = [:]
     private var devices: [String: [String: Any]] = [:]
 
     @objc func startDiscovery(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            if self.serviceBrowser == nil {
-                let browser = NetServiceBrowser()
-                browser.delegate = self
-                self.serviceBrowser = browser
-                browser.searchForServices(ofType: "_chromabay._tcp.", inDomain: "local.")
-            }
+            if self.browser == nil { self.startBrowser() }
             call.resolve()
         }
     }
@@ -40,18 +47,94 @@ public class BonjourDiscoveryPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceBrow
         }
     }
 
-    private func key(for service: NetService) -> String {
-        "\(service.name)|\(service.type)|\(service.domain)"
+    private func startBrowser() {
+        let params = NWParameters()
+        params.includePeerToPeer = false
+        let browser = NWBrowser(
+            for: .bonjourWithTXTRecord(type: Self.serviceType, domain: "local."),
+            using: params
+        )
+        browser.stateUpdateHandler = { [weak self, weak browser] state in
+            guard let self = self, let browser = browser, self.browser === browser else { return }
+            self.handle(state: state, of: browser)
+        }
+        browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
+            guard let self = self, let browser = browser, self.browser === browser else { return }
+            self.update(results: results)
+        }
+        self.browser = browser
+        browser.start(queue: .main)
+    }
+
+    private func handle(state: NWBrowser.State, of browser: NWBrowser) {
+        switch state {
+        case .ready:
+            reportError("") // clear any earlier "waiting for permission" message
+        case .waiting(let error):
+            // Pending or denied Local Network permission. The browser stays alive and
+            // recovers on its own once access is granted.
+            reportError(message(for: error))
+        case .failed(let error):
+            // Terminal: drop the browser so the next startDiscovery builds a fresh one.
+            browser.cancel()
+            self.browser = nil
+            reportError(message(for: error))
+        default:
+            break
+        }
+    }
+
+    private func message(for error: NWError) -> String {
+        if case .dns(let code) = error, Int(code) == Self.policyDenied {
+            return "ChromaBay can't search your WiFi for devices. Turn on Local Network for ChromaBay in Settings › Privacy & Security › Local Network."
+        }
+        return "WiFi discovery failed (\(error.debugDescription))."
+    }
+
+    private func reportError(_ message: String) {
+        notifyListeners("discoveryError", data: ["message": message])
+    }
+
+    private func update(results: Set<NWBrowser.Result>) {
+        var seen = Set<String>()
+        for result in results {
+            guard case let .service(name, type, domain, _) = result.endpoint else { continue }
+            let serviceKey = "\(name)|\(type)|\(domain)"
+            seen.insert(serviceKey)
+            if case let .bonjour(txt) = result.metadata, let txtName = txt["name"], !txtName.isEmpty {
+                txtNames[serviceKey] = txtName
+                if devices[serviceKey] != nil { devices[serviceKey]?["name"] = txtName }
+            }
+            if services[serviceKey] == nil {
+                let service = NetService(domain: domain, type: type, name: name)
+                service.delegate = self
+                services[serviceKey] = service
+                service.resolve(withTimeout: 5)
+            }
+        }
+        for gone in Set(services.keys).subtracting(seen) {
+            services.removeValue(forKey: gone)?.stop()
+            devices.removeValue(forKey: gone)
+            txtNames.removeValue(forKey: gone)
+        }
+        emitDevices()
+    }
+
+    /// The browse-result key a resolving NetService was filed under (by identity, since NetService
+    /// may normalize the type/domain strings it was created with).
+    private func key(for service: NetService) -> String? {
+        services.first(where: { $0.value === service })?.key
     }
 
     private func stop() {
-        serviceBrowser?.stop()
-        serviceBrowser = nil
+        browser?.cancel()
+        browser = nil
         for service in services.values {
             service.stop()
             service.delegate = nil
         }
         services.removeAll()
+        txtNames.removeAll()
         devices.removeAll()
         emitDevices()
     }
@@ -68,65 +151,39 @@ public class BonjourDiscoveryPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceBrow
         notifyListeners("devicesChanged", data: ["devices": serializedDevices()])
     }
 
-    private func displayName(for service: NetService) -> String {
-        guard let data = service.txtRecordData() else { return service.name }
-        let record = NetService.dictionary(fromTXTRecord: data)
-        guard let nameData = record["name"],
-              let name = String(data: nameData, encoding: .utf8),
-              !name.isEmpty else {
-            return service.name
+    private func displayName(for service: NetService, key serviceKey: String) -> String {
+        if let name = txtNames[serviceKey] { return name }
+        if let data = service.txtRecordData(),
+           let nameData = NetService.dictionary(fromTXTRecord: data)["name"],
+           let name = String(data: nameData, encoding: .utf8), !name.isEmpty {
+            return name
         }
-        return name
-    }
-
-    public func netServiceBrowser(
-        _ browser: NetServiceBrowser,
-        didFind service: NetService,
-        moreComing: Bool
-    ) {
-        let serviceKey = key(for: service)
-        services[serviceKey] = service
-        service.delegate = self
-        service.resolve(withTimeout: 5)
-    }
-
-    public func netServiceBrowser(
-        _ browser: NetServiceBrowser,
-        didRemove service: NetService,
-        moreComing: Bool
-    ) {
-        let serviceKey = key(for: service)
-        services.removeValue(forKey: serviceKey)?.stop()
-        devices.removeValue(forKey: serviceKey)
-        if !moreComing {
-            emitDevices()
-        }
-    }
-
-    public func netServiceBrowser(_ browser: NetServiceBrowser, didNotSearch errorDict: [String: NSNumber]) {
-        let code = errorDict[NetService.errorCode]?.intValue ?? -1
-        notifyListeners(
-            "discoveryError",
-            data: ["message": "Bonjour discovery failed (code \(code)). Check Local Network permission."]
-        )
+        return service.name
     }
 
     public func netServiceDidResolveAddress(_ sender: NetService) {
-        let serviceKey = key(for: sender)
-        guard services[serviceKey] === sender, var host = sender.hostName else { return }
+        guard let serviceKey = key(for: sender), var host = sender.hostName else { return }
         while host.hasSuffix(".") {
             host.removeLast()
         }
         guard !host.isEmpty else { return }
 
         devices[serviceKey] = [
-            "name": displayName(for: sender),
+            "name": displayName(for: sender, key: serviceKey),
             "host": host.lowercased(),
             "port": sender.port
         ]
         emitDevices()
     }
 
+    public func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
+        // Retry while the service is still being advertised; stop() / removal drops it from
+        // `services`, which ends the retries.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak sender] in
+            guard let self = self, let sender = sender, self.key(for: sender) != nil else { return }
+            sender.resolve(withTimeout: 5)
+        }
+    }
 }
 
 class MainViewController: CAPBridgeViewController {
