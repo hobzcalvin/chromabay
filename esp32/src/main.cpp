@@ -46,6 +46,7 @@
 #include "config_manager.h"   // Restore MessagePack config handling
 #include "firmware_version.h" // Include firmware version header
 #include "content_gen.h"    // config/layout/library change counters reported in device info
+#include "heap_ledger.h"     // free heap after each setup() stage
 #include "sentry_reporting.h" // Crash/reset-reason reporting (no-op unless a DSN is baked in)
 #include "pattern_renderer_base.h" // Include pattern renderer
 #include "audio_input.h"     // I2S/PDM microphone → Audio::g_features (audio reactivity)
@@ -5598,6 +5599,7 @@ void setup() {
     earlyBatteryCheck();
     delay(1000);
     Serial.printf("ChromaBay %s starting (hardware %s)\n", FIRMWARE_VERSION, HARDWARE_VERSION);
+    HeapLedger::mark("start");
 
     // Load device settings (comm mode / WiFi creds / sleep timer / rgb-test) from NVS.
     gSettings = DeviceSettings::load();
@@ -5649,6 +5651,7 @@ void setup() {
         }
     }
     ContentGen::begin();
+    HeapLedger::mark("fs");
     // A reformat wiped the config, layouts and library without touching NVS: whatever an app
     // cached for this device no longer describes it.
     if (fsFormatted) {
@@ -5663,6 +5666,7 @@ void setup() {
     // associates) and tick() can deliver it. Inert unless a DSN has been provisioned.
     SentryReporting::begin();
     SentryReporting::reportLastBoot();
+    HeapLedger::mark("sentry");
 
     // Initialize LED configuration
     LedConfig::LedStripConfig defaultStrip;
@@ -5701,6 +5705,7 @@ void setup() {
     // dim setting did not survive a power cycle: set 7, come back at 16, and it read as the
     // device forgetting rather than overriding. 7 is a level someone chose; 0 is the device
     // being off.
+    HeapLedger::mark("leds");
     if (ledMgr.getNumStrips() > 0 && ledMgr.getGlobalBrightness() == 0) {
         const uint8_t restored = gSettings.lastNonZeroBright ? gSettings.lastNonZeroBright
                                                              : BOOT_MIN_BRIGHTNESS;
@@ -5757,6 +5762,7 @@ void setup() {
     
     // Button + board pins before the power-on test, so the test is visible on boards whose LED
     // power is switched by a GPIO.
+    HeapLedger::mark("pattern");
     loadButtonPin();
     // Recognise the ChromaBay controller board (its motion sensor) before any input starts (and
     // before the LED power comes on, so an empty battery is caught first), so
@@ -5816,8 +5822,11 @@ void setup() {
     Serial.printf("Device name: %s\n", deviceName.c_str());
     // Microphone (if one is configured). After the LEDs and button so pin clashes are caught,
     // and before the OTA health check, so an image that crashes starting audio rolls back.
+    HeapLedger::mark("power");
     startAudio(AudioInput::load(audioDefaults()));
+    HeapLedger::mark("audio");
     startMotion(MotionInput::load(motionDefaults()));
+    HeapLedger::mark("motion");
 
     // The endpoint table is the protocol, so it is installed before either transport starts —
     // not inside the BLE branch, which on a Wi-Fi boot would leave the dispatcher empty.
@@ -5848,6 +5857,7 @@ void setup() {
     }
 
     // Deferred while a WiFi join is pending: see finishBootValidation().
+    HeapLedger::mark(gWifiMode || wifiJoinPending() ? "wifi" : "ble");
     gBootSystemsOK = criticalSystemsOK;
     if (!wifiJoinPending()) finishBootValidation(criticalSystemsOK);
 
@@ -5862,8 +5872,8 @@ void setup() {
     // The line that says which firmware this actually is. Everything else in the log stream
     // is only interesting once you know that, and a device that has been updated four times
     // cannot be asked.
-    SentryReporting::logInfo("boot: %s on %s, %ums, %u heap", FIRMWARE_VERSION, chipModelName(),
-                             (unsigned)millis(), (unsigned)ESP.getFreeHeap());
+    SentryReporting::logInfo("boot: %s on %s, %ums, %u heap (%s)", FIRMWARE_VERSION, chipModelName(),
+                             (unsigned)millis(), (unsigned)ESP.getFreeHeap(), HeapLedger::deltas().c_str());
 }
 
 unsigned long lastHeapUpdateTime = 0;
@@ -6002,6 +6012,9 @@ void loop() {
             MotionInput::snapshot(); // and the motion sensor's
             TIMED("update", patternRenderer->update());
             TIMED("render", patternRenderer->render());
+            // The first frame allocates the pattern's operator buffers: the ledger's last step.
+            static bool s_firstFrame = true;
+            if (s_firstFrame) { s_firstFrame = false; HeapLedger::mark("frame1"); }
             fpsFrames++;
         }
     }
