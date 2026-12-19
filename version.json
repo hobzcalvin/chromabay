@@ -1,7 +1,7 @@
 {
-  "version": "1.2.430",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.430.zip",
-  "buildDate": "2026-12-19T21:31:31Z",
-  "commitHash": "5409fb9669a5c77b8e2e0c2b447b45b2f59d13ad",
-  "commitMessage": "Devices keep Code node source in their library"
+  "version": "1.2.431",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.431.zip",
+  "buildDate": "2026-12-19T21:42:15Z",
+  "commitHash": "01e5c587d0a0d0d3d582e856ddb1fac0e5e33432",
+  "commitMessage": "Firmware: fit the C3 app slot again, and refuse images that don't"
 }
