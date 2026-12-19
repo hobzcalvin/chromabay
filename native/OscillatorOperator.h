@@ -46,7 +46,7 @@ public:
             ParameterInfo("speed", "Speed (cycles/sec)", ParameterInfo::FLOAT, 0.5f, -5.0f, 5.0f),
             ParameterInfo("offset", "Color offset", ParameterInfo::FLOAT, 0.0f, 0.0f, 1.0f),
             ParameterInfo("angle", "Angle", ParameterInfo::FLOAT, 0.0f, 0.0f, 360.0f),
-            ParameterInfo("shape", "Shape", ParameterInfo::SELECT, 0, std::vector<std::string>{ "Sine", "Triangle", "Saw", "Square" })
+            ParameterInfo("shape", "Shape", ParameterInfo::SELECT, 0, PARAM_OPTIONS( "Sine", "Triangle", "Saw", "Square" ))
         };
     }
 };

@@ -59,7 +59,7 @@ public:
             ParameterInfo("y", "Y (px)", ParameterInfo::INT, 4, 0, 500),
             ParameterInfo("width", "Width (px)", ParameterInfo::INT, 3, 1, 500),
             ParameterInfo("height", "Height (px)", ParameterInfo::INT, 5, 1, 500),
-            ParameterInfo("color", "Color", ParameterInfo::COLOR, ParameterValue(CRGB(255, 255, 255)))
+            ParameterInfo("color", "Color", ParameterInfo::COLOR, CRGB(255, 255, 255))
         };
     }
 };

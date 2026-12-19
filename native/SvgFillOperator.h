@@ -109,14 +109,14 @@ public:
     std::vector<ParameterInfo> getParameterInfo() const override {
         return {
             // Default = a filled heart preset (see svgFlatten.ts PRESETS) so it draws out of the box.
-            ParameterInfo("path", "Path", ParameterInfo::STRING, ParameterValue(std::string(kHeart))),
+            ParameterInfo("path", "Path", ParameterInfo::STRING, kHeart),
             ParameterInfo("rotation", "Rotation", ParameterInfo::FLOAT, 0.0f, 0.0f, 360.0f),
             ParameterInfo("scale", "Scale", ParameterInfo::FLOAT, 0.85f, 0.1f, 3.0f),
             ParameterInfo("offset_x", "Offset X", ParameterInfo::FLOAT, 0.0f, -1.0f, 1.0f),
             ParameterInfo("offset_y", "Offset Y", ParameterInfo::FLOAT, 0.0f, -1.0f, 1.0f),
             ParameterInfo("hue", "Hue", ParameterInfo::FLOAT, 0.0f, 0.0f, 255.0f),
             ParameterInfo("saturation", "Saturation", ParameterInfo::FLOAT, 255.0f, 0.0f, 255.0f),
-            ParameterInfo("even_odd", "Even-odd holes", ParameterInfo::BOOL, ParameterValue(false))
+            ParameterInfo("even_odd", "Even-odd holes", ParameterInfo::BOOL, false)
         };
     }
 

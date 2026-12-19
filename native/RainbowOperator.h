@@ -43,7 +43,7 @@ public:
 
     std::vector<ParameterInfo> getParameterInfo() const override {
         return {
-            ParameterInfo("style", "Style", ParameterInfo::SELECT, 0, std::vector<std::string>{ "Linear", "Radial" }),
+            ParameterInfo("style", "Style", ParameterInfo::SELECT, 0, PARAM_OPTIONS( "Linear", "Radial" )),
             ParameterInfo("speed", "Speed", ParameterInfo::FLOAT, 120.0f, 10.0f, 500.0f),
             ParameterInfo("saturation", "Saturation", ParameterInfo::FLOAT, 255.0f, 0.0f, 255.0f),
             ParameterInfo("angle", "Angle (linear)", ParameterInfo::FLOAT, 0.0f, 0.0f, 360.0f),

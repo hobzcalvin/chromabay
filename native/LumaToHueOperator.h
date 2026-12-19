@@ -64,7 +64,7 @@ public:
     std::vector<ParameterInfo> getParameterInfo() const override {
         return {
             ParameterInfo("direction", "Direction", ParameterInfo::SELECT, 0,
-                          std::vector<std::string>{ "Brightness → Rainbow", "Hue → Brightness" }),
+                          PARAM_OPTIONS( "Brightness → Rainbow", "Hue → Brightness" )),
             ParameterInfo("offset", "Hue Offset", ParameterInfo::INT, 0, 0, 255),
             ParameterInfo("cycles", "Cycles (→ Rainbow)", ParameterInfo::FLOAT, 1.0f, 0.25f, 6.0f),
             ParameterInfo("saturation", "Saturation (→ Rainbow)", ParameterInfo::INT, 255, 0, 255),

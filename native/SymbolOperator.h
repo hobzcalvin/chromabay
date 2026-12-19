@@ -157,10 +157,10 @@ public:
         return {
             ParameterInfo("speed", "Cycle (glyphs/sec, 0=freeze)", ParameterInfo::FLOAT, 1.5f, 0.0f, 5.0f),
             ParameterInfo("glyph", "Glyph (when frozen)", ParameterInfo::SELECT, 0,
-                std::vector<std::string>{ "Heart", "Smiley", "Star", "Diamond", "Square",
+                PARAM_OPTIONS( "Heart", "Smiley", "Star", "Diamond", "Square",
                                           "Circle", "Ring", "Plus", "X", "Triangle",
                                           "Arrow Up", "Arrow Right", "Arrow Down", "Arrow Left",
-                                          "Lightning", "Crescent", "Sparkle" }),
+                                          "Lightning", "Crescent", "Sparkle" )),
             ParameterInfo("hue", "Hue", ParameterInfo::FLOAT, 40.0f, 0.0f, 255.0f),
             ParameterInfo("saturation", "Saturation", ParameterInfo::FLOAT, 255.0f, 0.0f, 255.0f)
         };

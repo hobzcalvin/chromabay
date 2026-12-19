@@ -199,8 +199,8 @@ public:
             ParameterInfo("gravity", "Gravity", ParameterInfo::FLOAT, 1.0f, 0.0f, 3.0f),
             ParameterInfo("bounce", "Bounce", ParameterInfo::FLOAT, 0.3f, 0.0f, 1.0f),
             ParameterInfo("colors", "Colors", ParameterInfo::SELECT, 0,
-                std::vector<std::string>{ "Rainbow layers", "One color", "Confetti", "Glow when moving" }),
-            ParameterInfo("color", "Color", ParameterInfo::COLOR, ParameterValue(CRGB(255, 180, 60))),
+                PARAM_OPTIONS( "Rainbow layers", "One color", "Confetti", "Glow when moving" )),
+            ParameterInfo("color", "Color", ParameterInfo::COLOR, CRGB(255, 180, 60)),
             ParameterInfo("hue", "Hue shift", ParameterInfo::FLOAT, 0.0f, 0.0f, 255.0f),
             ParameterInfo("background", "Background", ParameterInfo::FLOAT, 0.0f, 0.0f, 1.0f)
         };

@@ -198,8 +198,8 @@ public:
         return {
             ParameterInfo("opacity", "Amount", ParameterInfo::FLOAT, 0.5f, 0.0f, 1.0f),
             ParameterInfo("blend_mode", "Mode", ParameterInfo::SELECT, 0,
-                std::vector<std::string>{ "Normal", "Add", "Multiply", "Screen",
-                                          "Overlay", "Difference", "Map", "Split", "Key" })
+                PARAM_OPTIONS( "Normal", "Add", "Multiply", "Screen",
+                                          "Overlay", "Difference", "Map", "Split", "Key" ))
         };
     }
 };

@@ -53,7 +53,7 @@ public:
         return {
             ParameterInfo("blocksX", "Blocks X", ParameterInfo::INT, 8, 1, 64),
             ParameterInfo("blocksY", "Blocks Y", ParameterInfo::INT, 8, 1, 64),
-            ParameterInfo("fill", "Fill", ParameterInfo::SELECT, 0, std::vector<std::string>{ "Average", "Centre sample" })
+            ParameterInfo("fill", "Fill", ParameterInfo::SELECT, 0, PARAM_OPTIONS( "Average", "Centre sample" ))
         };
     }
 };

@@ -45,8 +45,8 @@ public:
     std::vector<ParameterInfo> getParameterInfo() const override {
         return {
             ParameterInfo("amount", "Amount", ParameterInfo::FLOAT, 0.2f, -2.0f, 2.0f),
-            ParameterInfo("mode", "Mode", ParameterInfo::SELECT, 0, std::vector<std::string>{ "Vector (R/G)", "Brightness (lens)", "Rotate (swirl)" }),
-            ParameterInfo("edge", "Edges", ParameterInfo::SELECT, 1, std::vector<std::string>{ "Clamp", "Wrap" })
+            ParameterInfo("mode", "Mode", ParameterInfo::SELECT, 0, PARAM_OPTIONS( "Vector (R/G)", "Brightness (lens)", "Rotate (swirl)" )),
+            ParameterInfo("edge", "Edges", ParameterInfo::SELECT, 1, PARAM_OPTIONS( "Clamp", "Wrap" ))
         };
     }
 };

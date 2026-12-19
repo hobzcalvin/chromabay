@@ -119,7 +119,7 @@ public:
     const char* getDisplayName() const override { return "Particles"; }
     std::vector<ParameterInfo> getParameterInfo() const override {
         return {
-            ParameterInfo("mode", "Mode", ParameterInfo::SELECT, 0, std::vector<std::string>{ "Fountain", "Fireworks", "Snow", "Sparks" }),
+            ParameterInfo("mode", "Mode", ParameterInfo::SELECT, 0, PARAM_OPTIONS( "Fountain", "Fireworks", "Snow", "Sparks" )),
             ParameterInfo("rate", "Rate (/sec)", ParameterInfo::FLOAT, 40.0f, 0.0f, 200.0f),
             ParameterInfo("speed", "Speed", ParameterInfo::FLOAT, 1.0f, 0.1f, 3.0f),
             ParameterInfo("gravity", "Gravity", ParameterInfo::FLOAT, 1.0f, -2.0f, 4.0f),

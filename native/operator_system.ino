@@ -197,8 +197,8 @@ extern "C" {
                 static std::string buffer;
                 const auto& param = params[paramIndex];
                 
-                buffer = std::string("{\"name\":\"") + param.name + 
-                        "\",\"label\":\"" + param.label + 
+                buffer = std::string("{\"name\":\"") + param.name.c_str() +
+                        "\",\"label\":\"" + param.label.c_str() + 
                         "\",\"type\":" + std::to_string((int)param.type);
                 
                 // Add default value based on type using direct member access
@@ -235,13 +235,14 @@ extern "C" {
                     buffer += ",\"options\":[";
                     for (size_t i = 0; i < param.options.size(); i++) {
                         if (i > 0) buffer += ",";
-                        buffer += std::string("\"") + param.options[i] + "\"";
+                        buffer += std::string("\"") + param.options[i].c_str() + "\"";
                     }
                     buffer += "]";
                 } else if (param.type == ParameterInfo::STRING) {
                     // Text param: default is a JSON-escaped string; maxLen bounds the editor input.
                     std::string esc;
-                    for (char c : param.defaultValue.stringVal) {
+                    for (const char* cp = param.defaultValue.stringVal; *cp; ++cp) {
+                        char c = *cp;
                         if (c == '"' || c == '\\') esc += '\\';
                         if (c == '\n') { esc += "\\n"; continue; }
                         esc += c;

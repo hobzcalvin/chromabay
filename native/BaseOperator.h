@@ -3,6 +3,7 @@
 #include <FastLED.h>
 #include <vector>
 #include <string>
+#include <cstring>
 #include <map>
 #include <functional>
 #include <set>
@@ -58,25 +59,82 @@ struct ParameterValue {
     }
 };
 
-// Parameter metadata
+// Parameter metadata. Plain data on purpose: every operator's getParameterInfo() then compiles
+// to a copy of a small constant table instead of building std::strings and vectors (that
+// construction code was ~90 KB of firmware across the operators).
+
+// A name, label or option text: a string literal, compared by content (never by pointer).
+struct ParamName {
+    const char* s;
+    ParamName(const char* str = "") : s(str) {}
+    const char* c_str() const { return s; }
+    bool operator==(const char* o) const { return strcmp(s, o) == 0; }
+    bool operator==(const std::string& o) const { return o == s; }
+    bool operator!=(const char* o) const { return !(*this == o); }
+};
+inline bool operator==(const std::string& a, const ParamName& b) { return a == b.s; }
+inline std::string operator+(const std::string& a, const ParamName& b) { return a + b.s; }
+
+// A SELECT's option labels: a static array (see PARAM_OPTIONS).
+struct ParamOptions {
+    const char* const* items;
+    size_t count;
+    ParamOptions() : items(nullptr), count(0) {}
+    ParamOptions(const char* const* i, size_t n) : items(i), count(n) {}
+    size_t size() const { return count; }
+    bool empty() const { return count == 0; }
+    ParamName operator[](size_t i) const { return ParamName(items[i]); }
+};
+// PARAM_OPTIONS("Normal", "Add") → the labels as a static array, no allocation.
+#define PARAM_OPTIONS(...) ([]() -> ParamOptions { \
+    static const char* const o_[] = { __VA_ARGS__ }; return ParamOptions(o_, sizeof(o_) / sizeof(o_[0])); }())
+
+// A default / min / max: like ParameterValue but without its std::string (text defaults are
+// literals), so it's trivially copyable. Converts to ParameterValue where a value is needed.
+struct ParamLiteral {
+    ParameterValue::Type type;
+    union {
+        float floatVal;
+        int intVal;
+        bool boolVal;
+        CRGB colorVal;
+    };
+    const char* stringVal;
+    ParamLiteral() : type(ParameterValue::FLOAT), floatVal(0.0f), stringVal("") {}
+    ParamLiteral(float f) : type(ParameterValue::FLOAT), floatVal(f), stringVal("") {}
+    ParamLiteral(double f) : type(ParameterValue::FLOAT), floatVal((float)f), stringVal("") {}
+    ParamLiteral(int i) : type(ParameterValue::INT), intVal(i), stringVal("") {}
+    ParamLiteral(bool b) : type(ParameterValue::BOOL), boolVal(b), stringVal("") {}
+    ParamLiteral(CRGB c) : type(ParameterValue::COLOR), colorVal(c), stringVal("") {}
+    ParamLiteral(const char* str) : type(ParameterValue::STRING), floatVal(0.0f), stringVal(str) {}
+    operator ParameterValue() const {
+        switch (type) {
+            case ParameterValue::INT: return ParameterValue(intVal);
+            case ParameterValue::BOOL: return ParameterValue(boolVal);
+            case ParameterValue::COLOR: return ParameterValue(colorVal);
+            case ParameterValue::STRING: return ParameterValue(stringVal);
+            default: return ParameterValue(floatVal);
+        }
+    }
+};
+
 struct ParameterInfo {
-    std::string name;
-    std::string label;
+    ParamName name;
+    ParamName label;
     enum Type { FLOAT, INT, BOOL, COLOR, SELECT, STRING } type; // STRING last: keeps existing values stable
-    ParameterValue defaultValue;
-    ParameterValue minValue;
-    ParameterValue maxValue;
-    std::vector<std::string> options; // For SELECT type
-    
-    ParameterInfo(const std::string& n, const std::string& l, Type t, ParameterValue def)
+    ParamLiteral defaultValue;
+    ParamLiteral minValue;
+    ParamLiteral maxValue;
+    ParamOptions options; // For SELECT type
+
+    ParameterInfo(const char* n, const char* l, Type t, ParamLiteral def)
         : name(n), label(l), type(t), defaultValue(def) {}
-        
-    ParameterInfo(const std::string& n, const std::string& l, Type t, ParameterValue def, 
-                  ParameterValue min, ParameterValue max)
+
+    ParameterInfo(const char* n, const char* l, Type t, ParamLiteral def,
+                  ParamLiteral min, ParamLiteral max)
         : name(n), label(l), type(t), defaultValue(def), minValue(min), maxValue(max) {}
-        
-    ParameterInfo(const std::string& n, const std::string& l, Type t, ParameterValue def,
-                  const std::vector<std::string>& opts)
+
+    ParameterInfo(const char* n, const char* l, Type t, ParamLiteral def, ParamOptions opts)
         : name(n), label(l), type(t), defaultValue(def), options(opts) {}
 };
 

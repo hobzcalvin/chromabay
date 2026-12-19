@@ -51,7 +51,7 @@ public:
     const char* getDisplayName() const override { return "Polar Warp"; }
     std::vector<ParameterInfo> getParameterInfo() const override {
         return {
-            ParameterInfo("mode", "Mode", ParameterInfo::SELECT, 0, std::vector<std::string>{ "Tunnel", "Unwrap" }),
+            ParameterInfo("mode", "Mode", ParameterInfo::SELECT, 0, PARAM_OPTIONS( "Tunnel", "Unwrap" )),
             ParameterInfo("repeat", "Repeat", ParameterInfo::FLOAT, 1.0f, 0.25f, 8.0f),
             ParameterInfo("twist", "Twist", ParameterInfo::FLOAT, 0.0f, -2.0f, 2.0f),
             ParameterInfo("flow", "Flow", ParameterInfo::FLOAT, 0.0f, -2.0f, 2.0f),

@@ -33,7 +33,7 @@ public:
             ParameterInfo("amount", "Amount", ParameterInfo::FLOAT, 0.06f, 0.0f, 0.5f),
             ParameterInfo("angle", "Angle", ParameterInfo::FLOAT, 0.0f, 0.0f, 360.0f),
             ParameterInfo("wobble", "Wobble (/sec)", ParameterInfo::FLOAT, 0.0f, 0.0f, 5.0f),
-            ParameterInfo("edge", "Edges", ParameterInfo::SELECT, 1, std::vector<std::string>{ "Clamp", "Wrap" })
+            ParameterInfo("edge", "Edges", ParameterInfo::SELECT, 1, PARAM_OPTIONS( "Clamp", "Wrap" ))
         };
     }
 };

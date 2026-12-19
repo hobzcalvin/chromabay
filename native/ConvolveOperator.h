@@ -91,7 +91,7 @@ public:
     std::vector<ParameterInfo> getParameterInfo() const override {
         return {
             ParameterInfo("preset", "Preset", ParameterInfo::SELECT, 2,
-                std::vector<std::string>{ "Custom", "Sharpen", "Edge Detect", "Emboss", "Outline" }),
+                PARAM_OPTIONS( "Custom", "Sharpen", "Edge Detect", "Emboss", "Outline" )),
             ParameterInfo("amount", "Amount", ParameterInfo::FLOAT, 1.0f, 0.0f, 1.0f),
             ParameterInfo("k1", "k1", ParameterInfo::FLOAT, 0.0f, -8.0f, 8.0f),
             ParameterInfo("k2", "k2", ParameterInfo::FLOAT, 0.0f, -8.0f, 8.0f),

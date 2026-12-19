@@ -45,7 +45,7 @@ public:
         return {
             ParameterInfo("color", "Color", ParameterInfo::COLOR, CRGB(255, 120, 0)),
             ParameterInfo("brightness", "Brightness", ParameterInfo::FLOAT, 1.0f, 0.0f, 1.0f),
-            ParameterInfo("effect", "Effect", ParameterInfo::SELECT, 0, std::vector<std::string>{ "Steady", "Pulse", "Strobe" }),
+            ParameterInfo("effect", "Effect", ParameterInfo::SELECT, 0, PARAM_OPTIONS( "Steady", "Pulse", "Strobe" )),
             ParameterInfo("rate", "Rate (Hz, Pulse / Strobe)", ParameterInfo::FLOAT, 1.0f, 0.01f, 20.0f),
             ParameterInfo("duty", "On fraction (Strobe)", ParameterInfo::FLOAT, 0.1f, 0.01f, 0.9f)
         };

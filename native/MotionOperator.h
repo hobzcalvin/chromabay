@@ -92,8 +92,8 @@ public:
     std::vector<ParameterInfo> getParameterInfo() const override {
         return {
             ParameterInfo("mode", "Show", ParameterInfo::SELECT, BALL,
-                std::vector<std::string>{ "Ball", "Horizon", "Tilt → R/G/B", "Shake", "Tap" }),
-            ParameterInfo("color", "Color", ParameterInfo::COLOR, ParameterValue(CRGB(255, 255, 255))),
+                PARAM_OPTIONS( "Ball", "Horizon", "Tilt → R/G/B", "Shake", "Tap" )),
+            ParameterInfo("color", "Color", ParameterInfo::COLOR, CRGB(255, 255, 255)),
             ParameterInfo("gain", "Gain", ParameterInfo::FLOAT, 1.0f, 0.0f, 4.0f),
             ParameterInfo("size", "Ball size", ParameterInfo::FLOAT, 0.18f, 0.02f, 0.5f)
         };

@@ -157,8 +157,8 @@ public:
     const char* getDisplayName() const override { return "Code"; }
     std::vector<ParameterInfo> getParameterInfo() const override {
         std::vector<ParameterInfo> v;
-        v.push_back(ParameterInfo("code", "Code", ParameterInfo::STRING, std::string("")));
-        v.push_back(ParameterInfo("src", "Source", ParameterInfo::STRING, std::string("")));
+        v.push_back(ParameterInfo("code", "Code", ParameterInfo::STRING, ""));
+        v.push_back(ParameterInfo("src", "Source", ParameterInfo::STRING, ""));
         static const char* pn[8] = { "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8" };
         static const char* pl[8] = { "Param 1", "Param 2", "Param 3", "Param 4", "Param 5", "Param 6", "Param 7", "Param 8" };
         for (int i = 0; i < 8; i++) v.push_back(ParameterInfo(pn[i], pl[i], ParameterInfo::FLOAT, 0.0f, 0.0f, 1.0f));

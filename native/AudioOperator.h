@@ -103,12 +103,12 @@ public:
     std::vector<ParameterInfo> getParameterInfo() const override {
         return {
             ParameterInfo("mode", "Show", ParameterInfo::SELECT, SPECTRUM,
-                std::vector<std::string>{ "Level", "Bass/Mid/Treble → R/G/B", "Spectrum", "Bars", "Beat" }),
+                PARAM_OPTIONS( "Level", "Bass/Mid/Treble → R/G/B", "Spectrum", "Bars", "Beat" )),
             ParameterInfo("axis", "Frequency axis", ParameterInfo::SELECT, HORIZONTAL,
-                std::vector<std::string>{ "Horizontal", "Vertical", "Center out" }),
+                PARAM_OPTIONS( "Horizontal", "Vertical", "Center out" )),
             ParameterInfo("gain", "Gain", ParameterInfo::FLOAT, 1.0f, 0.0f, 4.0f),
-            ParameterInfo("color", "Color", ParameterInfo::COLOR, ParameterValue(CRGB(255, 255, 255))),
-            ParameterInfo("peaks", "Peak markers", ParameterInfo::BOOL, ParameterValue(true))
+            ParameterInfo("color", "Color", ParameterInfo::COLOR, CRGB(255, 255, 255)),
+            ParameterInfo("peaks", "Peak markers", ParameterInfo::BOOL, true)
         };
     }
 

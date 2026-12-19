@@ -92,7 +92,7 @@ public:
 
     std::vector<ParameterInfo> getParameterInfo() const override {
         return {
-            ParameterInfo("type", "Type", ParameterInfo::SELECT, 0, std::vector<std::string>{ "Box", "Gaussian" }),
+            ParameterInfo("type", "Type", ParameterInfo::SELECT, 0, PARAM_OPTIONS( "Box", "Gaussian" )),
             ParameterInfo("radius", "Radius", ParameterInfo::FLOAT, 0.12f, 0.0f, 1.0f),
             ParameterInfo("amount", "Amount", ParameterInfo::FLOAT, 1.0f, 0.0f, 1.0f)
         };

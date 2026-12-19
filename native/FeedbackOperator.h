@@ -159,7 +159,7 @@ public:
             ParameterInfo("dx", "Drift X /sec", ParameterInfo::FLOAT, 0.0f, -1.0f, 1.0f),
             ParameterInfo("dy", "Drift Y /sec", ParameterInfo::FLOAT, 0.0f, -1.0f, 1.0f),
             ParameterInfo("mode", "Blend", ParameterInfo::SELECT, 0,
-                std::vector<std::string>{ "Lighten", "Add", "Screen", "Smooth" })
+                PARAM_OPTIONS( "Lighten", "Add", "Screen", "Smooth" ))
         };
     }
 };

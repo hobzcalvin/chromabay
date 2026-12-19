@@ -98,7 +98,7 @@ public:
             ParameterInfo("saturation", "Saturation", ParameterInfo::FLOAT, 255.0f, 0.0f, 255.0f),
             ParameterInfo("octaves", "Octaves", ParameterInfo::INT, 1, 1, 6),
             ParameterInfo("warp", "Warp", ParameterInfo::FLOAT, 0.0f, 0.0f, 2.0f),
-            ParameterInfo("drives", "Noise drives", ParameterInfo::SELECT, 0, std::vector<std::string>{ "Hue", "Brightness", "Both" })
+            ParameterInfo("drives", "Noise drives", ParameterInfo::SELECT, 0, PARAM_OPTIONS( "Hue", "Brightness", "Both" ))
         };
     }
 };

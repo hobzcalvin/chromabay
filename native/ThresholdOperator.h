@@ -29,7 +29,7 @@ public:
         return {
             ParameterInfo("level", "Level", ParameterInfo::FLOAT, 0.5f, 0.0f, 1.0f),
             ParameterInfo("softness", "Softness", ParameterInfo::FLOAT, 0.05f, 0.0f, 1.0f),
-            ParameterInfo("mode", "Output", ParameterInfo::SELECT, 0, std::vector<std::string>{ "White / black", "Keep color" }),
+            ParameterInfo("mode", "Output", ParameterInfo::SELECT, 0, PARAM_OPTIONS( "White / black", "Keep color" )),
             ParameterInfo("invert", "Invert", ParameterInfo::BOOL, false)
         };
     }

@@ -92,14 +92,14 @@ public:
 
     std::vector<ParameterInfo> getParameterInfo() const override {
         return {
-            ParameterInfo("format", "Format", ParameterInfo::SELECT, 0, std::vector<std::string>{ "24-hour", "12-hour" }),
-            ParameterInfo("seconds", "Show seconds", ParameterInfo::BOOL, ParameterValue(false)),
-            ParameterInfo("color", "Color", ParameterInfo::COLOR, ParameterValue(CRGB(255, 255, 255))),
+            ParameterInfo("format", "Format", ParameterInfo::SELECT, 0, PARAM_OPTIONS( "24-hour", "12-hour" )),
+            ParameterInfo("seconds", "Show seconds", ParameterInfo::BOOL, false),
+            ParameterInfo("color", "Color", ParameterInfo::COLOR, CRGB(255, 255, 255)),
             ParameterInfo("hours", "Hours from local time", ParameterInfo::INT, 0, -23, 23),
             ParameterInfo("size", "Size", ParameterInfo::SELECT, 0,
-                std::vector<std::string>{ "Fit screen", "Small", "Medium", "Large" }),
+                PARAM_OPTIONS( "Fit screen", "Small", "Medium", "Large" )),
             ParameterInfo("layout", "Layout", ParameterInfo::SELECT, 0,
-                std::vector<std::string>{ "Auto", "One line", "Stacked" }),
+                PARAM_OPTIONS( "Auto", "One line", "Stacked" )),
             ParameterInfo("x", "Move right (px)", ParameterInfo::INT, 0, -64, 64),
             ParameterInfo("y", "Move down (px)", ParameterInfo::INT, 0, -64, 64)
         };

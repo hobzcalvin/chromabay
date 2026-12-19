@@ -62,7 +62,7 @@ public:
         return {
             ParameterInfo("cells", "Cells", ParameterInfo::INT, 10, 1, 32),
             ParameterInfo("speed", "Speed", ParameterInfo::FLOAT, 0.2f, -2.0f, 2.0f),
-            ParameterInfo("mode", "Show", ParameterInfo::SELECT, 0, std::vector<std::string>{ "Cells", "Distance", "Edges" }),
+            ParameterInfo("mode", "Show", ParameterInfo::SELECT, 0, PARAM_OPTIONS( "Cells", "Distance", "Edges" )),
             ParameterInfo("hue_spread", "Hue spread", ParameterInfo::FLOAT, 255.0f, 0.0f, 255.0f),
             ParameterInfo("hue", "Base hue", ParameterInfo::FLOAT, 0.0f, 0.0f, 255.0f),
             ParameterInfo("saturation", "Saturation", ParameterInfo::FLOAT, 255.0f, 0.0f, 255.0f)

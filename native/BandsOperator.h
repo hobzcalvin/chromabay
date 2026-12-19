@@ -113,7 +113,7 @@ public:
             ParameterInfo("count", "Bands", ParameterInfo::INT, 5, 1, 16),
             ParameterInfo("width", "Width", ParameterInfo::FLOAT, 0.15f, 0.02f, 1.0f),
             ParameterInfo("speed", "Speed (%/sec)", ParameterInfo::FLOAT, 25.0f, -200.0f, 200.0f),
-            ParameterInfo("motion", "Motion", ParameterInfo::SELECT, 0, std::vector<std::string>{ "Scroll", "Bounce", "Wander" }),
+            ParameterInfo("motion", "Motion", ParameterInfo::SELECT, 0, PARAM_OPTIONS( "Scroll", "Bounce", "Wander" )),
             ParameterInfo("angle", "Angle", ParameterInfo::FLOAT, 90.0f, 0.0f, 360.0f),
             ParameterInfo("spread", "Spread", ParameterInfo::FLOAT, 0.0f, 0.0f, 1.0f),
             ParameterInfo("saturation", "Saturation", ParameterInfo::INT, 255, 0, 255)

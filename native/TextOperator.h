@@ -83,8 +83,8 @@ public:
 
     std::vector<ParameterInfo> getParameterInfo() const override {
         return {
-            ParameterInfo("text", "Text", ParameterInfo::STRING, ParameterValue(std::string("ChromaBay"))),
-            ParameterInfo("scroll", "Scroll", ParameterInfo::BOOL, ParameterValue(true)),
+            ParameterInfo("text", "Text", ParameterInfo::STRING, "ChromaBay"),
+            ParameterInfo("scroll", "Scroll", ParameterInfo::BOOL, true),
             ParameterInfo("speed", "Speed (px/s)", ParameterInfo::FLOAT, 15.0f, 0.0f, 100.0f),
             ParameterInfo("hue", "Hue", ParameterInfo::FLOAT, 0.0f, 0.0f, 255.0f),
             ParameterInfo("saturation", "Saturation", ParameterInfo::FLOAT, 255.0f, 0.0f, 255.0f)
