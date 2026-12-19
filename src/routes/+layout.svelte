@@ -56,6 +56,54 @@
     location.replace(list?.some((c) => c.id === m[1]) ? `/x/${m[1]}/` : (m[2] || '/') + location.search);
   }
 
+  // On-screen keyboard: iOS doesn't resize the page for the keyboard, it pans the whole
+  // layout viewport up so the caret stays visible — which dragged the bottom nav up above
+  // the keyboard (and pushed the top of the page under the status bar). While a text field
+  // is focused and the visual viewport has shrunk, pin the app to the visible area above the
+  // keyboard and hide the nav: it stays at the bottom, behind the keyboard, never shown.
+  function isEditable(el: Element | null): boolean {
+    if (!el) return false;
+    if (el instanceof HTMLTextAreaElement) return true;
+    if (el instanceof HTMLInputElement) return !['button', 'checkbox', 'radio', 'range', 'color', 'file', 'submit', 'reset', 'image'].includes(el.type);
+    return (el as HTMLElement).isContentEditable === true;
+  }
+  function watchKeyboard(): () => void {
+    const vv = window.visualViewport;
+    if (!vv) return () => {};
+    const root = document.documentElement;
+    let fullHeight = vv.height;
+    let raf = 0;
+    function update() {
+      raf = 0;
+      const editing = isEditable(document.activeElement);
+      // The un-keyboarded height: whatever the viewport is while nothing is being typed into
+      // (so plain window resizes / rotations on desktop just move the baseline).
+      if (!editing || vv!.height > fullHeight) fullHeight = vv!.height;
+      const open = editing && vv!.scale <= 1.01 && vv!.height < fullHeight - 120;
+      root.classList.toggle('keyboard-open', open);
+      if (open) {
+        root.style.setProperty('--kb-top', `${vv!.offsetTop}px`);
+        root.style.setProperty('--kb-height', `${vv!.height}px`);
+        // Undo any page pan iOS applied; the content area scrolls the caret into view itself.
+        if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0);
+      }
+    }
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(update); };
+    vv.addEventListener('resize', schedule);
+    vv.addEventListener('scroll', schedule);
+    document.addEventListener('focusin', schedule);
+    document.addEventListener('focusout', schedule);
+    update();
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      vv.removeEventListener('resize', schedule);
+      vv.removeEventListener('scroll', schedule);
+      document.removeEventListener('focusin', schedule);
+      document.removeEventListener('focusout', schedule);
+      root.classList.remove('keyboard-open');
+    };
+  }
+
   onMount(() => {
     checkChannel();
     loadCurrentPatternIntoFlow();
@@ -92,7 +140,10 @@
       setTimeout(setVHProperty, 100);
     });
     
+    const stopKeyboardWatch = watchKeyboard();
+
     return () => {
+      stopKeyboardWatch();
       window.removeEventListener('keydown', onReportKey);
       window.removeEventListener('resize', setVHProperty);
       window.removeEventListener('orientationchange', setVHProperty);
@@ -216,6 +267,16 @@
       height: calc(var(--vh, 1vh) * 100);
     }
   }
+
+  /* Keyboard up (see watchKeyboard): the app occupies exactly the visible area above the
+     keyboard and the nav is hidden behind it, so the nav never rides up with the page. */
+  :global(html.keyboard-open) .app-container {
+    position: fixed;
+    top: var(--kb-top, 0px);
+    left: 0;
+    height: var(--kb-height, 100%);
+  }
+  :global(html.keyboard-open) .bottom-nav { display: none; }
 
   /* Content area - this will naturally size to fill available space */
   .channel-banner {
