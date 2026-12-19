@@ -1,7 +1,7 @@
 {
-  "version": "1.2.418",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.418.zip",
-  "buildDate": "2026-12-19T07:04:09Z",
-  "commitHash": "99eb4657a4c189916c9a487e95026ff96ff226e5",
-  "commitMessage": "iOS WiFi discovery: drop found devices when the phone leaves the LAN (WiFi off, airplane mode)"
+  "version": "1.2.419",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.419.zip",
+  "buildDate": "2026-12-19T19:01:19Z",
+  "commitHash": "e29d982cb4ac7cf22ec8833778004faecf110038",
+  "commitMessage": "Design note: network strips (DDP/Art-Net out) and leader-rendered device groups"
 }
