@@ -16,7 +16,9 @@ const GENERATORS = new Set<string>([
 ]);
 
 // Operators that read BOTH inputs (named `inputBuffer1` and `inputBuffer2` in render()).
-const DUAL_INPUT = new Set<string>(['blend', 'displace']);
+// `script` (the Code node) always offers both: its program decides whether it reads `in1`/`in2`
+// (an unconnected input is simply black), so a pure generator script just leaves them empty.
+const DUAL_INPUT = new Set<string>(['blend', 'displace', 'script']);
 
 /** 0 = generator (no input), 1 = transform (+ the Output node), 2 = blend. */
 export function operatorInputCount(type: string | undefined): 0 | 1 | 2 {

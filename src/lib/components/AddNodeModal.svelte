@@ -27,18 +27,19 @@
   const isGeneratorOp = (type: string) => isGeneratorType(type);
 
   const ops = $derived(nodeTypes.filter((n) => n && n.type && n.type !== 'output'));
-  // Special generators, in this order: sound, motion, time, then test images. They're still
+  // Special generators, in this order: Code (a program; its inputs are optional), sound,
+  // motion, time, then test images. They're still
   // generators (no image input); they get their own section so Generators stays about looks.
-  const SPECIAL = ['audio', 'motion', 'sand', 'fluid', 'gforce', 'clock', 'test', 'venn'];
+  const SPECIAL = ['script', 'audio', 'motion', 'sand', 'fluid', 'gforce', 'clock', 'test', 'venn'];
   const byName = (a: any, b: any) => String(a.name).localeCompare(String(b.name));
   const sections = $derived(open ? [
     { title: 'Generators', gen: true,
       list: ops.filter((n) => isGeneratorOp(n.type) && !SPECIAL.includes(n.type)).sort(byName) },
-    { title: 'Special', hint: 'sound, motion, time, test images', gen: true,
+    { title: 'Special', hint: 'your own code, sound, motion, time, test images', gen: true,
       list: ops.filter((n) => SPECIAL.includes(n.type)).sort((a, b) => SPECIAL.indexOf(a.type) - SPECIAL.indexOf(b.type)) },
     // Blend first: it's how two chains become one, the modifier reached for most.
     { title: 'Modifiers', gen: false,
-      list: ops.filter((n) => !isGeneratorOp(n.type)).sort((a, b) => (b.type === 'blend' ? 1 : 0) - (a.type === 'blend' ? 1 : 0) || byName(a, b)) },
+      list: ops.filter((n) => !isGeneratorOp(n.type) && !SPECIAL.includes(n.type)).sort((a, b) => (b.type === 'blend' ? 1 : 0) - (a.type === 'blend' ? 1 : 0) || byName(a, b)) },
   ].filter((sec) => sec.list.length > 0) : []);
 
   function pick(nodeType: any) {

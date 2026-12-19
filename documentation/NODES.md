@@ -8,6 +8,11 @@ WLED's particle-system effects. All are resolution-independent: coordinates are 
 against the display's long side, so a pattern looks the same on a 16×16 and a 64×32 matrix, and
 a 1-row strip shows a slice through the middle.
 
+For anything the nodes don't cover, the **Code** node (`script`) takes a program written in
+ChromaScript: per-pixel code like Pixelblaze, plus hydra's whole texture vocabulary as chainable
+functions (`osc(10).modulate(noise(3)).kaleid(5)`). The app compiles it to compact bytecode that
+the board runs. See [CHROMASCRIPT.md](CHROMASCRIPT.md).
+
 ## Generators
 
 | Node | What it makes | Typical use |
@@ -58,8 +63,9 @@ a 1-row strip shows a slice through the middle.
 ## Where nodes appear in Add Node
 
 - **Generators**: make a look from nothing (Plasma, Rainbow, Oscillator, Text, ...).
-- **Special**: generators driven by something outside the pattern: Audio, Motion, Sand, Fluid,
-  G-Force, Clock; then the test images (Test Rectangle, Venn).
+- **Special**: Code first (your own program; its two inputs are optional), then generators
+  driven by something outside the pattern: Audio, Motion, Sand, Fluid, G-Force, Clock; then the
+  test images (Test Rectangle, Venn).
 - **Modifiers**: everything that takes an input, one or two; Blend first.
 
 ## Merged nodes

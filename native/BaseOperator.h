@@ -102,6 +102,9 @@ public:
     virtual const char* getName() const = 0; // Short lowercase name for serialization/lookups
     virtual const char* getDisplayName() const = 0;
     virtual std::vector<ParameterInfo> getParameterInfo() const = 0;
+    // Operator-specific status bits for the app (0 = fine). The Code node reports bad bytecode
+    // and runaway loops here (ChromaScript::Status).
+    virtual int getStatus() const { return 0; }
     
     // Integrated animation phase. Operators that used `timestampMs * rate` should instead call
     // advancePhase(deltaTimeMs, rate) and use the returned value. This accumulates ∫rate·dt, which

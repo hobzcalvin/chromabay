@@ -4,6 +4,7 @@ import { clearNodeInteractiveParameters } from './stores/interactiveStore';
 import { getModulator, modulatorSeedFor } from './stores/modulatorStore';
 import { renderConfig, type RenderConfig } from './renderConfig';
 import { operatorInputCount, isDualInputType } from './operatorArity';
+import { SCRIPT_TYPE, scriptSlotParameters } from './script/nodeParams';
 import { screenScratch } from './ledDisplay';
 const nodeThumbToScreen = screenScratch();
 
@@ -26,6 +27,8 @@ export interface Parameter {
   min?: number;
   max?: number;
   options?: { value: string; label: string }[];
+  /** Code-node sliders: stored 0..1, shown in the program's lo..hi units. */
+  scaled?: { lo: number; hi: number };
 }
 
 // Store for parameter values - keyed by nodeId, then by parameter name
@@ -729,6 +732,21 @@ if (typeof window !== 'undefined') {
 // Helper function to get node definition by type
 export function getNodeDefinition(type: string): NodeDefinition | undefined {
   return NODE_TYPES.find(node => node.type === type);
+}
+
+/**
+ * A node's definition as the UI should present it. Same as getNodeDefinition except for the
+ * Code node, whose controls come from its program's `param` declarations (the raw slots
+ * code/src/p1..p8/c1..c4 stay in getNodeDefinition for rendering and serialization).
+ * Pass `allParams` (e.g. $nodeParameters) from a component so it re-derives reactively.
+ */
+export function getNodeDefinitionFor(nodeId: string, type: string,
+                                     allParams?: Map<string, Map<string, any>>): NodeDefinition | undefined {
+  const def = getNodeDefinition(type);
+  if (!def || type !== SCRIPT_TYPE) return def;
+  const all = allParams ?? get(nodeParameters);
+  const src = all.get(nodeId)?.get('src');
+  return { ...def, params: scriptSlotParameters(src) as Parameter[] };
 }
 
 // Define the 3 vertical lanes for node snapping

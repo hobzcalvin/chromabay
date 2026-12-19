@@ -70,6 +70,8 @@
 #include "SandOperator.h"
 #include "FluidOperator.h"
 #include "GForceOperator.h"
+// Programmable: ChromaScript (documentation/CHROMASCRIPT.md)
+#include "ScriptOperator.h"
 
 // Add your new operators here:
 // #include "RainbowOperator.h"

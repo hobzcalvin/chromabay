@@ -5,10 +5,12 @@
  * removed (and a renamed or shared pattern never carries a stale one).
  *
  * "Uses audio" means an Audio node, or any parameter automation following the audio input
- * (the 🎵 shapes in native/Modulation.h: Volume … Beat ramp).
+ * (the 🎵 shapes in native/Modulation.h: Volume … Beat ramp), or a Code node whose program
+ * reads `audio.*` (flagged in its compiled header).
  */
 import type { SerializedPattern } from './patternSerializer';
 import { isAudioShape, isMotionShape } from './stores/modulatorStore';
+import { codeUsesAudio, codeUsesMotion } from './script/index';
 
 export const AUDIO_MARK = '🎤';
 /** Patterns that react to the motion sensor (Motion / Sand / Fluid nodes, or motion automation). */
@@ -19,7 +21,25 @@ const MOTION_NODES = ['motion', 'sand', 'fluid', 'gforce'];
 export function patternUsesAudio(p: SerializedPattern | null | undefined): boolean {
   if (!p || !Array.isArray(p.nodes)) return false;
   return p.nodes.some((n) =>
-    n?.t === 'audio' || (n?.m != null && Object.values(n.m).some((c) => c && isAudioShape(Number(c.s)))));
+    n?.t === 'audio' || (n?.t === 'script' && codeUsesAudio(n.p?.code)) || (n?.m != null && Object.values(n.m).some((c) => c && isAudioShape(Number(c.s)))));
+}
+
+/**
+ * The editor's node types for liveUsesAudio/liveUsesMotion. A Code node counts as an 'audio'
+ * and/or 'motion' node when its program reads those inputs.
+ */
+export function liveNodeTypes(nodes: { id: string; data?: any }[], params: Map<string, Map<string, any>>): string[] {
+  const out: string[] = [];
+  for (const n of nodes) {
+    const t = String(n.data?.type ?? '');
+    out.push(t);
+    if (t === 'script') {
+      const code = params.get(n.id)?.get('code');
+      if (codeUsesAudio(code)) out.push('audio');
+      if (codeUsesMotion(code)) out.push('motion');
+    }
+  }
+  return out;
 }
 
 /** The same test on the editor's live state: node types, and the shapes of every automation. */
@@ -31,7 +51,7 @@ export function liveUsesAudio(nodeTypes: string[], modShapes: number[]): boolean
 export function patternUsesMotion(p: SerializedPattern | null | undefined): boolean {
   if (!p || !Array.isArray(p.nodes)) return false;
   return p.nodes.some((n) =>
-    MOTION_NODES.includes(n?.t) || (n?.m != null && Object.values(n.m).some((c) => c && isMotionShape(Number(c.s)))));
+    MOTION_NODES.includes(n?.t) || (n?.t === 'script' && codeUsesMotion(n.p?.code)) || (n?.m != null && Object.values(n.m).some((c) => c && isMotionShape(Number(c.s)))));
 }
 
 /** The same test on the editor's live state. */

@@ -458,6 +458,14 @@ extern "C" {
         }
     }
     
+    // Operator status bits (0 = fine); the Code node's are ChromaScript::Status.
+    EMSCRIPTEN_KEEPALIVE
+    int getOperatorStatus(int operatorId) {
+        if (operatorId >= 0 && operatorId < (int)activeOperators.size() && activeOperators[operatorId])
+            return activeOperators[operatorId]->getStatus();
+        return 0;
+    }
+
     // ========================================
     // BUFFER UTILITY FUNCTIONS
     // ========================================

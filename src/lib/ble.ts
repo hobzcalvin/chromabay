@@ -1,4 +1,5 @@
 import { migrateLegacyPattern } from './legacyOperators';
+import { stripAppOnlyParams } from './script/nodeParams';
 import { BleClient, numbersToDataView, dataViewToNumbers, dataViewToText, textToDataView } from '@capacitor-community/bluetooth-le';
 import { Capacitor } from '@capacitor/core';
 // @ts-ignore - MessagePack types issue
@@ -1572,7 +1573,7 @@ export async function syncPatternToAllDevices(only?: string[]): Promise<void> {
     console.log('Serialized pattern:', serializedPattern);
 
     // Encode as MessagePack
-    const msgpackData = msgpackEncode({ ...serializedPattern, lib: false }) as Uint8Array;
+    const msgpackData = msgpackEncode({ ...stripAppOnlyParams(serializedPattern), lib: false }) as Uint8Array;
     bleEvent('pattern push (live)', { name: serializedPattern?.meta?.name ?? '', bytes: msgpackData.byteLength, nodes: serializedPattern?.nodes?.length ?? 0, devices: deviceIds.length });
 
     console.log(`Pattern serialized: ${msgpackData.byteLength} bytes`);
@@ -1636,7 +1637,7 @@ export async function sendSinglePatternToDevice(deviceId: string, pattern: any):
   // showing it (what's playing stays playing).
   const name: string = pattern?.meta?.name ?? '';
   // Retired node types are converted here: the firmware doesn't know them (legacyOperators.ts).
-  const clean = { ...migrateLegacyPattern(pattern), meta: { name, output: pattern?.meta?.output ?? 1 }, lib: true };
+  const clean = { ...stripAppOnlyParams(migrateLegacyPattern(pattern)), meta: { name, output: pattern?.meta?.output ?? 1 }, lib: true };
   invalidateDeviceCache(deviceId, 'lib');
   const msgpackData = msgpackEncode(clean) as Uint8Array;
   bleEvent('pattern push (library)', { ble_id: deviceId, name, bytes: msgpackData.byteLength }, { log: false });

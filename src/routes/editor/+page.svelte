@@ -3,10 +3,13 @@
   import { tick, onMount, onDestroy } from 'svelte';
   import { SvelteFlow, Controls, Background, BaseEdge, MarkerType, Position, type Node, type Edge, type Connection, useSvelteFlow, useViewport, getOutgoers } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/style.css';
-  import { flowNodes, flowEdges, nextNodeId, LANES, NODE_TYPES, createNodeFromType, getNodeDefinition, isValidConnectionWithBuffers, initializeDefaultPattern, loadSerializedPattern, isDirty, forceSyncCurrentPattern } from '$lib/flowStore';
+  import { flowNodes, flowEdges, nextNodeId, LANES, NODE_TYPES, createNodeFromType, getNodeDefinition, isValidConnectionWithBuffers, initializeDefaultPattern, loadSerializedPattern, isDirty, forceSyncCurrentPattern, nodeParameters } from '$lib/flowStore';
+  import { liveNodeTypes } from '$lib/patternAudio';
   import PatternNode from '$lib/PatternNode.svelte';
   import LaneBackground from '$lib/components/LaneBackground.svelte';
   import NodeParameterEditor from '$lib/components/NodeParameterEditor.svelte';
+  import CodeEditor from '$lib/components/CodeEditor.svelte';
+  import { codeEditorNodeId } from '$lib/stores/codeEditorStore';
   import PatternActions from '$lib/components/PatternActions.svelte';
   import { loadPatterns, currentPattern, importLibraryPattern, switchToPattern } from '$lib/stores/patternsStore';
   import { patternBlobFromHash, decodeBlobToPattern } from '$lib/shareLink';
@@ -113,7 +116,7 @@
   
   // Add Pattern Node dropdown state
   // Only offer the preview-audio button when the pattern reacts to audio at all.
-  let liveTypes = $derived($flowNodes.map((n) => String(n.data?.type ?? '')));
+  let liveTypes = $derived(liveNodeTypes($flowNodes, $nodeParameters));
   let liveShapes = $derived([...$modulators.values()].flatMap((m) => [...m.values()].map((c) => c.shape)));
   let patternUsesAudio = $derived(usesAudio(liveTypes, liveShapes));
   // Likewise the preview-motion button (simulated rocking, or this phone's own sensor).
@@ -606,6 +609,10 @@
       {/if}
     </SvelteFlow>
   </div>
+  <!-- A Code node's program, full screen (opened from the node's popover). -->
+  {#if $codeEditorNodeId}
+    <CodeEditor nodeId={$codeEditorNodeId} onClose={() => codeEditorNodeId.set(null)} />
+  {/if}
 </main>
 
 <style>

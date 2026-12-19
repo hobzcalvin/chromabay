@@ -72,6 +72,9 @@ describe('operators', () => {
         render(op, W, H, picA, picB, [0, 16]);
       }
       if (RANDOM.has(op)) return;
+      // The Code node with no program draws nothing and reads nothing; its inputs depend on the
+      // program (src/lib/tests/script.test.ts covers in1/in2), and the editor always offers both.
+      if (op === 'script') { expect(operatorInputCount(op)).toBe(2); return; }
       const W = 24, H = 12;
       const base = render(op, W, H, picA, picB);
       // Feed both a busy picture and a smooth gradient: some operators (e.g. Displace with a

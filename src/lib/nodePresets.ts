@@ -3,6 +3,8 @@
 // only values that differ from the default, so changing a default would change every existing
 // pattern that relied on it. A preset is just what a NEW node starts with (and what its picker
 // thumbnail shows). App-only.
+import { scriptNodeValues } from './script/nodeParams';
+
 export const NEW_NODE_PRESETS: Record<string, Record<string, number | string>> = {
   // Solid Color can pulse and strobe; start it pulsing so that's discoverable.
   solid: { effect: 1 },
@@ -12,4 +14,6 @@ export const NEW_NODE_PRESETS: Record<string, Record<string, number | string>> =
   coloradjust: { hue_speed: 20 },
   // Fluid sits still unless the board moves; rain keeps it alive on a desk (or in the picker).
   fluid: { rain: 1 },
+  // Code starts with the starter program (source + its compiled bytecode + slot values).
+  script: scriptNodeValues(),
 };

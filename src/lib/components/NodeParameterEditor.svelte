@@ -1,13 +1,16 @@
 <script lang="ts">
   import { neutralValue } from '$lib/paramNeutral';
   import { onMount, onDestroy, tick } from 'svelte';
-  import { getNodeDefinition, setNodeParameter, getNodeParameter, deleteNode, nodeParameters, type Parameter } from '../flowStore';
+  import { getNodeDefinitionFor, setNodeParameter, getNodeParameter, deleteNode, nodeParameters, type Parameter } from '../flowStore';
   import { getParameterInteractive, setParameterInteractive, MAX_INTERACTIVE_PARAMS, interactiveParameters } from '../stores/interactiveStore';
   import { modulators, getModulator, setModulator, clearModulator, modulatorSeedFor, SHAPES, CLOCK_SHAPES, FIRST_MOTION_SHAPE, isAudioShape, isAudioLevelShape, isBeatLockedShape, isMotionShape, periodLabel, periodSuffix, type ModulatorConfig, type ModField } from '../stores/modulatorStore';
   import { flattenSvgPath, encodedToPath, PRESETS } from '../svgFlatten';
   import ColorWheel from './ColorWheel.svelte';
   import { findColorGroups, colorGroupOwned, hexToHueSat, hueSatToHex, type ColorGroup } from '../color';
   import type { Node } from '@xyflow/svelte';
+  import { codeEditorNodeId } from '../stores/codeEditorStore';
+  import { displaySlotValue } from '../script/nodeParams';
+  import { compileScript } from '../script/index';
 
   export let node: Node;
   export let onClose: () => void;
@@ -31,7 +34,12 @@
   export let deleteTimeout: ReturnType<typeof setTimeout> | undefined = undefined;
 
   let popoverElement: HTMLElement;
-  $: nodeDefinition = getNodeDefinition(node.data.type as string);
+  $: nodeDefinition = getNodeDefinitionFor(node.id, node.data.type as string, $nodeParameters);
+  // Code node: its controls are the program's `param`s; the program itself opens full screen.
+  $: isScript = node?.data?.type === 'script';
+  $: scriptSrc = isScript ? String($nodeParameters.get(node.id)?.get('src') ?? '') : '';
+  $: scriptInfo = isScript && scriptSrc ? compileScript(scriptSrc) : null;
+  function openCodeEditor() { codeEditorNodeId.set(node.id); onClose(); }
   
   // Reactive helper to get interactive state (subscribes to store changes)
   $: getParameterInteractiveReactive = (nodeId: string, paramName: string): boolean => {
@@ -123,6 +131,11 @@
   // Re-clamp after any content/anchor change (tick lets the DOM settle first). The ResizeObserver
   // (set up in onMount) covers content-driven size changes like opening the automation panel.
   $: if (visible && (top || left || caretX || caretY || caretSide || maxHeight || node || automating)) tick().then(clampToViewport);
+
+  // A Code-node slider's value in its own units: integers plain, else up to 2 decimals.
+  function fmtScaled(v: number): string {
+    return Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2));
+  }
 
   function getParameterValue(param: Parameter): any {
     const nodeParams = $nodeParameters.get(node.id);
@@ -493,6 +506,16 @@
   </div>
   
   <div class="popover-content">
+    {#if isScript && !automating}
+      <div class="script-panel">
+        <button type="button" class="code-btn" onclick={openCodeEditor}>✎ Edit code</button>
+        {#if !scriptSrc && $nodeParameters.get(node.id)?.get('code')}
+          <p class="script-note">This program came from a device, which keeps only the compiled code. Edit to replace it.</p>
+        {:else if scriptInfo?.stats}
+          <p class="script-note">{scriptInfo.stats.bytes} bytes · {scriptInfo.stats.instructions.pixel} ops per pixel</p>
+        {/if}
+      </div>
+    {/if}
     {#if automating}
       {@const p = automating}
       {@const cfg = getModReactive(p.name)}
@@ -620,7 +643,7 @@
                 ontouchmove={(e) => e.stopPropagation()}
                 ontouchend={(e) => sliderTouchEnd(param, e)}
               />
-              <span class="value-display">{getParameterValue(param).toFixed(2)}</span>
+              <span class="value-display">{param.scaled ? fmtScaled(displaySlotValue(param, Number(getParameterValue(param)))) : Number(getParameterValue(param)).toFixed(2)}</span>
             </div>
           {:else if param.type === 'boolean'}
             <div class="boolean-control">
@@ -793,6 +816,8 @@
           <p class="kernel-hint">Center is the pixel itself; the 8 around it are its neighbours. Weights are normalised by their sum (unless the sum is 0, e.g. edge kernels).</p>
         </div>
       {/if}
+    {:else if isScript}
+      <p class="no-parameters">Declare a <code>param</code> in the code to get a control here.</p>
     {:else}
       <p class="no-parameters">This node has no parameters to configure.</p>
     {/if}
@@ -1193,4 +1218,11 @@
   .svg-preset { background: #111827; border: 1px solid #374151; border-radius: 4px; color: #e5e7eb; padding: 4px 6px; font-size: 0.8rem; }
   .svg-d { background: #111827; border: 1px solid #374151; border-radius: 4px; color: #e5e7eb; padding: 6px; font-size: 0.75rem; font-family: monospace; resize: vertical; }
   .color-wheel-wrap { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 0; }
+  .script-panel { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+  .code-btn {
+    width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #4a9eff;
+    background: rgba(74, 158, 255, 0.15); color: #cfe4ff; font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  .code-btn:hover { background: rgba(74, 158, 255, 0.28); }
+  .script-note { margin: 0; font-size: 11px; color: #9aa4b2; }
 </style> 

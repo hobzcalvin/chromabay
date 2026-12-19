@@ -5,12 +5,12 @@ import RotaryKnob from '$lib/components/RotaryKnob.svelte';
 import ColorWheel from '$lib/components/ColorWheel.svelte';
 import { loadPatterns, currentPattern, patterns, switchToPattern } from '$lib/stores/patternsStore';
 import { loadSerializedPattern, selectPattern, initializeDefaultPattern, forceSyncCurrentPattern, 
-         flowNodes, flowEdges, nodeParameters, getNodeDefinition, setNodeParameter, type Parameter } from '$lib/flowStore';
+         flowNodes, flowEdges, nodeParameters, getNodeDefinitionFor, setNodeParameter, type Parameter } from '$lib/flowStore';
 import { interactiveParameters } from '$lib/stores/interactiveStore';
 import { findColorGroups, hexToHueSat, hueSatToHex } from '$lib/color';
 import { modulators, getModulator, setModulator, SHAPES, type ModField } from '$lib/stores/modulatorStore';
 import { exitCycle } from '$lib/stores/cycleStore';
-import { displayPatternName, liveUsesAudio, liveUsesMotion, withAudioMark } from '$lib/patternAudio';
+import { displayPatternName, liveUsesAudio, liveUsesMotion, withAudioMark, liveNodeTypes } from '$lib/patternAudio';
 import { connectedDevices } from '$lib/stores/deviceStore';
 import { deviceLayouts, syncDeviceLayout, shapeSize, type DeviceLayoutRecord } from '$lib/stores/deviceLayoutStore';
 import { previewChoice } from '$lib/stores/interactiveStore';
@@ -196,7 +196,7 @@ import { get } from 'svelte/store';
       }
       if (!contributes(nodeId)) continue; // not wired to Output: its knobs would do nothing
       
-      const nodeDefinition = getNodeDefinition(node.data.type as string);
+      const nodeDefinition = getNodeDefinitionFor(nodeId, node.data.type as string, currentNodeParams);
       if (!nodeDefinition) {
         console.log(`Node definition not found for type ${node.data.type}`);
         continue;
@@ -285,7 +285,7 @@ import { get } from 'svelte/store';
     for (const [nodeId, params] of currentModulators.entries()) {
       const node = currentNodes.find(n => n.id === nodeId);
       if (!node || !contributes(nodeId)) continue;
-      const nodeDefinition = getNodeDefinition(node.data.type as string);
+      const nodeDefinition = getNodeDefinitionFor(nodeId, node.data.type as string);
       if (!nodeDefinition) continue;
       for (const [paramName, cfg] of params.entries()) {
         const fields = cfg.interactive ?? [];
@@ -332,7 +332,7 @@ import { get } from 'svelte/store';
   // the knobs above regenerate reactively for the new pattern.
   $: currentPatternName = $currentPattern?.meta?.name ?? '';
   // Shown with 🎤 when the pattern reacts to sound, judged on what is loaded right now.
-  $: liveTypes = $flowNodes.map((n) => String(n.data?.type ?? ''));
+  $: liveTypes = liveNodeTypes($flowNodes, $nodeParameters);
   $: liveShapes = [...$modulators.values()].flatMap((m) => [...m.values()].map((c) => c.shape));
   $: currentShownName = withAudioMark(currentPatternName, liveUsesAudio(liveTypes, liveShapes), liveUsesMotion(liveTypes, liveShapes));
   let switching = false;

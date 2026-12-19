@@ -17,9 +17,9 @@
   import { authUser } from '$lib/stores/authStore';
   import { get } from 'svelte/store';
   import AddNodeModal from './AddNodeModal.svelte';
-  import { flowNodes } from '$lib/flowStore';
+  import { flowNodes, nodeParameters } from '$lib/flowStore';
   import { modulators } from '$lib/stores/modulatorStore';
-  import { liveUsesAudio, liveUsesMotion, withAudioMark } from '$lib/patternAudio';
+  import { liveUsesAudio, liveUsesMotion, withAudioMark, liveNodeTypes } from '$lib/patternAudio';
   
   // Props for Add Node functionality (NODE_TYPES removed - using store instead)
   let { showAddNodeDropdown = $bindable(false), addNodeDropdownRef = $bindable(), handleAddNode } = $props();
@@ -72,7 +72,7 @@
     patternName = name;
   });
   // Shown with 🎤 while the pattern reacts to sound; follows edits as they happen.
-  const liveTypes = $derived($flowNodes.map((n) => String(n.data?.type ?? '')));
+  const liveTypes = $derived(liveNodeTypes($flowNodes, $nodeParameters));
   const liveShapes = $derived([...$modulators.values()].flatMap((m) => [...m.values()].map((c) => c.shape)));
   const shownName = $derived(withAudioMark(patternName, liveUsesAudio(liveTypes, liveShapes), liveUsesMotion(liveTypes, liveShapes)));
   
