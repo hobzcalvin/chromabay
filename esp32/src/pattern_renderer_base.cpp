@@ -92,6 +92,7 @@ void PatternRendererBase::allocateBuffers() {
             buffers[i][j] = CRGB::Black;
         }
     }
+    allocatedPixels = totalPixels;
     buffersAllocated = true;
 }
 
@@ -187,6 +188,7 @@ void PatternRendererBase::deallocateBuffers() {
         delete[] buffers;
         buffers = nullptr;
         buffersAllocated = false;
+        allocatedPixels = 0;
     }
 }
 

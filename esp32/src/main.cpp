@@ -4603,10 +4603,17 @@ namespace RtStream {
     //  - otherwise at the end of the loop pass that drained the packets, as before;
     //  - and a held frame whose marker never comes is shown after HOLD_MAX_MS anyway, so a
     //    lost sync packet costs a short delay, not a frozen frame.
+    //
+    // The staging frame lives in the pattern renderer's lanes. Streaming pauses the pattern,
+    // lanes hold nothing between frames (operators keep their own state), and four full-canvas
+    // lanes almost always cover every strip's pixels. Only when they don't (many strips, or the
+    // renderer's buffers are released for an OTA) does it take memory of its own.
     static const uint32_t SYNC_MODE_MS = 4000;
     static const uint32_t HOLD_MAX_MS  = 500;
-    static std::vector<uint8_t> stage;   // 3 bytes per global pixel
+    static std::vector<CRGB> ownStage;   // used only when the lanes can't hold the frame
     static std::vector<uint8_t> touched; // 1 bit per global pixel: written since the last commit
+    static uint32_t stageSpan = 0;       // pixels the staging frame covers; 0 = paint directly
+    static uint32_t stageLanePx = 0;     // pixels per lane when staging on lanes, else 0
     static uint32_t stagedLo = UINT32_MAX, stagedHi = 0; // touched range, [lo, hi)
     static uint32_t stageHeldSinceMs = 0;
     static uint32_t ddpMarkMs = 0, artMarkMs = 0, sacnMarkMs = 0; // last frame marker per protocol (0 = never)
@@ -4625,27 +4632,47 @@ namespace RtStream {
         return n;
     }
 
-    // Size the staging frame to the strips as configured now. Returns false when it can't be
-    // had (heap too tight); packets are then painted directly, the old way, torn or not.
-    static bool ensureStage() {
+    static inline void dropStaged() {
+        if (stagedLo != UINT32_MAX && !touched.empty())
+            memset(touched.data() + (stagedLo >> 3), 0, ((stagedHi - 1) >> 3) - (stagedLo >> 3) + 1);
+        stagedLo = UINT32_MAX; stagedHi = 0;
+    }
+
+    // Point the staging frame at the lanes, or at its own memory, for the strips as configured
+    // now. Leaves stageSpan 0 (paint directly, torn or not) when neither can be had.
+    static void ensureStage() {
         uint32_t n = globalSpan();
-        if (stage.size() == (size_t)n * 3) return n > 0;
-        stagedLo = UINT32_MAX; stagedHi = 0; // a reconfigure drops a half-staged frame
-        stage.clear(); stage.shrink_to_fit(); touched.clear(); touched.shrink_to_fit();
-        if (n == 0) return false;
-        if (ESP.getMaxAllocHeap() < n * 3 + n / 8 + 16384) return false; // keep headroom for the renderer
-        stage.assign((size_t)n * 3, 0);
+        uint32_t lanePx = patternRenderer ? patternRenderer->lanePixels() : 0;
+        bool lanesFit = lanePx > 0 && (uint64_t)lanePx * PatternRendererBase::laneCount() >= n;
+        if (n == stageSpan && (lanesFit ? lanePx == stageLanePx : (stageLanePx == 0 && ownStage.size() == n))) return;
+        dropStaged();
+        stageSpan = 0; stageLanePx = 0;
+        ownStage.clear(); ownStage.shrink_to_fit();
+        if (n == 0) { touched.clear(); touched.shrink_to_fit(); return; }
+        if (lanesFit) {
+            stageLanePx = lanePx;
+        } else {
+            if (ESP.getMaxAllocHeap() < n * 3 + n / 8 + 16384) { touched.clear(); return; } // keep headroom
+            ownStage.assign(n, CRGB::Black);
+        }
         touched.assign((n + 7) / 8, 0);
-        return true;
+        stageSpan = n;
+    }
+
+    static inline CRGB* stagedPixel(uint32_t g) {
+        if (stageLanePx) {
+            CRGB* lane = patternRenderer->borrowLane((int)(g / stageLanePx));
+            return lane ? &lane[g % stageLanePx] : nullptr;
+        }
+        return &ownStage[g];
     }
 
     static inline void setGlobalPixel(uint32_t g, uint8_t r, uint8_t gc, uint8_t b) {
-        if (stage.empty() || g * 3 + 2 >= stage.size()) {
-            if (stage.empty()) paintGlobalPixel(g, r, gc, b);
-            return;
-        }
-        uint8_t* q = &stage[g * 3];
-        q[0] = r; q[1] = gc; q[2] = b;
+        if (stageSpan == 0) { paintGlobalPixel(g, r, gc, b); return; }
+        if (g >= stageSpan) return;
+        CRGB* q = stagedPixel(g);
+        if (!q) return;
+        *q = CRGB(r, gc, b);
         if (stagedLo == UINT32_MAX) stageHeldSinceMs = millis();
         touched[g >> 3] |= (uint8_t)(1u << (g & 7));
         if (g < stagedLo) stagedLo = g;
@@ -4659,11 +4686,10 @@ namespace RtStream {
         if (!hasStaged()) return false;
         for (uint32_t g = stagedLo; g < stagedHi; g++) {
             if (!(touched[g >> 3] & (1u << (g & 7)))) continue;
-            const uint8_t* q = &stage[g * 3];
-            paintGlobalPixel(g, q[0], q[1], q[2]);
+            const CRGB* q = stagedPixel(g);
+            if (q) paintGlobalPixel(g, q->r, q->g, q->b);
         }
-        memset(touched.data() + (stagedLo >> 3), 0, ((stagedHi - 1) >> 3) - (stagedLo >> 3) + 1);
-        stagedLo = UINT32_MAX; stagedHi = 0;
+        dropStaged();
         ledMgr.show();
         return true;
     }
@@ -4725,11 +4751,13 @@ namespace RtStream {
         if (started && (gSettings.rtProto != startedProto || gSettings.rtUniverse != startedUni)) {
             artnet.stop(); sacn.stop(); ddp.stop();
             started = false;
-            stagedLo = UINT32_MAX; stagedHi = 0;
-            if (!touched.empty()) memset(touched.data(), 0, touched.size());
+            dropStaged();
             ddpMarkMs = artMarkMs = sacnMarkMs = 0;
         }
         if (gSettings.rtProto == DeviceSettings::RT_OFF) return;
+        // The pattern renders into the lanes again once the stream has lapsed, so anything
+        // still staged there is no longer ours. (A held frame commits long before that.)
+        if (hasStaged() && stageLanePx && (int32_t)(millis() - gRealtimeUntilMs) >= 0) dropStaged();
         if (!started) begin();
         bool got = false;       // any pixel data arrived (keeps the stream alive)
         bool showAtEnd = false; // data from a sender not in sync mode: show after this pass
@@ -4809,8 +4837,8 @@ namespace RtStream {
         if (showAtEnd) shown |= commit();
         // A marker that never came (lost packet, sender stopped mid-frame): don't hold forever.
         if (hasStaged() && (uint32_t)(millis() - stageHeldSinceMs) >= HOLD_MAX_MS) shown |= commit();
-        // No staging buffer (heap too tight): packets were painted straight onto the strips.
-        if (got && stage.empty()) { ledMgr.show(); shown = true; }
+        // No staging frame (heap too tight): packets were painted straight onto the strips.
+        if (got && stageSpan == 0) { ledMgr.show(); shown = true; }
         if (got || shown) {
             if ((int32_t)(millis() - gRealtimeUntilMs) >= 0) DiagLog::note("stream on");
             gRealtimeUntilMs = millis() + (uint32_t)gSettings.rtTimeoutSec * 1000u;

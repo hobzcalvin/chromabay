@@ -73,6 +73,7 @@ protected:
     bool useSyncedTime = false;             // Whether to use synchronized time
     
     bool buffersAllocated = false;
+    uint32_t allocatedPixels = 0; // pixels per lane, as allocated
 
     // ── Crossfade ───────────────────────────────────────────────────────────────────────
     // Cycle mode can dissolve one pattern into the next instead of cutting: the two
@@ -179,6 +180,14 @@ public:
     void reacquireBuffers();        // take them again afterwards
     bool buffersReady() const { return buffersAllocated; }
     uint32_t bufferBytes() const;   // what releaseBuffers() would return
+
+    // Lend the lanes out while the pattern is NOT rendering (a realtime stream stages its
+    // frames in them; see RtStream). Lanes hold nothing between frames — operators keep their
+    // own state — so borrowing them costs the next render nothing. nullptr when unallocated.
+    // Don't cache the pointer: a config change reallocates.
+    CRGB* borrowLane(int i) { return (buffersAllocated && buffers && i >= 0 && i < NUM_BUFFERS) ? buffers[i] : nullptr; }
+    uint32_t lanePixels() const { return buffersAllocated ? allocatedPixels : 0; }
+    static constexpr int laneCount() { return NUM_BUFFERS; }
     
     // Timestamp synchronization
     void setSynchronizedTime(unsigned long syncTimestamp, unsigned long localTime);
