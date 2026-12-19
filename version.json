@@ -1,7 +1,7 @@
 {
-  "version": "1.2.439",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.439.zip",
-  "buildDate": "2026-12-19T23:00:48Z",
-  "commitHash": "c22f917c1a6a22d6f2282b4c42a48f04af75fb6a",
-  "commitMessage": "Firmware: boot heap ledger — free heap after each setup() stage, on the console and in Sentry's boot log"
+  "version": "1.2.440",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.440.zip",
+  "buildDate": "2026-12-19T23:13:06Z",
+  "commitHash": "b7fa030dd43487c658b33b4f693ce29142555945",
+  "commitMessage": "Keep bottom nav behind the on-screen keyboard"
 }
