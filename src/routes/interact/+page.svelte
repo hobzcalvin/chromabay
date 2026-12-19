@@ -1,6 +1,7 @@
 <script lang="ts">
 import { onMount, onDestroy, tick } from 'svelte';
 import { flushCodeSource } from '$lib/ble';
+import { nodeDisplayLabel } from '$lib/script/nodeParams';
 // Leaving the page: a Code node's source goes to the devices now, not after the idle wait.
 onDestroy(() => { void flushCodeSource(); });
 import PatternRenderer from '$lib/components/PatternRenderer.svelte';
@@ -259,7 +260,7 @@ import { get } from 'svelte/store';
         const knob: InteractiveKnob = {
           nodeId,
           paramName,
-          paramLabel: `${node.data.label || nodeDefinition.name} ${group ? group.label : paramDef.label}`,
+          paramLabel: `${nodeDisplayLabel(node.data.type as string, node.data.label as string, nodeParams.get('src')) || nodeDefinition.name} ${group ? group.label : paramDef.label}`,
           nodeType: node.data.type as string,
           // A color wheel's `value` is always the hue, whatever the param's own storage is.
           value: hexColor !== null ? hexToHueSat(hexColor).hue
@@ -294,7 +295,7 @@ import { get } from 'svelte/store';
         const fields = cfg.interactive ?? [];
         if (fields.length === 0) continue;
         const paramDef = nodeDefinition.params.find((p: Parameter) => p.name === paramName);
-        const base = `${node.data.label || nodeDefinition.name} ${paramDef?.label ?? paramName}`;
+        const base = `${nodeDisplayLabel(node.data.type as string, node.data.label as string, get(nodeParameters).get(nodeId)?.get('src')) || nodeDefinition.name} ${paramDef?.label ?? paramName}`;
         for (const field of fields) {
           let value: number, min: number, max: number, step: number, suffix: string;
           if (field === 'period') {

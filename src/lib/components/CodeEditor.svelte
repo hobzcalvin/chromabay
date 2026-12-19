@@ -17,7 +17,8 @@
   import { compileScript, type CompileResult, type ScriptParam } from '$lib/script/index';
   import { BUILTINS, CATEGORIES, signature, type BuiltinDoc } from '$lib/script/builtins';
   import { EXAMPLES, STARTER } from '$lib/script/examples';
-  import { remapSlotValues, displaySlotValue, scriptNodeValues, scriptParams, rewriteParamDefault, rewriteParamInteractive, formatSliderValue } from '$lib/script/nodeParams';
+  import { remapSlotValues, displaySlotValue, scriptNodeValues, scriptParams, rewriteParamDefault, rewriteParamInteractive, formatSliderValue, rewriteScriptName } from '$lib/script/nodeParams';
+  import { myNodes, loadMyNodes, saveMyNode } from '$lib/stores/myNodesStore';
   import { disassemble, fromBase64 } from '$lib/script/codegen';
   import { chromaExtensions, chromaTheme, callAt, callHintHtml, docAt } from '$lib/script/editorSupport';
   import { ledToScreen } from '$lib/ledDisplay';
@@ -125,6 +126,24 @@
     view.dispatch({ changes: { from: a, to: cur.length - b, insert: text.slice(a, text.length - b) } });
   }
   const setDefault = (slot: string, v: any) => { if (result.ok) patchDoc(rewriteParamDefault(src, slot, v)); };
+  // ── Name & My nodes ───────────────────────────────────────────────────────
+  // The name is the code's `name "…"` line; the field edits that line. While typing, the field
+  // keeps what was typed (the code trims it); otherwise it follows the code.
+  let nameDraft = $state('');
+  let nameFocused = $state(false);
+  let codeName = $derived(result.ok ? result.name : (good?.name ?? result.name));
+  $effect(() => { if (!nameFocused) nameDraft = codeName ?? ''; });
+  function onNameInput(v: string) { nameDraft = v; patchDoc(rewriteScriptName(src, v)); }
+  void loadMyNodes();
+  let saved = $derived($myNodes.find((n) => codeName && n.name.toLowerCase() === codeName.toLowerCase()));
+  let saveState = $derived(!codeName ? 'unnamed' : !saved ? 'new' : saved.src === src ? 'saved' : 'changed');
+  let saveNote = $state('');
+  async function saveToMyNodes() {
+    const r = await saveMyNode(src);
+    saveNote = r.ok ? (r.created ? `Saved to My nodes as “${r.node.name}”` : `Updated “${r.node.name}” in My nodes`) : r.reason;
+    setTimeout(() => { saveNote = ''; }, 3000);
+  }
+
   const toggleInteractive = (p: ScriptParam) => { if (result.ok) patchDoc(rewriteParamInteractive(src, p.slot, !p.interactive)); };
 
   function insert(text: string) {
@@ -279,7 +298,9 @@
   <header class="ce-header">
     <div class="ce-title">
       <span class="ce-badge">{'</>'}</span>
-      <span>Code</span>
+      <input class="ce-name" placeholder="Name this node" maxlength="40" aria-label="Node name"
+        value={nameDraft} oninput={(e) => onNameInput(e.currentTarget.value)}
+        onfocus={() => { nameFocused = true; }} onblur={() => { nameFocused = false; }} />
       {#if errors.length}
         <button class="ce-pill err" onclick={() => goTo(errors[0].from)}>✕ {errors.length} error{errors.length > 1 ? 's' : ''}</button>
       {:else if warnings.length}
@@ -293,6 +314,10 @@
         <option value="">Examples…</option>
         {#each EXAMPLES as ex (ex.name)}<option value={ex.name}>{ex.name}</option>{/each}
       </select>
+      <button class="ce-btn" disabled={!result.ok || saveState === 'unnamed' || saveState === 'saved'} onclick={saveToMyNodes}
+        title={saveState === 'unnamed' ? 'Name the node to save it to My nodes (in Add Node)' : 'Save to My nodes, in Add Node and on your other devices when signed in'}>
+        {saveState === 'saved' ? 'In My nodes ✓' : saveState === 'changed' ? 'Update My node' : 'Save to My nodes'}
+      </button>
       <button class="ce-btn" class:on={showRef} onclick={() => { showRef = !showRef; if (showRef) showCode = false; }}>Reference</button>
       <button class="ce-btn" class:on={showCode} onclick={() => { showCode = !showCode; if (showCode) showRef = false; }}>Bytecode</button>
       <button class="ce-btn" onclick={close}>{confirmClose ? 'Discard?' : 'Close'}</button>
@@ -300,6 +325,7 @@
     </div>
   </header>
 
+  {#if saveNote}<div class="ce-toast" role="status">{saveNote}</div>{/if}
   <div class="ce-body">
     <div class="ce-main">
       <div class="ce-top">
@@ -426,6 +452,16 @@
     padding: 8px 12px; border-bottom: 1px solid #1f2530; background: #12151b;
   }
   .ce-title { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .ce-name {
+    background: transparent; color: #e6edf3; border: 1px solid transparent; border-radius: 6px;
+    font: inherit; font-weight: 600; padding: 3px 6px; width: 12em; min-width: 6em;
+  }
+  .ce-name:hover, .ce-name:focus { border-color: #2c3340; background: #0f1218; outline: none; }
+  .ce-name::placeholder { color: #6b7585; font-weight: 500; }
+  .ce-toast {
+    position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 5;
+    background: #1b2a1f; color: #9ee6b3; border: 1px solid #2f5a3b; border-radius: 8px; padding: 6px 12px; font-size: 13px;
+  }
   .ce-badge { font-family: ui-monospace, monospace; color: #89ddff; }
   .ce-pill { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: none; font-weight: 600; }
   .ce-pill.ok { background: rgba(80, 200, 120, 0.15); color: #7ee2a0; }

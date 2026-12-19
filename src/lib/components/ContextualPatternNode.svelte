@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { nodeDisplayLabel } from '$lib/script/nodeParams';
   import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/svelte';
   import { onMount, onDestroy, getContext } from 'svelte';
   import { getNodeDefinition, disableIndividualAnimation, type RenderContext } from '$lib/flowStore';
@@ -165,6 +166,7 @@
   const isBlendNode = isDualInputType(nodeType);
   const isOutputNode = nodeType === 'output';
   // Code nodes show only the inputs their program reads; xyflow must re-measure when that changes.
+  const label = $derived(nodeDisplayLabel(nodeType, data.label as string | undefined, nodeType === 'script' ? $nodeParameters.get(id)?.get('src') : undefined));
   const inputHandles = $derived(nodeInputHandles(nodeType, nodeType === 'script' ? $nodeParameters.get(id)?.get('code') : undefined));
   const updateNodeInternals = useUpdateNodeInternals();
   $effect(() => { inputHandles.join(','); updateNodeInternals(id); });
@@ -185,7 +187,7 @@
   ></canvas>
   
   <div class="node-content">
-    {data.label}
+    {label}
   </div>
   
   {#each inputHandles as handle, i (handle)}

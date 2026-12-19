@@ -365,7 +365,8 @@
       
       // Create node using shared helper
       // A new node starts from its preset where it has one (nodePresets.ts).
-      const newNode = createNodeFromType(nodeType, newId, { x: nodeX, y: nodeY }, NEW_NODE_PRESETS[nodeType.type]);
+      // (A node from My nodes brings its own: its saved program.)
+      const newNode = createNodeFromType(nodeType, newId, { x: nodeX, y: nodeY }, (nodeType as any).preset ?? NEW_NODE_PRESETS[nodeType.type]);
       
       // Add new node to the store
       flowNodes.update(nodes => [...nodes, newNode]);

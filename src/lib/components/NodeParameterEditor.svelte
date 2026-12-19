@@ -9,6 +9,7 @@
   import { findColorGroups, colorGroupOwned, hexToHueSat, hueSatToHex, type ColorGroup } from '../color';
   import type { Node } from '@xyflow/svelte';
   import { codeEditorNodeId } from '../stores/codeEditorStore';
+  import { nodeDisplayLabel } from '../script/nodeParams';
   import { displaySlotValue } from '../script/nodeParams';
   import { compileScript } from '../script/index';
 
@@ -483,7 +484,7 @@
   tabindex="-1"
 >
   <div class="popover-header">
-    <h3 id="popover-header-title">{node.data.label} Parameters</h3>
+    <h3 id="popover-header-title">{nodeDisplayLabel(node.data.type as string, node.data.label as string, $nodeParameters.get(node.id)?.get('src'))} Parameters</h3>
     <div class="header-buttons">
       {#if node.data.type !== 'output'}
         <button

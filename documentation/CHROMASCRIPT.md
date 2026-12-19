@@ -87,6 +87,7 @@ or a texture (sampled at this pixel).
 ### Declarations
 
 ```
+name "Lava lamp"                    // the node's name (optional)
 param speed = 0.5 in 0..2 "Speed"   // slider (range and label optional)
 param mirror = false                // toggle
 param tint = #ff8800                // color picker
@@ -116,6 +117,14 @@ a precision that suits the range). Params are on the **Interact page by default*
 toggles `private` in front of the param in the code, which keeps that param off it (automating a param marks
 it `private` too, since a param is either automated or interactive). The Interact page holds 6
 controls in all; a param that doesn't fit is written as `private`.
+
+**Named nodes and My nodes.** `name "…"` names the node: the name shows on the node, in the
+popover and on the Interact page, and the name field at the top of the editor edits that line.
+A named node can be saved with **Save to My nodes**: it then appears under *My nodes* at the
+top of Add Node, ready to add to any pattern (× removes it). Saving again under the same name
+updates it. My nodes are kept on the device and, when signed in, sync to your other devices
+(Supabase table `library_nodes`, the same last-writer-wins sync as the pattern library). The
+name is part of the code, so it travels with the node into patterns, devices and the gallery.
 
 **The node's inputs follow the code**: a Code node shows an input only for `in1` / `in2` if the
 program reads it, so a generator script has none; applying code that stops reading an input

@@ -1,4 +1,4 @@
-// Cloud sync for the pattern library (documentation/PATTERN_LIFECYCLE.md). When signed in, the local library
+// Cloud sync for the pattern library (documentation/PATTERN_LIFECYCLE.md) and My nodes. When signed in, the local library
 // syncs to Supabase's private `library_patterns` table and down to the user's other clients —
 // last-writer-wins by `updated_ms`, with tombstones so deletes propagate and don't resurrect.
 // Local-first: with no account (or no Supabase), this is inert and the app is unchanged.
@@ -9,6 +9,9 @@ import { authUser } from './stores/authStore';
 import {
   getStoredPatterns, getTombstones, applyRemoteLibrary, setLibraryChangeHook,
 } from './stores/patternsStore';
+import {
+  applyRemoteMyNodes, myNodesToPush, setMyNodesChangeHook, loadMyNodes, type MyNodeRemoteRow,
+} from './stores/myNodesStore';
 
 let syncing = false;
 let pending = false;
@@ -61,11 +64,36 @@ export async function syncNow(): Promise<void> {
       if (upErr) console.warn('[sync] push failed:', upErr.message);
     }
     console.log(`[sync] done — pulled ${remote.length}, pushed ${ups.length}`);
+
+    await syncMyNodes(uid);
   } catch (e) {
     console.warn('[sync] error:', e);
   } finally {
     syncing = false;
     if (pending) { pending = false; scheduleSync(200); }
+  }
+}
+
+// My nodes (stores/myNodesStore.ts): the same reconcile against `library_nodes`. A missing table
+// (the migration not applied yet) only means they stay on this device.
+let nodesTableMissing = false;
+async function syncMyNodes(uid: string): Promise<void> {
+  if (!supabase || nodesTableMissing) return;
+  await loadMyNodes();
+  const { data, error } = await supabase.from('library_nodes').select('id,name,src,deleted,updated_ms');
+  if (error) {
+    if (/library_nodes|relation|schema cache/i.test(error.message)) nodesTableMissing = true;
+    console.warn('[sync] my nodes pull failed:', error.message);
+    return;
+  }
+  const remote: MyNodeRemoteRow[] = (data || []).map((r: any) => ({
+    id: r.id, name: r.name, src: r.src, deleted: r.deleted, updated_ms: Number(r.updated_ms),
+  }));
+  await applyRemoteMyNodes(remote);
+  const ups = await myNodesToPush(remote, uid);
+  if (ups.length) {
+    const { error: upErr } = await supabase.from('library_nodes').upsert(ups);
+    if (upErr) console.warn('[sync] my nodes push failed:', upErr.message);
   }
 }
 
@@ -90,6 +118,11 @@ async function subscribeRealtime(uid: string): Promise<void> {
       { event: '*', schema: 'public', table: 'library_patterns', filter: `user_id=eq.${uid}` },
       () => scheduleSync(400), // a remote change → reconcile soon (self-echoes are LWW no-ops)
     )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'library_nodes', filter: `user_id=eq.${uid}` },
+      () => scheduleSync(400),
+    )
     .subscribe();
 }
 function unsubscribeRealtime(): void {
@@ -99,6 +132,7 @@ function unsubscribeRealtime(): void {
 if (browser) {
   // Push (debounced) whenever the local library changes via a user edit/delete.
   setLibraryChangeHook(() => scheduleSync());
+  setMyNodesChangeHook(() => scheduleSync());
   // On sign-in: full reconcile + subscribe to realtime. On sign-out: drop the subscription.
   let lastUid: string | null = null;
   authUser.subscribe((u) => {

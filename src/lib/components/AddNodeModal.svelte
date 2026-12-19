@@ -8,6 +8,8 @@
   // / × to dismiss.
   import OperatorPreview from './OperatorPreview.svelte';
   import { isGeneratorType } from '$lib/operatorArity';
+  import { myNodes, loadMyNodes, deleteMyNode, type MyNode } from '$lib/stores/myNodesStore';
+  import { scriptNodeValues } from '$lib/script/nodeParams';
 
   let {
     open = false,
@@ -42,6 +44,22 @@
       list: ops.filter((n) => !isGeneratorOp(n.type) && !SPECIAL.includes(n.type)).sort((a, b) => (b.type === 'blend' ? 1 : 0) - (a.type === 'blend' ? 1 : 0) || byName(a, b)) },
   ].filter((sec) => sec.list.length > 0) : []);
 
+  // My nodes: saved, named Code nodes (myNodesStore.ts). Each is added as a Code node that
+  // starts from its saved program.
+  $effect(() => { if (open) void loadMyNodes(); });
+  const scriptType = $derived(ops.find((n) => n.type === 'script'));
+  const mine = $derived(open && scriptType ? $myNodes.map((n) => ({ node: n, preset: scriptNodeValues(n.src) })) : []);
+  let confirmDelete = $state<string | null>(null);
+  function pickMine(n: { node: MyNode; preset: Record<string, any> }) {
+    pick({ ...scriptType, name: n.node.name, preset: n.preset });
+  }
+  function removeMine(e: MouseEvent, id: string) {
+    e.stopPropagation();
+    if (confirmDelete !== id) { confirmDelete = id; setTimeout(() => { if (confirmDelete === id) confirmDelete = null; }, 3000); return; }
+    confirmDelete = null;
+    void deleteMyNode(id);
+  }
+
   function pick(nodeType: any) {
     onSelect(nodeType);
     onClose();
@@ -65,6 +83,23 @@
       </header>
 
       <div class="addnode-scroll">
+        {#if mine.length}
+          <section>
+            <h3>My nodes<span class="addnode-hint">Code nodes you named and saved</span></h3>
+            <div class="addnode-grid">
+              {#each mine as m (m.node.id)}
+                <div class="op-card-wrap">
+                  <button class="op-card" onclick={() => pickMine(m)} title={m.node.name}>
+                    <OperatorPreview op="script" isGenerator={true} preset={m.preset} />
+                    <span class="op-name">{m.node.name}</span>
+                  </button>
+                  <button class="op-remove" class:confirm={confirmDelete === m.node.id} onclick={(e) => removeMine(e, m.node.id)}
+                    aria-label={`Remove ${m.node.name} from My nodes`} title="Remove from My nodes">{confirmDelete === m.node.id ? 'Remove?' : '×'}</button>
+                </div>
+              {/each}
+            </div>
+          </section>
+        {/if}
         {#each sections as section (section.title)}
           <section>
             <h3>{section.title}{#if section.hint}<span class="addnode-hint">{section.hint}</span>{/if}</h3>
@@ -175,7 +210,16 @@
     background: rgba(102, 126, 234, 0.12);
   }
   .op-card:active { transform: scale(0.98); }
+  .op-card-wrap { position: relative; display: flex; }
+  .op-card-wrap .op-card { flex: 1; min-width: 0; }
+  .op-remove {
+    position: absolute; top: 4px; right: 4px; min-width: 22px; height: 22px; padding: 0 6px;
+    border-radius: 11px; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(0, 0, 0, 0.6);
+    color: #ccd; font-size: 0.8rem; line-height: 1; cursor: pointer;
+  }
+  .op-remove.confirm { background: #7a2630; border-color: #b8414f; color: #fff; }
   .op-name {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font-size: 0.85rem;
     font-weight: 600;
     text-align: center;

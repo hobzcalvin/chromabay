@@ -5,6 +5,7 @@
 // instead of the raw slot list, so a Code node shows exactly the controls its program declares.
 import { compileScript, type ScriptParam } from './index';
 import { STARTER } from './examples';
+import { parse } from './parser';
 
 export const SCRIPT_TYPE = 'script';
 /** Params the device never needs: the source text lives only in the app. */
@@ -206,3 +207,40 @@ export function scriptInteractiveSlots(src: string | undefined | null): Map<stri
 
 /** Whether a node parameter name is one of the Code node's param slots. */
 export const isScriptSlot = (name: string) => /^(p[1-8]|c[1-4])$/.test(name);
+
+/** The node's name from `name "…"` in its code, if it has one. */
+export function scriptName(src: string | undefined | null): string | undefined {
+  if (!src) return undefined;
+  return compileScript(String(src)).name;
+}
+
+/** Turn a name into its source text: one line, no quotes to escape. */
+export function cleanNodeName(name: string): string {
+  return name.replace(/["\\\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+}
+
+/** `src` named `name` (rewrites `name "…"`, adds it on the first line, or removes it for ""). */
+export function rewriteScriptName(src: string, name: string): string {
+  const clean = cleanNodeName(name);
+  const decl = parse(src).program.find((t) => t.k === 'name') as { from: number; to: number; valueSpan: { from: number; to: number } } | undefined;
+  if (decl) {
+    if (!clean) {
+      let to = decl.to;
+      while (to < src.length && (src[to] === ' ' || src[to] === '\t')) to++;
+      if (src[to] === '\n') to++;
+      return splice(src, decl.from, to, '');
+    }
+    return splice(src, decl.valueSpan.from, decl.valueSpan.to, JSON.stringify(clean));
+  }
+  if (!clean) return src;
+  return `name ${JSON.stringify(clean)}\n${src}`;
+}
+
+/** What a node is called on screen: a Code node's own name when its code has one. */
+export function nodeDisplayLabel(type: string | undefined, label: string | undefined, src: unknown): string {
+  if (type === SCRIPT_TYPE && typeof src === 'string') {
+    const n = scriptName(src);
+    if (n) return n;
+  }
+  return label ?? '';
+}

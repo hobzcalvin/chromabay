@@ -17,7 +17,8 @@
   import { getVennInput, getWhiteXInput } from '$lib/previewImages';
   import { NEW_NODE_PRESETS } from '$lib/nodePresets';
 
-  let { op, isGenerator }: { op: string; isGenerator: boolean } = $props();
+  // `preset` overrides the node's NEW_NODE_PRESETS entry (a saved Code node from My nodes).
+  let { op, isGenerator, preset: presetOverride }: { op: string; isGenerator: boolean; preset?: Record<string, number | string> } = $props();
 
   // The particle sims show their own grid instead: Fluid simulates at most 32 cells a side and
   // would otherwise draw them smoothed over 96 x 72; at 32 x 24 each cell is one crisp block,
@@ -91,7 +92,7 @@
       // Every parameter is set, not just the preset's: setting parameter i makes the engine
       // fill the ones before it with zeros, which blanked Fluid (amount 0) and Color Adjust
       // (brightness 0).
-      const preset = NEW_NODE_PRESETS[op];
+      const preset = presetOverride ?? NEW_NODE_PRESETS[op];
       if (preset) {
         const count = m.ccall('getOperatorParameterCount', 'number', ['string'], [op]);
         for (let i = 0; i < count; i++) {

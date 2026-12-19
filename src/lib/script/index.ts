@@ -20,6 +20,8 @@ export interface CompileResult {
   symbols: SymbolInfo[];
   flags: number;
   stats?: CodeStats;
+  /** The node's name, from `name "…"` (undefined when the code doesn't name it). */
+  name?: string;
 }
 
 const cache = new Map<string, CompileResult>();
@@ -45,14 +47,18 @@ function dedupe(ds: Diagnostic[]): Diagnostic[] {
 
 function compileUncached(src: string): CompileResult {
   const { program, diagnostics: parseDiags } = parse(src);
+  const names = program.filter((t) => t.k === 'name') as Extract<(typeof program)[number], { k: 'name' }>[];
+  const name = names[0]?.value.trim() || undefined;
+  for (const n of names.slice(1)) parseDiags.push({ from: n.from, to: n.to, severity: 'error', message: 'A node has one name; remove this one' });
+  if (names[0] && !name) parseDiags.push({ from: names[0].from, to: names[0].to, severity: 'warning', message: 'An empty name; write one, or delete the line' });
   let lr;
   try {
     lr = lower(program);
   } catch (e) {
-    return { ok: false, code: '', diagnostics: dedupe([...parseDiags, { from: 0, to: 0, severity: 'error', message: `Compiler error: ${(e as Error).message}` }]), params: [], symbols: [], flags: 0 };
+    return { ok: false, code: '', diagnostics: dedupe([...parseDiags, { from: 0, to: 0, severity: 'error', message: `Compiler error: ${(e as Error).message}` }]), params: [], symbols: [], flags: 0, name };
   }
   const diagnostics = dedupe([...parseDiags, ...lr.diagnostics]);
-  const base = { params: lr.params, symbols: lr.symbols, flags: lr.flags };
+  const base = { params: lr.params, symbols: lr.symbols, flags: lr.flags, name };
   if (diagnostics.some((d) => d.severity === 'error')) return { ok: false, code: '', diagnostics, ...base };
   try {
     const { bytes, stats } = generate(lr);

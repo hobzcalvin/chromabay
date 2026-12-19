@@ -52,6 +52,7 @@ export interface ParamEdit {
 
 export type Top =
   | ({ k: 'param'; name: string; nameSpan: Span; def: ParamDefault; lo?: number; hi?: number; label?: string; private: boolean; edit: ParamEdit } & Span)
+  | ({ k: 'name'; value: string; valueSpan: Span } & Span)
   | ({ k: 'var'; name: string; nameSpan: Span; e: Expr } & Span)
   | ({ k: 'fn'; name: string; nameSpan: Span; params: { name: string; span: Span }[]; body: Stmt[]; doc?: string } & Span)
   | ({ k: 'frame'; body: Stmt[] } & Span)
@@ -348,6 +349,13 @@ export function parse(src: string): { program: Top[]; diagnostics: Diagnostic[] 
     if (t.kind === 'ident' && t.value === 'private' && is('param', peek(1))) {
       next();
       return paramDecl({ from: t.from, to: t.to });
+    }
+    // `name "Lava lamp"`: what the node is called (`name` is only special before a string).
+    if (t.kind === 'ident' && t.value === 'name' && peek(1).kind === 'str') {
+      next();
+      const v = next();
+      endStmt();
+      return { k: 'name', value: v.value, valueSpan: { from: v.from, to: v.to }, from: t.from, to: v.to };
     }
     if (is('var')) {
       next();
