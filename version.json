@@ -1,7 +1,7 @@
 {
-  "version": "1.2.448",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.448.zip",
-  "buildDate": "2026-12-20T01:36:37Z",
-  "commitHash": "a018edb245a870d4bdbf43cb84b69116f7e6a86d",
+  "version": "1.2.449",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.449.zip",
+  "buildDate": "2026-12-20T03:14:05Z",
+  "commitHash": "69d22475cbd68bd2507e220c209a0d2a226d3b2b",
   "commitMessage": "Networked strips: keep the status line current; Find skips the device itself"
 }
