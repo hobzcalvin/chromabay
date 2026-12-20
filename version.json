@@ -1,7 +1,7 @@
 {
-  "version": "1.2.450",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.450.zip",
-  "buildDate": "2026-12-20T03:28:51Z",
-  "commitHash": "903365ddfdc52cc2ae8ec485af1f52f473632db3",
-  "commitMessage": "Supabase config: describe how migrations actually reach production"
+  "version": "1.2.451",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.451.zip",
+  "buildDate": "2026-12-20T03:41:05Z",
+  "commitHash": "2f4947c59d782aaff2fe5459a951c62396aebca3",
+  "commitMessage": "Gallery: Show more past the first page"
 }
