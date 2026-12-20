@@ -53,6 +53,7 @@
     setFlipH,
     setSerpentine
   } from '$lib/ble';
+  import { connectFailure, reconnectStopped } from '$lib/webBluetooth';
   import { watchSentryRelay, stopSentryRelay } from '$lib/sentryRelay';
   import { Capacitor } from '@capacitor/core';
   import { connectedDevices, getConnectedDevicesList, type ConnectedDevice } from '$lib/stores/deviceStore';
@@ -80,6 +81,26 @@
   let adverts: Record<string, AdvertState | null> = $state({});
   // A failure worth telling the user about (connect/scan errors); shown under the scan status.
   let notice = $state('');
+  // A button beside the notice: open the chooser again, or reload the page (see webBluetooth.ts).
+  // It belongs to the notice it came with, and goes when another one replaces it.
+  let offered = $state<{ text: string; action: 'choose' | 'reload' } | null>(null);
+  const noticeAction = $derived(offered && offered.text === notice ? offered.action : null);
+  function offer(text: string, action: 'choose' | 'reload' | null) {
+    notice = text;
+    offered = action ? { text, action } : null;
+  }
+  $effect(() => {
+    const r = $reconnectStopped;
+    if (!r) return;
+    untrack(() => {
+      reconnectStopped.set(null);
+      if (r.reason === 'forgotten') {
+        offer(`${r.name} disconnected, and the browser has lost track of it. Open the device list to reconnect.`, 'choose');
+      } else {
+        offer(`${r.name} isn’t answering. Check that it’s on and in range.`, isWeb ? 'reload' : null);
+      }
+    });
+  });
   // Why Bluetooth can't scan, when it can't: no permission, or no Bluetooth here at all.
   let blePermissionDenied = $state(false);
   // Names an advertised pattern hash can be matched against: My Patterns, and every device
@@ -436,7 +457,8 @@
   }
   const isAndroid = Capacitor.getPlatform() === 'android';
 
-  function handleStartScan() {
+  function handleStartScan(reconnecting = false) {
+    if (reconnecting) notice = '';
     if (!bleEnabled) {
       return;
     }
@@ -461,8 +483,9 @@
 
       // Handle auto-connection for web
       if (isWeb && result.autoConnected) {
-      } else if (isWeb && result.connectError) {
-        notice = `Device selected but connection failed: ${result.connectError.message}`;
+      } else if (isWeb && result.connectError && connectFailure(result.connectError) !== 'cancelled') {
+        offer(`Couldn’t connect to ${result.device.name}. Check that it’s on and not connected to another phone or computer.`,
+          connectFailure(result.connectError) === 'timeout' ? 'reload' : null);
       }
     }).then(() => {
       // Web: the picker has closed. Native: requestLEScan resolves once the scan
@@ -471,6 +494,9 @@
     }).catch((error: any) => {
       scanning = false;
       if (error.name === 'NotFoundError') {
+        // Closed without choosing. A blank chooser and a change of mind look the same here.
+        // (Opened to reconnect: closing it is enough, the reconnect is already under way.)
+        if (!reconnecting) offer('Device not listed? It may be connected to another phone or computer. If none are listed, reload this page.', 'reload');
       } else if (error.name === 'SecurityError') {
         notice = 'Bluetooth access denied. Make sure you clicked the button directly and your site is on HTTPS (or localhost).';
       } else {
@@ -1275,7 +1301,7 @@
     <div class="controls" data-tour-target="connect">
       {#if isWeb}
         {#if bleSupported}
-          <button class="btn primary" onclick={handleStartScan}>Select ESP32 Device</button>
+          <button class="btn primary" onclick={() => handleStartScan()}>Select ESP32 Device</button>
         {:else}
           <p class="scan-status">This browser can't use Bluetooth. Use Chrome or Edge, or the ChromaBay app.</p>
         {/if}
@@ -1291,10 +1317,13 @@
         <p class="scan-status"><span aria-hidden="true">🔍</span> Scanning…</p>
       {:else}
         <p class="scan-status">Not scanning for Bluetooth devices.</p>
-        <button class="btn primary small" onclick={handleStartScan}>Scan again</button>
+        <button class="btn primary small" onclick={() => handleStartScan()}>Scan again</button>
       {/if}
       {#if notice}
-        <p class="notice">{notice} <button class="link-btn" onclick={() => (notice = '')} aria-label="Dismiss">✕</button></p>
+        <p class="notice">{notice}
+          {#if noticeAction === 'choose'}<button class="link-btn act" onclick={() => handleStartScan(true)}>Reconnect</button>
+          {:else if noticeAction === 'reload'}<button class="link-btn act" onclick={() => location.reload()}>Reload page</button>{/if}
+          <button class="link-btn" onclick={() => (notice = '')} aria-label="Dismiss">✕</button></p>
       {/if}
     </div>
 
@@ -1434,6 +1463,7 @@
   }
   .scan-status { margin: 0; font-size: 0.95rem; opacity: 0.9; }
   .notice { flex-basis: 100%; margin: 0; font-size: 0.85rem; color: #fde68a; }
+  .notice .act { text-decoration: underline; }
   .notice .link-btn { background: none; border: 0; color: inherit; cursor: pointer; padding: 0 0.25rem; }
 
   .devices {

@@ -55,6 +55,16 @@ function bleSerial<T>(op: () => Promise<T>): Promise<T> {
   return run;
 }
 
+// Connecting has a queue of its own: one connect at a time, but a device that doesn't answer
+// (switched off, out of range) no longer holds up every read and write to the others until it
+// times out. Both platforms' connects end by themselves (connectWebDevice; the native plugin).
+let connectChain: Promise<unknown> = Promise.resolve();
+function connectSerial<T>(op: () => Promise<T>): Promise<T> {
+  const run = connectChain.then(op, op);
+  connectChain = run.then(() => {}, () => {});
+  return run;
+}
+
 // Reassembly protocols (patterns/layouts) span several characteristic writes. Serialize the
 // whole sequence per device so two UI actions cannot interleave chunks on a fast WebSocket.
 const bulkWriteChains = new Map<string, Promise<unknown>>();
@@ -65,6 +75,9 @@ function serializeDeviceBulk<T>(deviceId: string, op: () => Promise<T>): Promise
   return run;
 }
 
+import {
+  connectWebDevice, cancelWebConnect, cancelAllWebConnects, webLinkClosed, connectFailure, reconnectStopped, BleConnectError,
+} from './webBluetooth';
 // Import device store for UI state management
 import {
   removeConnectedDevice, addConnectedDevice, updateDeviceInfo,
@@ -446,6 +459,7 @@ export async function initBle(): Promise<void> {
     if (isWeb() && !unloadHandlerRegistered && typeof window !== 'undefined') {
       unloadHandlerRegistered = true;
       window.addEventListener('pagehide', () => {
+        cancelAllWebConnects();
         for (const [id, info] of bleConnections.entries()) {
           noReconnect.add(id); // page is dying — don't let the disconnect event schedule a reconnect
           try { info?.gattServer?.disconnect?.(); } catch { /* already gone */ }
@@ -539,6 +553,8 @@ function startWebBluetoothScan(
         name: device.name || 'Unknown Device',
         webDevice: device 
       };
+      // The chooser's scan also revived any other device Chrome had forgotten.
+      reviveForgotten(device.id);
       
       // For web, automatically connect after selection
       try {
@@ -558,6 +574,7 @@ function startWebBluetoothScan(
       
       resolve();
     }).catch(error => {
+      reviveForgotten(''); // closing the chooser without choosing has still scanned
       console.error('Error selecting BLE device:', error);
       reject(error);
     });
@@ -587,6 +604,22 @@ export async function stopScan(): Promise<void> {
 const reconnectDevices = new Map<string, any>();   // original device arg, for re-connect
 const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const noReconnect = new Set<string>();             // user-initiated disconnect / page unload
+// Dropped devices Chrome has lost track of (see webBluetooth.ts): reconnecting can't work until
+// the chooser has been opened again, so they wait here for that.
+const forgotten = new Set<string>();
+function reviveForgotten(chosen: string): void {
+  for (const id of [...forgotten]) {
+    forgotten.delete(id);
+    if (id !== chosen) scheduleReconnect(id, 0);
+  }
+}
+function stopReconnecting(deviceId: string, reason: 'forgotten' | 'timeout'): void {
+  const device = reconnectDevices.get(deviceId);
+  const name = device?.name || 'The device';
+  if (reason === 'forgotten') forgotten.add(deviceId);
+  else reconnectDevices.delete(deviceId);
+  reconnectStopped.set({ deviceId, name, reason });
+}
 // Backoff schedule (ms); index past the end repeats the last value.
 const RECONNECT_BACKOFF_MS = [1500, 3000, 5000, 8000, 12000, 15000];
 const RECONNECT_MAX_ATTEMPTS = 12;                 // ~2 min of trying, then stop (device likely off)
@@ -598,7 +631,7 @@ function scheduleReconnect(deviceId: string, attempt: number): void {
   if (!reconnectDevices.has(deviceId)) return;      // nothing to reconnect to
   if (attempt >= RECONNECT_MAX_ATTEMPTS) {
     console.warn(`[reconnect] giving up on ${deviceId} after ${attempt} attempts`);
-    reconnectDevices.delete(deviceId);
+    stopReconnecting(deviceId, 'timeout');
     return;
   }
   const delay = RECONNECT_BACKOFF_MS[Math.min(attempt, RECONNECT_BACKOFF_MS.length - 1)];
@@ -614,6 +647,7 @@ function scheduleReconnect(deviceId: string, attempt: number): void {
     } catch (err) {
       console.warn(`[reconnect] ${deviceId} attempt ${attempt + 1} failed:`, err);
       bleEvent('reconnect failed', { ble_id: deviceId, attempt: attempt + 1, error: String(err) }, { level: 'warning', log: false });
+      if (connectFailure(err) === 'forgotten') { stopReconnecting(deviceId, 'forgotten'); return; }
       scheduleReconnect(deviceId, attempt + 1);
     }
   }, delay);
@@ -625,6 +659,7 @@ function cancelReconnect(deviceId: string): void {
   const t = reconnectTimers.get(deviceId);
   if (t) { clearTimeout(t); reconnectTimers.delete(deviceId); }
   reconnectDevices.delete(deviceId);
+  forgotten.delete(deviceId);
 }
 
 // Shared cleanup for any disconnect path: the native onDisconnect callback, the
@@ -641,6 +676,7 @@ export function handleDeviceDisconnected(deviceId: string, intentional = false):
     info.device.removeEventListener('gattserverdisconnected', info.onDisconnect);
   }
   bleConnections.delete(deviceId);
+  webLinkClosed(deviceId);
   clearWebCharCache(deviceId); // stale GATT objects after a reconnect would write into nothing
   removeConnectedDevice(deviceId);
   // Critical: stop the timestamp-sync interval, otherwise it keeps writing to a
@@ -655,18 +691,34 @@ export function handleDeviceDisconnected(deviceId: string, intentional = false):
   }
 }
 
-export async function connectToDevice(device: any): Promise<void> {
+// One connect per device at a time. The reconnect timer, the scan's auto-reconnect and a tap can
+// all ask within the same second; they share the attempt.
+const connecting = new Map<string, Promise<void>>();
+export function connectToDevice(device: any): Promise<void> {
+  const id = device?.deviceId;
+  const current = connecting.get(id);
+  if (current && !noReconnect.has(id)) return current;
+  const run = connectNow(device).finally(() => { if (connecting.get(id) === run) connecting.delete(id); });
+  connecting.set(id, run);
+  return run;
+}
+
+async function connectNow(device: any): Promise<void> {
   // Remember this device so a later unexpected drop can auto-reconnect, and clear any
   // leftover "don't reconnect" suppression / pending timer from a prior session.
   if (device?.deviceId) {
     reconnectDevices.set(device.deviceId, device);
     noReconnect.delete(device.deviceId);
+    forgotten.delete(device.deviceId);
     const t = reconnectTimers.get(device.deviceId);
     if (t) { clearTimeout(t); reconnectTimers.delete(device.deviceId); }
   }
   try {
     if (isWeb()) {
-      const gattServer = await bleSerial(() => device.webDevice.gatt.connect());
+      const gattServer = await connectSerial(() => {
+        if (noReconnect.has(device.deviceId)) throw new BleConnectError('cancelled', 'Connecting was cancelled.');
+        return connectWebDevice(device.webDevice);
+      });
 
       // Replace any stale listener from a previous connect before adding a new
       // one, and keep a reference so it can be removed on disconnect.
@@ -689,7 +741,7 @@ export async function connectToDevice(device: any): Promise<void> {
       // Pass an onDisconnect callback so native disconnects (out of range, OTA
       // reboot, power loss) are detected and cleaned up — previously they were
       // never noticed, leaving stale "connected" devices and a leaked sync timer.
-      await bleSerial(() => BleClient.connect(device.deviceId, (disconnectedId: string) => {
+      await connectSerial(() => BleClient.connect(device.deviceId, (disconnectedId: string) => {
         handleDeviceDisconnected(disconnectedId);
       }));
       bleConnections.set(device.deviceId, { device: device }); // Store native device info
@@ -728,6 +780,7 @@ export async function disconnectFromDevice(deviceId: string): Promise<void> {
   // User asked to disconnect — suppress auto-reconnect and drop any pending retry.
   noReconnect.add(deviceId);
   cancelReconnect(deviceId);
+  cancelWebConnect(deviceId); // still connecting: don't let it connect later
   try {
     if (isWeb()) {
       const deviceInfo = bleConnections.get(deviceId);
@@ -791,7 +844,7 @@ export async function discoverServices(deviceId: string): Promise<any[]> {
       }
       if (!deviceInfo.gattServer.connected) {
         console.log('GATT server disconnected, attempting to reconnect...');
-        deviceInfo.gattServer = await deviceInfo.device.gatt.connect();
+        deviceInfo.gattServer = await connectWebDevice(deviceInfo.device);
       }
       // For Web Bluetooth, we need to get the specific service we care about
       const service = await deviceInfo.gattServer.getPrimaryService(LED_SERVICE_UUID);

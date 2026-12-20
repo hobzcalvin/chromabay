@@ -1835,18 +1835,29 @@ static void configureAdvertising() {
     adv->setMinPreferred(0x0);
 }
 
-// Keep the advertisement in step with what's playing. Checked twice a second; rebuilt only when
-// it changed. While a phone is connected the device isn't advertising, and the new data is used
-// when it starts again.
+// Keep the advertisement in step with what's playing, and keep it on the air. Checked twice a
+// second; rebuilt only when it changed or has stopped.
+//
+// Never touched while connected: NimBLE restarts advertising from its own task the moment the
+// link drops, and a rebuild caught in the middle of that would either be put on the air
+// without the service UUID, or stop the advertising NimBLE had just started. After that nothing
+// started it again, and the device couldn't be found until it was restarted. NimBLE also tries
+// only once itself, so if that fails, the check below is what brings the device back.
 static void refreshAdvertisedState() {
     static uint32_t lastCheckMs = 0;
     if (gWifiMode || !pServer || millis() - lastCheckMs < 500) return;
     lastCheckMs = millis();
-    if (advStatePayload() == gAdvertisedState) return;
-    NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
-    bool was = adv->isAdvertising();
+    static uint8_t silentChecks = 0;
+    if (pServer->getConnectedCount() > 0) { silentChecks = 0; return; }
+    silentChecks = NimBLEDevice::getAdvertising()->isAdvertising() ? 0 : silentChecks + 1;
+    const bool stopped = silentChecks >= 2; // twice: a link may be opening or closing right now
+    if (!stopped && advStatePayload() == gAdvertisedState) return;
     configureAdvertising();
-    if (was) NimBLEDevice::startAdvertising();
+    const bool started = NimBLEDevice::startAdvertising();
+    if (stopped) {
+        silentChecks = 0;
+        DiagLog::note("adv restart %s", started ? "ok" : "failed");
+    }
 }
 
 // Apply a staged rename from the loop task: persist to flash, update the GAP +
