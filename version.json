@@ -1,7 +1,7 @@
 {
-  "version": "1.2.449",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.449.zip",
-  "buildDate": "2026-12-20T03:14:05Z",
-  "commitHash": "69d22475cbd68bd2507e220c209a0d2a226d3b2b",
-  "commitMessage": "Networked strips: keep the status line current; Find skips the device itself"
+  "version": "1.2.450",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.450.zip",
+  "buildDate": "2026-12-20T03:28:51Z",
+  "commitHash": "903365ddfdc52cc2ae8ec485af1f52f473632db3",
+  "commitMessage": "Supabase config: describe how migrations actually reach production"
 }
