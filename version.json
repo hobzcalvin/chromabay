@@ -1,7 +1,7 @@
 {
-  "version": "1.2.456",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.456.zip",
-  "buildDate": "2026-12-20T05:51:27Z",
-  "commitHash": "c2def389ca7497711d14faad77459f8905ca34fa",
-  "commitMessage": "Keep the camera and WiFi name out of session replays; Google Play listing"
+  "version": "1.2.457",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.457.zip",
+  "buildDate": "2026-12-20T20:33:14Z",
+  "commitHash": "ccacbd64f6413f0e1f75ffa1bf83b05c450dd7a1",
+  "commitMessage": "Bluetooth: recover from what Chrome does to connections; boards stay findable"
 }
