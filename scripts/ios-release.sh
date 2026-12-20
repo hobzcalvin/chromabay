@@ -55,8 +55,14 @@ export VITE_COMMIT_HASH="$(git rev-parse HEAD)"
 export VITE_BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 export VITE_COMMIT_MESSAGE="$(git log -1 --pretty=%s | tr -d '"`\\$')"
 export NODE_ENV=production
+# Public client values (same as deploy.yml and .env.example), so a build on a machine with no
+# .env (the GitHub Actions runner in ios-release.yml) still has the gallery and accounts.
+export VITE_SUPABASE_URL="${VITE_SUPABASE_URL:-https://cwyypvhyrkaalagvjebp.supabase.co}"
+export VITE_SUPABASE_ANON_KEY="${VITE_SUPABASE_ANON_KEY:-sb_publishable_c5CSmQ-d7sWcntjziCkMMw_ZFaIOwMW}"
+[ -n "${GITHUB_OUTPUT:-}" ] && echo "build=$BUILD" >> "$GITHUB_OUTPUT"
 
 npm run build
+grep -rqF "cwyypvhyrkaalagvjebp" build/_app || { echo "✗ build is missing the Supabase URL — refusing to release"; exit 1; }
 # Guard: the version must actually be in the built bundle, or don't ship it.
 grep -rqF "$VITE_COMMIT_HASH" build/_app || { echo "✗ build is missing the baked-in version/commit — refusing to release"; exit 1; }
 npx cap sync ios
