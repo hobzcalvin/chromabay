@@ -1,7 +1,7 @@
 {
-  "version": "1.2.458",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.458.zip",
-  "buildDate": "2026-12-20T22:54:58Z",
-  "commitHash": "5e3f29c51ae58b159816155bed434569537f2783",
-  "commitMessage": "Fix iOS app crashing at launch when a ChromaBay is on the phone's WiFi"
+  "version": "1.2.459",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.459.zip",
+  "buildDate": "2026-12-20T23:22:04Z",
+  "commitHash": "721df5717aac35c1a8cc5f12b8d28224d24d1e06",
+  "commitMessage": "Signal sniffer: a spare ESP32 as a logic analyzer for unknown LED protocols"
 }
