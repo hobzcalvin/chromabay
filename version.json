@@ -1,7 +1,7 @@
 {
-  "version": "1.2.446",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.446.zip",
-  "buildDate": "2026-12-20T01:20:16Z",
-  "commitHash": "451a7c3e609e4a9150931acbc6950e7af5d022dc",
-  "commitMessage": "Seed the gallery with 74 starter patterns from a System account"
+  "version": "1.2.447",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.447.zip",
+  "buildDate": "2026-12-20T01:29:57Z",
+  "commitHash": "5f1f1cf800f69d5b654fa8766e065ad28855605a",
+  "commitMessage": "Fix dark strips, Play together leading, runaway Code nodes; WiFi on 1.5 MB ESP32s"
 }
