@@ -6,5 +6,7 @@
 	<array>
 		<string>applinks:chromabay.app</string>
 	</array>
+	<key>com.apple.developer.networking.wifi-info</key>
+	<true/>
 </dict>
 </plist>

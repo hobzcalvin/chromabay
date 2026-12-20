@@ -103,7 +103,10 @@
 </script>
 
 {#if available}
-<details class="wifi-section">
+<!-- Open from the start in a browser: it can't discover devices on the network, so this
+     list (remembered and added by name) is the only place WiFi devices appear. In the app,
+     nearby devices are found for you and it starts closed. -->
+<details class="wifi-section" open={!Capacitor.isNativePlatform()}>
   <summary class="wifi-title">WiFi Devices</summary>
   <!-- The app finds devices on the network itself (Bonjour) and lists those under Devices, so
        what's left here can't be seen right now. A browser can't search the network at all, so

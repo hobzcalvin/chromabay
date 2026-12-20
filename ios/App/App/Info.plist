@@ -23,6 +23,15 @@
 	<!-- Local Network Privacy (iOS 14+): required to reach ChromaBay devices over WiFi
 	     (WebSocket control to <name>.local / private IPs) and to resolve/browse them via
 	     Bonjour. Info.plist is native, so adding these needs a new build — not a live update. -->
+	<!-- Only to read the WiFi network's NAME (SSID) when you tap a device's WiFi network field:
+	     iOS gives an app the SSID only with location permission. Native: needs a new build. -->
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>ChromaBay only reads the name of the WiFi network your phone is on, to fill it in for your device. iOS asks for location to allow that. ChromaBay doesn't use or keep your location.</string>
+	<key>NSLocationTemporaryUsageDescriptionDictionary</key>
+	<dict>
+		<key>WifiName</key>
+		<string>iOS shares the WiFi network's name only with precise location. ChromaBay reads just the network name, once, and doesn't use your location.</string>
+	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>ChromaBay finds and controls your LED devices on your local WiFi network.</string>
 	<key>NSBonjourServices</key>

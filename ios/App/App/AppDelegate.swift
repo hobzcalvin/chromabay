@@ -1,6 +1,8 @@
 import UIKit
 import Capacitor
 import Network
+import CoreLocation
+import NetworkExtension
 
 /// Browses the LAN for `_chromabay._tcp` with Network framework's NWBrowser, then resolves each
 /// hit with NetService to get its `.local` host name and port.
@@ -230,9 +232,96 @@ public class BonjourDiscoveryPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceDele
     }
 }
 
+/// The name (SSID) of the WiFi network the phone is on, to fill in a device's WiFi settings.
+///
+/// iOS only hands an app the current network's name if the app has the "Access WiFi
+/// Information" entitlement AND location permission (an SSID can place you, so Apple treats
+/// it as location). We ask for that permission only when the user taps the WiFi network field;
+/// NSLocationWhenInUseUsageDescription says we want the network name and nothing else. With
+/// "approximate" location iOS still won't give the name, so then we ask for precise location
+/// once, for this session only (NSLocationTemporaryUsageDescriptionDictionary, key WifiName).
+/// We never start location updates.
+@objc(WifiSsidPlugin)
+public class WifiSsidPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelegate {
+    public let identifier = "WifiSsidPlugin"
+    public let jsName = "WifiSsid"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "permission", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "currentSsid", returnType: CAPPluginReturnPromise)
+    ]
+
+    private var manager: CLLocationManager?
+    private var waiting: [CAPPluginCall] = []
+
+    private func locationManager() -> CLLocationManager {
+        if let m = manager { return m }
+        let m = CLLocationManager()
+        m.delegate = self
+        manager = m
+        return m
+    }
+
+    private func stateName(_ s: CLAuthorizationStatus) -> String {
+        switch s {
+        case .notDetermined: return "prompt"
+        case .authorizedWhenInUse, .authorizedAlways: return "granted"
+        default: return "denied"
+        }
+    }
+
+    /// "granted" | "prompt" | "denied", without asking.
+    @objc func permission(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            call.resolve(["state": self.stateName(self.locationManager().authorizationStatus)])
+        }
+    }
+
+    /// Resolves { ssid: string | null, state }. Asks for permission first if it was never asked.
+    @objc func currentSsid(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let m = self.locationManager()
+            switch m.authorizationStatus {
+            case .notDetermined:
+                self.waiting.append(call)
+                if self.waiting.count == 1 { m.requestWhenInUseAuthorization() }
+            case .authorizedWhenInUse, .authorizedAlways:
+                self.fetch(call)
+            default:
+                call.resolve(["ssid": NSNull(), "state": "denied"])
+            }
+        }
+    }
+
+    public func locationManagerDidChangeAuthorization(_ m: CLLocationManager) {
+        let status = m.authorizationStatus
+        if status == .notDetermined { return }
+        let calls = waiting
+        waiting = []
+        for call in calls {
+            if status == .authorizedWhenInUse || status == .authorizedAlways { fetch(call) }
+            else { call.resolve(["ssid": NSNull(), "state": "denied"]) }
+        }
+    }
+
+    private func fetch(_ call: CAPPluginCall) {
+        let m = locationManager()
+        let read = {
+            NEHotspotNetwork.fetchCurrent { network in
+                call.resolve(["ssid": network?.ssid ?? NSNull(), "state": "granted"])
+            }
+        }
+        if m.accuracyAuthorization == .reducedAccuracy {
+            m.requestTemporaryFullAccuracyAuthorization(withPurposeKey: "WifiName") { _ in read() }
+        } else {
+            read()
+        }
+    }
+}
+
 class MainViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(BonjourDiscoveryPlugin())
+        bridge?.registerPluginInstance(WifiSsidPlugin())
     }
 }
 

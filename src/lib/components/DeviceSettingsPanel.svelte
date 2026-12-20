@@ -20,6 +20,7 @@
   import MotionSettings from './MotionSettings.svelte';
   import PowerSettings from './PowerSettings.svelte';
   import PasswordInput from './PasswordInput.svelte';
+  import { ssidAvailable, ssidPermission, currentSsid } from '$lib/wifiSsid';
 
   // A device id is all this needs — the characteristic operations below go out over whatever
   // link that device is on, so there is nothing transport-shaped in this component.
@@ -264,6 +265,26 @@
     }
   }
 
+  // ---- The phone's WiFi network name, offered for the WiFi network field --------------
+  // Only in the app (a browser can't read it), and only once the user taps the field with
+  // WiFi chosen: reading it needs location permission, so that's when we ask, saying why.
+  // Empty field: filled in. Something else typed: offered as a one-tap suggestion.
+  let ssidTried = false;
+  let ssidAsking = $state(false);
+  let phoneSsid = $state<string | null>(null);
+  async function offerPhoneSsid() {
+    if (ssidTried || !ssidAvailable()) return;
+    ssidTried = true;
+    const perm = await ssidPermission();
+    if (perm === 'denied') return;
+    ssidAsking = perm === 'prompt';
+    const name = await currentSsid();
+    ssidAsking = false;
+    if (!name) return;
+    if (!ssid.trim()) ssid = name;
+    else if (ssid.trim() !== name) phoneSsid = name;
+  }
+
   // ---- Connection: the one thing that waits for a button --------------------------------
   // Changing transport, or the WiFi network/password while on WiFi, reboots the device.
   // Compared with the SAVED mode: the firmware only reboots when the setting changes, so
@@ -393,8 +414,16 @@
                  the network name as a username (see PasswordInput's `noSave`). -->
             <input type="text" bind:value={ssid} placeholder="SSID" name="wifi-ssid" autocomplete="off"
               autocapitalize="none" autocorrect="off" spellcheck={false}
-              data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
+              data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"
+              onfocus={offerPhoneSsid} />
           </label>
+          {#if ssidAsking}
+            <p class="hint">To fill in the network your phone is on, ChromaBay needs to read its name, which your phone counts as location. That name is all it reads; it doesn't use or keep your location.</p>
+          {:else if phoneSsid && phoneSsid !== ssid.trim()}
+            <button type="button" class="link-btn" onclick={() => { ssid = phoneSsid!; phoneSsid = null; }}>
+              Use “{phoneSsid}” (your phone's network)
+            </button>
+          {/if}
           <label class="field">
             <span>Password</span>
             <PasswordInput noSave bind:value={pass} placeholder={settings?.hasPass ? '•••••• (unchanged)' : ''} />
@@ -637,4 +666,5 @@
   fieldset.rt { border: 0; margin: 0; padding: 0; min-width: 0; display: contents; }
   fieldset.rt:disabled { display: block; opacity: 0.45; }
   .hint.warn { color: #fca5a5; opacity: 0.95; }
+  .link-btn { align-self: flex-start; background: none; border: 0; padding: 0; color: #bfdbfe; font-size: 0.82rem; text-decoration: underline; cursor: pointer; }
 </style>

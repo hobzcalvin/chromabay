@@ -502,6 +502,10 @@
   .ce-hint :global(b) { color: #ffcb6b; }
   .ce-hint :global(.cs-doc), .ce-hint :global(.cs-doc p), .ce-hint :global(.cs-sig) { display: inline; margin: 0; }
   .ce-hint :global(.cs-doc ul) { display: none; }
+  /* The tooltip's doc HTML flattened onto one line: keep its parts apart, the same
+     "sig — doc" shape as the call hints (not "paramDeclares…" / `param"Rings"`). */
+  .ce-hint :global(.cs-ret) { color: #6b7a8f; }
+  .ce-hint :global(.cs-sig + p::before) { content: ' — '; color: #6b7a8f; }
   .ce-problems { list-style: none; margin: 0; padding: 4px 6px; max-height: 20vh; overflow: auto; background: #10131a; border-top: 1px solid #1f2530; }
   .ce-problems button { all: unset; cursor: pointer; display: block; width: 100%; font-size: 12.5px; padding: 2px 6px; border-radius: 4px; }
   .ce-problems button:hover { background: rgba(255, 255, 255, 0.05); }
