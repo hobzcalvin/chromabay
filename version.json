@@ -1,7 +1,7 @@
 {
-  "version": "1.2.453",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.453.zip",
-  "buildDate": "2026-12-20T04:49:17Z",
-  "commitHash": "04fca70a3f460575cb6ac14ee1652851b5e58c30",
-  "commitMessage": "iOS: fill in the phone's WiFi network name; editor hint spacing; WiFi list open on web"
+  "version": "1.2.454",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.454.zip",
+  "buildDate": "2026-12-20T04:55:32Z",
+  "commitHash": "51fbf496bf5ea50db52baa50233eccf380c6524d",
+  "commitMessage": "Next iOS release checklist: WiFi Information capability, Bonjour TXT fields"
 }
