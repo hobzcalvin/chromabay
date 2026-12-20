@@ -44,8 +44,8 @@
 
 <div class="method">
   <button class="method-head" onclick={toggle} aria-expanded={open}>
-    <span>Flash a new board over USB</span>
     <span class="chev">{open ? '▾' : '▸'}</span>
+    <span>Flash a new board over USB</span>
   </button>
 
   {#if open}
@@ -97,11 +97,12 @@
 <style>
   .method { border-top: 1px solid rgba(255, 255, 255, 0.12); padding-top: 1.25rem; }
   .method-head {
-    width: 100%; display: flex; justify-content: space-between; align-items: center;
-    background: none; border: none; color: inherit; cursor: pointer;
+    /* Arrow before the title, like the page's other disclosures (not a screen away from it). */
+    width: 100%; display: flex; justify-content: flex-start; gap: 0.5rem; align-items: center;
+    background: none; border: none; color: inherit; cursor: pointer; text-align: left;
     font-size: 1.05rem; font-weight: 600; opacity: 0.95; padding: 0;
   }
-  .chev { opacity: 0.7; }
+  .chev { opacity: 0.7; width: 0.8rem; flex: none; }
   .method-body { margin-top: 0.75rem; font-size: 0.9rem; display: flex; flex-direction: column; gap: 0.5rem; align-items: flex-start; }
   .lead { opacity: 0.9; margin: 0; }
   .btn { padding: 0.5rem 1rem; border: none; border-radius: 8px; font-size: 0.9rem; font-weight: 600;

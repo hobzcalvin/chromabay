@@ -57,6 +57,9 @@ import { get } from 'svelte/store';
   };
   const LAYOUT_COLS: Record<number, number> = { 1: 1, 2: 1, 3: 1, 4: 2, 5: 2, 6: 2 };
   const LAYOUT_ROWS: Record<number, number> = { 1: 1, 2: 2, 3: 3, 4: 2, 5: 3, 6: 3 };
+  // The knobs keep together on a wide screen: positions are % of a band at most this wide
+  // (centered), not of the whole window, or two knobs sit a screen apart.
+  const KNOB_BAND_MAX_W = 760;
 
   let innerWidth = 0;
   let innerHeight = 0;
@@ -82,7 +85,7 @@ import { get } from 'svelte/store';
   $: knobSize = (() => {
     if (knobCount === 0) return 160;
     const band = bandsH > 0 ? bandsH : Math.max(160, innerHeight - 120 - navInset);
-    const cellW = (innerWidth || 360) / LAYOUT_COLS[knobCount];
+    const cellW = Math.min(innerWidth || 360, KNOB_BAND_MAX_W) / LAYOUT_COLS[knobCount];
     const cellH = band / LAYOUT_ROWS[knobCount];
     const byWidth = cellW * 0.82;
     const byHeight = cellH * 0.82 - 38; // ~38px reserved for the label
@@ -626,6 +629,8 @@ import { get } from 'svelte/store';
     top: calc(max(1rem, env(safe-area-inset-top, 0px)) + 4.25rem);
     left: 0;
     right: 0;
+    margin: 0 auto;
+    max-width: 760px; /* KNOB_BAND_MAX_W */
     bottom: 0; /* overridden inline with the measured nav inset */
     z-index: 10;
     pointer-events: none;

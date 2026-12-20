@@ -147,6 +147,11 @@
   $effect(() => () => clearTimeout(blinkTimer));
 
   const activeMode = $derived(settings?.mode_active ?? deviceInfo?.mode ?? (isWifiId(deviceId) ? 'wifi' : 'ble'));
+  // What the device is set to, which can differ from what it is on: set to WiFi but couldn't
+  // join at boot, so it fell back to Bluetooth for now. The setting stays WiFi and the
+  // device keeps trying the network in the background, rebooting into WiFi once it answers.
+  const savedMode = $derived(settings?.mode ?? activeMode);
+  const wifiFellBack = $derived(savedMode === 'wifi' && activeMode === 'ble');
 
   function applySnapshot(s: DeviceSettings) {
     ssid = s.ssid || '';
@@ -166,7 +171,9 @@
     if (s.son != null) schedOnStr = minToStr(s.son);
     if (s.sof != null) schedOffStr = minToStr(s.sof);
     if (s.sdw != null) schedDays = s.sdw;
-    transport = s.mode_active ?? deviceInfo?.mode ?? (isWifiId(deviceId) ? 'wifi' : 'ble');
+    // The saved setting, not the link it happens to be on: a device that fell back to
+    // Bluetooth is still set to WiFi, and shows the network it is trying to join.
+    transport = s.mode ?? s.mode_active ?? deviceInfo?.mode ?? (isWifiId(deviceId) ? 'wifi' : 'ble');
   }
 
   async function load() {
@@ -259,11 +266,25 @@
 
   // ---- Connection: the one thing that waits for a button --------------------------------
   // Changing transport, or the WiFi network/password while on WiFi, reboots the device.
+  // Compared with the SAVED mode: the firmware only reboots when the setting changes, so
+  // "switch to WiFi" on a device already set to WiFi (but fallen back to Bluetooth) would
+  // write nothing new and do nothing. There, only a new network or password is a change;
+  // choosing Bluetooth makes it stop trying WiFi.
   const ssidChanged = $derived(ssid.trim() !== (settings?.ssid ?? ''));
-  const needsSwitch = $derived(transport !== activeMode || (transport === 'wifi' && (ssidChanged || !!pass)));
-  const switchLabel = $derived(transport !== activeMode
-    ? (transport === 'wifi' ? 'Switch to WiFi' : 'Switch to Bluetooth')
+  const needsSwitch = $derived(transport !== savedMode || (transport === 'wifi' && (ssidChanged || !!pass)));
+  const switchLabel = $derived(transport !== savedMode
+    ? (transport === 'wifi' ? 'Switch to WiFi' : wifiFellBack ? 'Stay on Bluetooth' : 'Switch to Bluetooth')
     : 'Join this network');
+
+  // A promise that gives up: a write to a device that is rebooting under it can leave the
+  // link's own write waiting forever, which left "Restarting on WiFi…" on screen for good.
+  function within<T>(p: Promise<T>, ms: number): Promise<T> {
+    return Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+  }
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  let switchRun = 0;
+  let alive = true;
+  $effect(() => () => { alive = false; });
 
   async function commitConnection() {
     if (saving) return;
@@ -274,20 +295,49 @@
     const patch: DeviceSettingsPatch = { mode: transport, ssid: ssid.trim(), fallback };
     if (pass) patch.pass = pass; // password left blank = unchanged
 
-    const dest = transport === 'wifi' ? 'WiFi' : 'Bluetooth';
+    const want = transport;
+    const wantSsid = ssid.trim();
+    const dest = want === 'wifi' ? 'WiFi' : 'Bluetooth';
+    const run = ++switchRun;
     saving = true;
     setMsg(`Restarting on ${dest}…`, 'info');
     try {
-      await writeSettingsFn(patch);
+      await within(writeSettingsFn(patch), 8000);
     } catch {
-      // A dropped link right after the write is expected — the device rebooted.
-    } finally {
-      saving = false;
+      // A dropped link (or no answer) right after the write is expected — the device rebooted.
     }
-    if (transport === 'wifi' && deviceInfo?.name) rememberWifiDevice(deviceInfo.name);
-    setMsg(transport === 'wifi'
+    if (want === 'wifi' && deviceInfo?.name) rememberWifiDevice(deviceInfo.name);
+    setMsg(want === 'wifi'
       ? 'Restarting on WiFi — it will show up under Found in a moment.'
-      : 'Restarting on Bluetooth — reconnect from the device list.', 'ok');
+      : 'Restarting on Bluetooth — reconnect from the device list.', 'info');
+
+    // Once the device has rebooted, this panel only still exists if it is reachable on the
+    // same link (it never restarted, or it couldn't join WiFi and came back on Bluetooth).
+    // Ask it how it went, and stop waiting after a minute either way.
+    const t0 = Date.now();
+    let verdict: 'ok' | 'fellBack' | 'unchanged' | null = null;
+    await sleep(6000);
+    while (alive && run === switchRun && Date.now() - t0 < 60000) {
+      let s: DeviceSettings | null = null;
+      try { s = await within(readSettingsFn(), 5000); } catch { /* still restarting */ }
+      if (s) {
+        const on = s.mode_active ?? s.mode;
+        if (on === want && (want === 'ble' || (s.ssid ?? '') === wantSsid)) { verdict = 'ok'; settings = s; break; }
+        if (want === 'wifi' && s.mode === 'wifi' && on === 'ble') { verdict = 'fellBack'; settings = s; break; }
+        // Readable on the old link well after a reboot should have finished: it didn't take.
+        if (Date.now() - t0 > 30000) { verdict = 'unchanged'; settings = s; break; }
+      }
+      await sleep(3000);
+    }
+    if (!alive || run !== switchRun) return;
+    saving = false;
+    if (settings && verdict) applySnapshot(settings);
+    if (verdict === 'ok') { pass = ''; setMsg(`On ${dest} now.`, 'ok'); }
+    else if (verdict === 'fellBack') setMsg(`It couldn't join "${wantSsid}", so it's back on Bluetooth. Check the network name and password and try again.`, 'err');
+    else if (verdict === 'unchanged') setMsg(`It didn't switch to ${dest}. Try again.`, 'err');
+    else setMsg(want === 'wifi'
+      ? `No answer after a minute. If it doesn't show up under Found, it couldn't join "${wantSsid}" and is back on Bluetooth (unless it was set to start its own hotspot): reconnect from the device list.`
+      : 'No answer after a minute. Reconnect from the device list.', 'err');
   }
 </script>
 
@@ -328,15 +378,26 @@
           Now on <strong>{activeMode === 'wifi' ? `WiFi${settings?.ip ? ` · ${settings.ip}` : ''}` : 'Bluetooth'}</strong>.
           {#if needsSwitch}The device restarts to make this change, so the current connection will drop.{/if}
         </p>
+        {#if wifiFellBack}
+          <p class="hint warn">
+            Set to WiFi, but it couldn't join <strong>{settings?.ssid || 'the network'}</strong> when it started, so it's on Bluetooth for now.
+            It keeps trying in the background and moves back to WiFi by itself once the network answers.
+            If the network name or password is wrong, fix it below.
+          </p>
+        {/if}
 
         {#if transport === 'wifi'}
           <label class="field">
             <span>WiFi network</span>
-            <input type="text" bind:value={ssid} placeholder="SSID" autocomplete="off" />
+            <!-- Not a site login: keep browsers and password managers from offering to save
+                 the network name as a username (see PasswordInput's `noSave`). -->
+            <input type="text" bind:value={ssid} placeholder="SSID" name="wifi-ssid" autocomplete="off"
+              autocapitalize="none" autocorrect="off" spellcheck={false}
+              data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
           </label>
           <label class="field">
             <span>Password</span>
-            <PasswordInput bind:value={pass} placeholder={settings?.hasPass ? '•••••• (unchanged)' : ''} autocomplete="off" />
+            <PasswordInput noSave bind:value={pass} placeholder={settings?.hasPass ? '•••••• (unchanged)' : ''} />
           </label>
           <label class="field row">
             <span>If WiFi fails</span>
@@ -511,7 +572,10 @@
 </div>
 
 <style>
-  .settings-section { display: flex; flex-direction: column; gap: 0.6rem; }
+  /* A form, not a page: on a wide screen it keeps to a readable width (left-aligned in the
+     card) instead of stretching every box and slider across it. Also the container the
+     label/control rows below measure. */
+  .settings-section { display: flex; flex-direction: column; gap: 0.6rem; max-width: 42rem; container-type: inline-size; }
 
   /* Tabs */
   .tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid rgba(255,255,255,0.12); overflow-x: auto; scrollbar-width: none; }
@@ -529,6 +593,13 @@
   /* Fields */
   .field { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; }
   .field.row { flex-direction: row; align-items: center; justify-content: space-between; gap: 0.6rem; }
+  /* With room, a label column: the control sits right after its label (all lined up)
+     rather than at the far edge with a gap between them. Narrow (a phone), label left,
+     control right. */
+  @container (min-width: 30rem) {
+    .field.row { justify-content: flex-start; }
+    .field.row > span:first-child { flex: 0 0 13rem; }
+  }
   .field.check { flex-direction: row; align-items: center; gap: 0.5rem; }
   .field > span, .lbl { opacity: 0.8; }
   .lbl { font-size: 0.85rem; }

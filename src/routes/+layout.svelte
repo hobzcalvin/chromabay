@@ -305,7 +305,9 @@
   .bottom-nav {
     grid-area: navigation;
     display: flex;
-    justify-content: space-around;
+    /* Tabs share the width on a phone; on a wide screen each stops at 200px and the row
+       stays centered under the (1000px) page instead of spreading to the window's edges. */
+    justify-content: center;
     align-items: stretch;
     background: rgba(0, 0, 0, 0.95);
     backdrop-filter: blur(20px);
@@ -333,6 +335,7 @@
     border-radius: 12px;
     font-weight: 500;
     flex: 1;
+    max-width: 200px;
     text-align: center;
     display: flex;
     flex-direction: column;
