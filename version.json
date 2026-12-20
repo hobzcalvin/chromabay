@@ -1,7 +1,7 @@
 {
-  "version": "1.2.444",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.444.zip",
-  "buildDate": "2026-12-20T00:38:11Z",
-  "commitHash": "a15b87e39e51aff0355bb49a07959624edda6281",
-  "commitMessage": "Gallery seed: 77 starter patterns covering every node type"
+  "version": "1.2.445",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.445.zip",
+  "buildDate": "2026-12-20T00:58:00Z",
+  "commitHash": "79e7391c5066f1cbb306ae227366c33b4e3c8828",
+  "commitMessage": "Gallery seed: your ranking, Interact knobs on every pattern, new Aurora and Lava Lamp"
 }
