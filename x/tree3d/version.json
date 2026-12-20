@@ -1,0 +1,7 @@
+{
+  "version": "1.2.60-tree3d",
+  "downloadUrl": "https://chromabay.app/x/tree3d/live-update-1.2.60-tree3d.zip",
+  "buildDate": "2026-12-20T20:35:08Z",
+  "commitHash": "79b2e4edd18a7900996e58f53734655144fa7d08",
+  "commitMessage": "3D auto-map: place every LED, filling gaps along the string; publish as experimental channel tree3d"
+}
