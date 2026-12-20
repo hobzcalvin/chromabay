@@ -1,7 +1,7 @@
 {
-  "version": "1.2.455",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.455.zip",
-  "buildDate": "2026-12-20T05:45:44Z",
-  "commitHash": "7f1f286dc3af850f1334b9774d1956557acb053f",
-  "commitMessage": "Android app: device discovery, WiFi name, real icons, signed release builds"
+  "version": "1.2.456",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.456.zip",
+  "buildDate": "2026-12-20T05:51:27Z",
+  "commitHash": "c2def389ca7497711d14faad77459f8905ca34fa",
+  "commitMessage": "Keep the camera and WiFi name out of session replays; Google Play listing"
 }
