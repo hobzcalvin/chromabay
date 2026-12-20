@@ -401,7 +401,7 @@
         </p>
         {#if wifiFellBack}
           <p class="hint warn">
-            Set to WiFi, but it couldn't join <strong>{settings?.ssid || 'the network'}</strong> when it started, so it's on Bluetooth for now.
+            Set to WiFi, but it couldn't join <strong class="sentry-mask">{settings?.ssid || 'the network'}</strong> when it started, so it's on Bluetooth for now.
             It keeps trying in the background and moves back to WiFi by itself once the network answers.
             If the network name or password is wrong, fix it below.
           </p>
@@ -420,7 +420,8 @@
           {#if ssidAsking}
             <p class="hint">To fill in the network your phone is on, ChromaBay needs to read its name, which your phone counts as location. That name is all it reads; it doesn't use or keep your location.</p>
           {:else if phoneSsid && phoneSsid !== ssid.trim()}
-            <button type="button" class="link-btn" onclick={() => { ssid = phoneSsid!; phoneSsid = null; }}>
+            <!-- sentry-mask, here and on the messages below: the network's name stays out of replays. -->
+            <button type="button" class="link-btn sentry-mask" onclick={() => { ssid = phoneSsid!; phoneSsid = null; }}>
               Use “{phoneSsid}” (your phone's network)
             </button>
           {/if}
@@ -442,7 +443,7 @@
             <button class="btn" disabled={saving} onclick={() => { if (settings) applySnapshot(settings); pass = ''; msg = ''; }}>Cancel</button>
           </div>
         {/if}
-        {#if msg}<span class="msg {msgKind}">{msg}</span>{/if}
+        {#if msg}<span class="msg {msgKind} sentry-mask">{msg}</span>{/if}
 
         <h5 class="sub">Realtime streaming</h5>
         {#if activeMode === 'ble'}

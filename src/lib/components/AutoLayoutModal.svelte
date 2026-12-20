@@ -234,11 +234,12 @@
         <!-- svelte-ignore a11y_media_has_caption -->
         <video bind:this={video} playsinline muted style="display:none"></video>
         <div class="al-camwrap">
+          <!-- sentry-block: these show the camera, which must never be in a session replay. -->
           {#if phase === 'result'}
-            <canvas bind:this={resultCanvas} class="al-preview"></canvas>
+            <canvas bind:this={resultCanvas} class="al-preview sentry-block"></canvas>
             {#if overlay}<div class="al-badge ok">{overlay.pts.length} / {numLeds} found</div>{/if}
           {:else}
-            <canvas bind:this={preview} class="al-preview"></canvas>
+            <canvas bind:this={preview} class="al-preview sentry-block"></canvas>
             {#if phase === 'tune'}
               <div class="al-badge">Finding brightness…</div>
             {:else if phase === 'capture'}
