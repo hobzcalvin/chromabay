@@ -1,7 +1,7 @@
 {
-  "version": "1.2.451",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.451.zip",
-  "buildDate": "2026-12-20T03:41:05Z",
-  "commitHash": "2f4947c59d782aaff2fe5459a951c62396aebca3",
-  "commitMessage": "Gallery: Show more past the first page"
+  "version": "1.2.452",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.452.zip",
+  "buildDate": "2026-12-20T04:20:50Z",
+  "commitHash": "a89cebab100e47068611b70db43fd6432ee73941",
+  "commitMessage": "Wide-screen layout, WiFi fallback state, switch timeout, no password-save prompt"
 }
