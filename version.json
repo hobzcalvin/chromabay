@@ -1,7 +1,7 @@
 {
-  "version": "1.2.454",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.454.zip",
-  "buildDate": "2026-12-20T04:55:32Z",
-  "commitHash": "51fbf496bf5ea50db52baa50233eccf380c6524d",
-  "commitMessage": "Next iOS release checklist: WiFi Information capability, Bonjour TXT fields"
+  "version": "1.2.455",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.455.zip",
+  "buildDate": "2026-12-20T05:45:44Z",
+  "commitHash": "7f1f286dc3af850f1334b9774d1956557acb053f",
+  "commitMessage": "Android app: device discovery, WiFi name, real icons, signed release builds"
 }
