@@ -1,7 +1,7 @@
 {
-  "version": "1.2.443",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.443.zip",
-  "buildDate": "2026-12-19T23:32:30Z",
-  "commitHash": "a57014ae56358d11042f486e66c5f50c3f98e874",
-  "commitMessage": "Editor: check the pattern fits each device's memory"
+  "version": "1.2.444",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.444.zip",
+  "buildDate": "2026-12-20T00:38:11Z",
+  "commitHash": "a15b87e39e51aff0355bb49a07959624edda6281",
+  "commitMessage": "Gallery seed: 77 starter patterns covering every node type"
 }
