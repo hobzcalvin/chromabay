@@ -1,6 +1,9 @@
 # Supabase config for the ChromaBay project (ref cwyypvhyrkaalagvjebp).
-# Migrations in supabase/migrations/ are applied by the GitHub integration:
-# pushing a branch spins up a preview DB; merging to main applies to production.
+# Migrations in supabase/migrations/ are applied to production by Supabase's GitHub
+# integration (Deploy to production) when they land on main. Write every migration so it is
+# safe to run again (if not exists / drop ... if exists / on conflict): the integration's
+# record of what ran starts empty, so its first run replays them all. There is no Branching,
+# so a branch or pull request gets no preview database.
 project_id = "cwyypvhyrkaalagvjebp"
 
 [db]
