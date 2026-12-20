@@ -38,6 +38,18 @@ describe('3D tree reconstruction', () => {
     expect(Math.abs(rec.focal - 1.1)).toBeLessThan(0.15);
   }, 30000);
 
+  it('places every LED even when most are hidden, filling in along the string', () => {
+    const tree: TreeSpec = { leds: 200, style: 'draped', seed: 11, depth: [0.4, 0.95] }, cap: CaptureSpec = { views: 6, mode: 'turntable', foliage: 0.07 };
+    const { pts, views } = scan(tree, cap);
+    const rec = reconstructTree(views, 200, { direction: 1 });
+    expect(rec.source.filter((x) => x === 'interp').length).toBeGreaterThan(20);   // many never seen…
+    expect(rec.pts3.every(Boolean)).toBe(true);                                      // …all placed
+    const s = scoreTree(rec, truthUnwrap(pts, cap, tree));
+    expect(s.cellWithin1).toBeGreaterThan(0.8);
+    const l = unwrapLedmap(rec.unwrapped);
+    expect(new Set(l.map.filter((v) => v >= 0)).size).toBe(200);
+  }, 30000);
+
   it('refuses too few scans', () => {
     const { views } = scan({ leds: 60, style: 'spiral' }, { views: 2, mode: 'turntable' });
     expect(reconstructTree(views, 60).ok).toBe(false);

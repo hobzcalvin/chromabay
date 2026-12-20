@@ -115,8 +115,12 @@ focal length). Brightness is probed on the first scan and reused.
 3. *Mirror.* An orthographic fit can't tell turning left from turning right; perspective usually can
    (cost ratio 2–30× on the bench). When it can't (<1.25×) the told direction decides; the UI warns
    and offers **Mirror** if neither is reliable.
-4. Outlier observations (>6× median residual) dropped, refit. LEDs seen in one scan go on their camera
-   ray next to their strand neighbours; unseen runs ≤4 LEDs are interpolated along the strand.
+4. Outlier observations (>6× median residual) dropped, refit. **Every LED gets a position**: the
+   lights are one string, so LED i lies between i−1 and i+1. Runs no scan saw are interpolated round
+   the trunk (angle, height, radius — a run hidden behind the tree goes round the back, not through
+   the middle), choosing the winding direction and turn count that keep the string's spacing; the
+   string's ends carry on its local direction, kept within the found LEDs' height/radius range. An
+   LED seen in one scan is then moved onto its camera ray if the ray passes near that guess.
 5. *Trunk.* Start from the normal of the plane the cameras orbit in, then fit a cone (axis position,
    tilt, radius = α + β·height, Huber) to the LEDs. Height-slice centroids alone were biased ~6° on
    spiral wraps; the orbit normal alone ~3° on handheld walk-arounds.
@@ -151,9 +155,12 @@ one cell of their true unwrapped position):
 
 Mirror image correct in every run, decided by the perspective fit itself (cost ratio 3.8–6.3×).
 Fast mode (ideal decode + 0.35 px noise, 9 seeds × 15 setups): ~96% within ±1 cell, median angle
-~1.1°, height ~0.3%, never mirrored, no failures. Two collapses the bench found and fixed: misread
-codes wrecked the orthographic init (now IRLS-weighted), and filling unseen LEDs from their index
-neighbours misplaced scattered bulbs (now only when consecutive LEDs are measurably neighbours).
+~1.1°, height ~0.3%, never mirrored, no failures. Collapses the bench found and fixed: misread codes
+wrecked the orthographic init (now IRLS-weighted); one single-scan LED pushed far along its ray
+stretched every row of the map (rows now from 0.5–99.5% height percentiles, ray only near the guess).
+With fill-in, dense foliage (a quarter visible per scan, ~110 of 300 filled in) scores 88–97% with
+every LED placed, up from ~86% with ~30 left dark. The table above predates fill-in (its 75% random
+row is now every bulb placed, the unseen ones guessed — wrongly, as scattered bulbs aren't a string).
 Reconstruction takes 1–3 s for 300–500 LEDs on a laptop; each scan is the usual ~15–40 s.
 
 **Caveats.** All synthetic; the foliage model is the guess most likely to be wrong (real branches

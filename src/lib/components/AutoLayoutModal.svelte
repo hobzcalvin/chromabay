@@ -242,7 +242,7 @@
     const placed = tri + guessed;
     status = `Placed ${placed}/${numLeds} LEDs in 3D (${tri} seen from two or more angles${guessed ? `, ${guessed} estimated from their neighbours` : ''}).` +
       (r.mirrorDecided === 'guess' ? ' Left/right may be mirrored — use Mirror if a pattern goes round the wrong way.' : '') +
-      (placed < numLeds ? ' Add scans from the angles where LEDs were hidden to place the rest.' : '');
+      (guessed > numLeds * 0.2 ? ' Many were guessed — scans from the angles where they were hidden will place them for real.' : '');
     (window as any).__chromabayTree3d = { at: Date.now(), scans: treeScans.length, placed, tri, rmsPx: r.rmsPx, focal: r.focal, mirror: r.mirrorDecided, layout: treeLayout && $state.snapshot(treeLayout) };
   }
   function undoScan() { treeScans = treeScans.slice(0, -1); startFrame(); }

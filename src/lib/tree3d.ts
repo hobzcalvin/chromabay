@@ -18,7 +18,8 @@
 //  3. Orthographic reconstructions are mirror-ambiguous (turning left looks like turning right). The
 //     perspective fit usually tells them apart; otherwise the direction the user was told to go decides.
 //  4. Outlier observations are dropped and the fit re-run; LEDs seen once are placed on their camera
-//     ray next to their strand neighbours; short unseen runs are interpolated along the strand.
+//     ray next to their string neighbours; every LED no scan saw is filled in along the string (it is
+//     one string wound round the tree, so LED i lies between i−1 and i+1) — a guess beats a hole.
 //  5. Trunk axis = normal of the plane the cameras orbit in (through the LED cloud's centre), then
 //     cylindrical coordinates: angle around the trunk + height up it.
 import type { Ledmap, Pt } from './autoLayout';
@@ -36,8 +37,6 @@ export type TreeOpts = {
   direction?: 1 | -1 | 0;
   /** Initial focal length in image widths (a phone's main camera is ~0.75–0.85). */
   focal?: number;
-  /** Fill unseen runs of at most this many LEDs by interpolating along the strand (default 4). */
-  maxInterpGap?: number;
   onStatus?: (m: string) => void;
 };
 export type LedSource = 'tri' | 'ray' | 'interp';
@@ -490,38 +489,20 @@ export function reconstructTree(views: TreeView[], numLeds: number, opts: TreeOp
   // ---- 6. every LED: triangulated, on its single ray, or interpolated
   const pts3: (P3 | null)[] = new Array(numLeds).fill(null), source: (LedSource | null)[] = new Array(numLeds).fill(null);
   for (const [i, j] of sl) { pts3[i] = toTree(Pw(j)); source[i] = 'tri'; }
-  const nearKnown = (i: number, maxD: number): P3 | null => {
-    const nb: P3[] = [];
-    for (let d = 1; d <= maxD && nb.length < 2; d++) { if (source[i - d] === 'tri') nb.push(pts3[i - d]!); if (source[i + d] === 'tri') nb.push(pts3[i + d]!); }
-    if (!nb.length) return null;
-    return { x: nb.reduce((a, p) => a + p.x, 0) / nb.length, y: nb.reduce((a, p) => a + p.y, 0) / nb.length, z: nb.reduce((a, p) => a + p.z, 0) / nb.length };
-  };
   const fromTree = (p: P3) => { const d = [sideSign * p.x / scale, p.y / scale, p.z / scale]; return [origin[0] + right[0] * d[0] + up[0] * d[1] + front[0] * d[2], origin[1] + right[1] * d[0] + up[1] * d[1] + front[1] * d[2], origin[2] + right[2] * d[0] + up[2] * d[1] + front[2] * d[2]]; };
-  // Filling in from strand neighbours only makes sense if consecutive LEDs really are neighbours:
-  // compare the typical distance between consecutive triangulated LEDs with the nearest-neighbour one.
-  const triIdx = [...Array(numLeds).keys()].filter((i) => source[i] === 'tri');
-  const d3 = (p: P3, q: P3) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
-  const consec = triIdx.filter((i) => source[i + 1] === 'tri').map((i) => d3(pts3[i]!, pts3[i + 1]!));
-  const nn = triIdx.map((i) => { let m = Infinity; for (const j of triIdx) if (j !== i) m = Math.min(m, d3(pts3[i]!, pts3[j]!)); return m; });
-  const strand = consec.length >= 5 && median(consec) < 3 * median(nn);
+  fillAlongStrand(pts3, source, numLeds);
+  // An LED seen in just one scan: we know the line it lies on (its camera ray), so take the point on
+  // that ray nearest its along-the-string guess.
   for (const o of allObs) {
-    if (!strand || seenIn[o.i] !== 1 || source[o.i]) continue;
-    const guess = nearKnown(o.i, 3); if (!guess) continue;
-    // the point on the LED's camera ray nearest the guess
+    if (seenIn[o.i] !== 1 || source[o.i] !== 'interp') continue;
     const c = st.cams[o.k], C = centers[o.k];
     const dirc = norm3(mtv(c.R, [o.u / st.f, o.v / st.f, 1]));
-    const g = fromTree(guess), tq = dot3([g[0] - C[0], g[1] - C[1], g[2] - C[2]], dirc);
+    const g = fromTree(pts3[o.i]!), tq = dot3([g[0] - C[0], g[1] - C[1], g[2] - C[2]], dirc);
     if (tq <= 0) continue;
-    pts3[o.i] = toTree([C[0] + dirc[0] * tq, C[1] + dirc[1] * tq, C[2] + dirc[2] * tq]); source[o.i] = 'ray';
-  }
-  const gapMax = opts.maxInterpGap ?? 4;
-  for (let i = 0; i < numLeds; i++) {
-    if (pts3[i]) continue;
-    let a = i - 1; while (a >= 0 && !pts3[a]) a--;
-    let b = i + 1; while (b < numLeds && !pts3[b]) b++;
-    if (!strand || a < 0 || b >= numLeds || b - a - 1 > gapMax) continue;
-    const A = pts3[a]!, B = pts3[b]!, t = (i - a) / (b - a);
-    pts3[i] = { x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, z: A.z + (B.z - A.z) * t }; source[i] = 'interp';
+    const onRay = toTree([C[0] + dirc[0] * tq, C[1] + dirc[1] * tq, C[2] + dirc[2] * tq]), gp = pts3[o.i]!;
+    // the ray only refines the guess; if it passes far from it, one of them is wrong — keep the guess
+    if (Math.hypot(onRay.x - gp.x, onRay.y - gp.y, onRay.z - gp.z) > 0.08) continue;
+    pts3[o.i] = onRay; source[o.i] = 'ray';
   }
   const unwrapped = pts3.map((p) => (p ? unwrapPoint(p) : null));
   const cameras = centers.map((C, k) => {
@@ -535,6 +516,73 @@ export function reconstructTree(views: TreeView[], numLeds: number, opts: TreeOp
     pts3, source, seenIn, unwrapped, cameras, focal: st.f, rmsPx: rms * 1000,
     mirrorDecided: decided, mirrorRatio: ratio, thetaDeg: th0.map((t) => (wrapPi(t - th0[0]) * 180) / Math.PI),
   };
+}
+
+/**
+ * Give every LED the scans missed a position, assuming the LEDs are one string: LED i sits between
+ * i−1 and i+1. Gaps are interpolated in cylindrical coordinates round the trunk (angle, height,
+ * distance from the trunk), not along a straight line — a run hidden behind the tree goes round the
+ * back, as the string does, instead of through the middle. Which way round, and how many times, is
+ * chosen so the gap's LEDs keep the spacing and winding direction of the string around it. LEDs
+ * before the first / after the last one found continue the string's local direction.
+ */
+function fillAlongStrand(pts3: (P3 | null)[], source: (LedSource | null)[], n: number): void {
+  const known = [...Array(n).keys()].filter((i) => pts3[i]);
+  if (!known.length) return;
+  const cyl = (p: P3) => ({ t: Math.atan2(p.x, p.z), h: p.y, r: Math.hypot(p.x, p.z) });
+  const fromCyl = (t: number, h: number, r: number): P3 => ({ x: r * Math.sin(t), y: h, z: r * Math.cos(t) });
+  if (known.length === 1) { for (let i = 0; i < n; i++) if (!pts3[i]) { pts3[i] = { ...pts3[known[0]]! }; source[i] = 'interp'; } return; }
+  // the string's typical step: angle per LED (signed: winding direction) and length per LED
+  const steps: number[] = [], lens: number[] = [];
+  for (let q = 0; q + 1 < known.length; q++) {
+    const a = known[q], b = known[q + 1]; if (b !== a + 1) continue;
+    const A = pts3[a]!, B = pts3[b]!;
+    lens.push(Math.hypot(A.x - B.x, A.y - B.y, A.z - B.z));
+    steps.push(wrapPi(cyl(B).t - cyl(A).t));
+  }
+  const len = median(lens) || 0.02;
+  // local winding direction near index i: sum of signed angle steps among nearby known pairs
+  const windAt = (i: number) => { let s = 0; for (let q = 0; q + 1 < known.length; q++) { const a = known[q], b = known[q + 1]; if (b === a + 1 && Math.abs(a - i) < 15) s += wrapPi(cyl(pts3[b]!).t - cyl(pts3[a]!).t); } return s; };
+  const globalWind = Math.sign(steps.reduce((a, x) => a + x, 0)) || 1;
+  // gaps between known LEDs
+  for (let q = 0; q + 1 < known.length; q++) {
+    const a = known[q], b = known[q + 1], m = b - a; if (m < 2) continue;
+    const A = cyl(pts3[a]!), B = cyl(pts3[b]!);
+    const rAvg = Math.max(0.02, (A.r + B.r) / 2);
+    const dir = Math.sign(windAt((a + b) / 2)) || globalWind;
+    // how far round the string should go: its length over the gap, as angle at this radius
+    const vert = Math.abs(B.h - A.h), horiz = Math.sqrt(Math.max(0, (m * len) ** 2 - vert * vert)) / rAvg;
+    const base = wrapPi(B.t - A.t);
+    let best = base, bestErr = Infinity;
+    for (let k = -3; k <= 3; k++) {
+      const d = base + 2 * Math.PI * k;
+      // prefer the winding direction; within it, the turn count matching the string's length
+      const err = Math.abs(Math.abs(d) - horiz) + (Math.sign(d) !== dir && Math.abs(d) > 0.3 ? 2 * Math.PI : 0);
+      if (err < bestErr) { bestErr = err; best = d; }
+    }
+    for (let i = a + 1; i < b; i++) {
+      const t = (i - a) / m;
+      pts3[i] = fromCyl(A.t + best * t, A.h + (B.h - A.h) * t, A.r + (B.r - A.r) * t); source[i] = 'interp';
+    }
+  }
+  const kc = known.map((i) => cyl(pts3[i]!));
+  const hMin = Math.min(...kc.map((c) => c.h)), hMax = Math.max(...kc.map((c) => c.h)), rMax = Math.max(...kc.map((c) => c.r));
+  // ends: carry on in the direction of the nearest few known LEDs (angle, height, radius per LED)
+  const extend = (from: number, to: number, stepIdx: number) => {
+    const idx = known.slice(stepIdx > 0 ? -4 : 0, stepIdx > 0 ? undefined : 4);
+    const f = idx[0], l = idx[idx.length - 1];
+    const F = cyl(pts3[f]!), L = cyl(pts3[l]!), span = Math.max(1, l - f);
+    const dt = wrapPi(L.t - F.t) / span, dh = (L.h - F.h) / span, dr = (L.r - F.r) / span;
+    const E = stepIdx > 0 ? L : F;
+    // never beyond the tree the found LEDs span (a long run extrapolated would wander off it)
+    for (let i = from; i !== to; i += stepIdx) {
+      const k = i - (stepIdx > 0 ? l : f);
+      const h = Math.min(hMax, Math.max(hMin, E.h + dh * k)), r = Math.min(rMax, Math.max(0, E.r + dr * k));
+      pts3[i] = fromCyl(E.t + dt * k, h, r); source[i] = 'interp';
+    }
+  };
+  if (known[0] > 0) extend(known[0] - 1, -1, -1);
+  if (known[known.length - 1] < n - 1) extend(known[known.length - 1] + 1, n, 1);
 }
 
 /**
@@ -606,7 +654,9 @@ export function unwrapLedmap(u: (Unwrapped | null)[], o: UnwrapOpts = {}): Ledma
   const real = u.map((p, i) => ({ p, i })).filter((e): e is { p: Unwrapped; i: number } => !!e.p);
   if (!real.length) return { width: 0, height: 0, map: [] };
   const maxDim = o.maxDim ?? 256;
-  const hs = real.map((e) => e.p.h), hMin = Math.min(...hs), hMax = Math.max(...hs), span = Math.max(1e-6, hMax - hMin);
+  // height range from robust percentiles: one stray point mustn't stretch every row (outside → edge rows)
+  const hs = real.map((e) => e.p.h).sort((x, y) => x - y), nq = hs.length - 1;
+  const hMin = hs[Math.floor(0.005 * nq)], hMax = hs[Math.ceil(0.995 * nq)], span = Math.max(1e-6, hMax - hMin);
   // aspect = circumference at the typical radius ÷ height span
   const rMed = Math.max(0.02, median(real.map((e) => e.p.r)));
   const aspect = (2 * Math.PI * rMed) / span;
@@ -619,7 +669,7 @@ export function unwrapLedmap(u: (Unwrapped | null)[], o: UnwrapOpts = {}): Ledma
   const want = real.map((e) => {
     let a = e.p.a + (o.seam ?? 0); a -= Math.floor(a); if (o.mirror) a = (1 - a) % 1;
     const cx = a * cols, cy = ((e.p.h - hMin) / span) * (rows - 1);
-    const c = Math.min(cols - 1, Math.floor(cx)), r = Math.round(cy);
+    const c = Math.min(cols - 1, Math.floor(cx)), r = Math.min(rows - 1, Math.max(0, Math.round(cy)));
     return { i: e.i, c, r, d: Math.hypot(cx - (c + 0.5), cy - r) };
   }).sort((x, y) => x.d - y.d);
   for (const w of want) {

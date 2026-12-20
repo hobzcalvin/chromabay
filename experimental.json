@@ -1,0 +1,6 @@
+{
+  "id": "tree3d",
+  "title": "3D auto-map (trees)",
+  "description": "Auto-map a Christmas tree: scan it from several angles, get a map unwrapped round the trunk",
+  "firmware": true
+}
