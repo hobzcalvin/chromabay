@@ -44,21 +44,24 @@ export async function publishPattern(p: SerializedPattern): Promise<{ ok: boolea
 export type GallerySort = 'top' | 'new';
 
 /**
- * Browse public gallery patterns (search by name). `top` = most upvoted first, `new` = newest
- * first. Throws on a network/database error so the caller can say so instead of silently
- * showing nothing (a swallowed error used to look exactly like an empty gallery).
+ * Browse public gallery patterns (search by name), a page at a time: `limit` rows starting at
+ * `offset`. `top` = most upvoted first, `new` = newest first. `more` says whether rows remain
+ * past this page. Throws on a network/database error so the caller can say so instead of
+ * silently showing nothing (a swallowed error used to look exactly like an empty gallery).
  */
 export async function browseGallery(
-  opts: { search?: string; limit?: number; sort?: GallerySort } = {},
-): Promise<GalleryPattern[]> {
-  if (!supabase) return [];
+  opts: { search?: string; limit?: number; offset?: number; sort?: GallerySort } = {},
+): Promise<{ rows: GalleryPattern[]; more: boolean }> {
+  if (!supabase) return { rows: [], more: false };
   let q = supabase
     .from('patterns')
     .select('id,author,name,blob,content_hash,upvote_count,created_at,profiles(handle,display_name)');
   q = opts.sort === 'new'
     ? q.order('created_at', { ascending: false })
     : q.order('upvote_count', { ascending: false }).order('created_at', { ascending: false });
-  q = q.limit(opts.limit ?? 60);
+  // Ask for one row past the page: if it comes back, there's more to show.
+  const limit = opts.limit ?? 60, offset = opts.offset ?? 0;
+  q = q.range(offset, offset + limit);
   // PostgREST `ilike` treats % and _ as wildcards; escape them so a search is literal.
   const term = opts.search?.trim().replace(/[\\%_]/g, (c) => `\\${c}`);
   if (term) q = q.ilike('name', `%${term}%`);
@@ -67,13 +70,27 @@ export async function browseGallery(
     console.warn('[gallery] browse failed:', error.message);
     throw new Error(error.message);
   }
-  return (data || [])
+  const page = (data || []).slice(0, limit);
+  const rows = page
     // A row without a usable blob can't be previewed or imported; skip it rather than crash.
     .filter((r: any) => r?.blob && Array.isArray(r.blob.nodes))
     .map((r: any) => ({
       ...r,
       handle: r.profiles?.handle || r.profiles?.display_name || 'anon',
     }));
+  return { rows, more: (data?.length ?? 0) > limit };
+}
+
+/** Names of the signed-in user's own gallery entries, however far down the gallery they sit. */
+export async function myPublishedNames(): Promise<Set<string>> {
+  const uid = get(authUser)?.id;
+  if (!supabase || !uid) return new Set();
+  const { data, error } = await supabase.from('patterns').select('name').eq('author', uid);
+  if (error) {
+    console.warn('[gallery] my published names failed:', error.message);
+    return new Set();
+  }
+  return new Set((data || []).map((r: any) => r.name));
 }
 
 /** Remove one of YOUR published patterns from the gallery (RLS: author only). */

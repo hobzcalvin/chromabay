@@ -13,7 +13,7 @@
   import { connectedDevices, getConnectedDevicesList } from '$lib/stores/deviceStore';
   import { authUser } from '$lib/stores/authStore';
   import { cycleEnabled, cycleSeconds, cycleCrossfadeSeconds, applyCycle, exitCycle } from '$lib/stores/cycleStore';
-  import { browseGallery, importGalleryPattern, publishPattern, unpublishPattern, type GalleryPattern, type GallerySort } from '$lib/gallery';
+  import { browseGallery, importGalleryPattern, myPublishedNames, publishPattern, unpublishPattern, type GalleryPattern, type GallerySort } from '$lib/gallery';
   import { isSupabaseConfigured } from '$lib/supabase';
   import { get } from 'svelte/store';
   // Auto-subscriptions ($store) are released when the page unmounts; the manual
@@ -171,11 +171,14 @@
     if (adoptedNames.has(`${g.author ?? ''}\u0000${g.name}`)) return 'update';
     return 'new';
   }
-  // Names I've published (gallery entries under my uid). Reactive so the button's ✅ state
-  // updates as soon as onlinePatterns refreshes after a publish.
-  $: publishedNames = new Set(
-    myUid ? onlinePatterns.filter((g) => g.author === myUid).map((g) => g.name) : [],
-  );
+  // Names I've published (gallery entries under my uid). Fetched on their own, since the
+  // gallery list is paged and mine may sit past the loaded rows; the loaded rows add to it at
+  // once so the button's ✅ state updates as soon as a publish refreshes the list.
+  let myPublished = new Set<string>();
+  $: publishedNames = new Set([
+    ...(myUid ? myPublished : []),
+    ...(myUid ? onlinePatterns.filter((g) => g.author === myUid).map((g) => g.name) : []),
+  ]);
 
   const galleryEnabled = isSupabaseConfigured();
   let gallerySort: GallerySort = 'top';
@@ -184,14 +187,24 @@
   let galleryError = '';
   let galleryBusy: Record<string, boolean> = {};
   let gallerySeq = 0;
-  async function loadGallery() {
+  let galleryMore = false;
+  const GALLERY_PAGE = 50;
+  // Load the first page (or, with `more`, the next one onto the end of the list).
+  async function loadGallery(more = false) {
     if (!galleryEnabled) return;
     const seq = ++gallerySeq; // drop responses that a newer search/sort has superseded
     galleryLoading = true;
     galleryError = '';
+    if (!more) myPublishedNames().then((n) => (myPublished = n));
     try {
-      const rows = await browseGallery({ limit: 60, sort: gallerySort, search: gallerySearch });
-      if (seq === gallerySeq) onlinePatterns = rows;
+      // A refresh (after a publish or an import) keeps as many rows as were showing.
+      const limit = more ? GALLERY_PAGE : Math.max(GALLERY_PAGE, onlinePatterns.length);
+      const res = await browseGallery({ limit, offset: more ? onlinePatterns.length : 0, sort: gallerySort, search: gallerySearch });
+      if (seq === gallerySeq) {
+        const seen = new Set(onlinePatterns.map((g) => g.id));
+        onlinePatterns = more ? [...onlinePatterns, ...res.rows.filter((g) => !seen.has(g.id))] : res.rows;
+        galleryMore = res.more;
+      }
     } catch (e: any) {
       if (seq === gallerySeq) galleryError = e?.message || 'Could not reach the gallery';
     } finally {
@@ -650,7 +663,7 @@
         oninput={onGallerySearch}
       />
       {#if galleryError}
-        <p class="section-empty">Couldn't load the gallery ({galleryError}). <button class="link-btn" onclick={loadGallery}>Retry</button></p>
+        <p class="section-empty">Couldn't load the gallery ({galleryError}). <button class="link-btn" onclick={() => loadGallery()}>Retry</button></p>
       {:else if galleryLoading && onlinePatterns.length === 0}
         <p class="section-empty">Loading…</p>
       {:else if onlinePatterns.length === 0}
@@ -671,6 +684,9 @@
           {/if}
         </div>
       {/each}
+      {#if galleryMore && !galleryError}
+        <button class="more-btn" disabled={galleryLoading} onclick={() => loadGallery(true)}>{galleryLoading ? 'Loading…' : 'Show more'}</button>
+      {/if}
       {#if !$authUser}
         <p class="section-empty small">Sign in under Settings to publish your own patterns.</p>
       {/if}
@@ -746,6 +762,13 @@
     white-space: nowrap;
   }
   .import-btn:hover { filter: brightness(1.1); }
+  .more-btn {
+    display: block; width: 100%; margin-top: 0.75rem; min-height: 44px; border-radius: 10px;
+    background: rgba(255, 255, 255, 0.15); border: 1px solid rgba(255, 255, 255, 0.3);
+    color: #fff; font: inherit; font-weight: 600; cursor: pointer;
+  }
+  .more-btn:hover { background: rgba(255, 255, 255, 0.22); }
+  .more-btn:disabled { opacity: 0.6; cursor: default; }
   .mini-btn {
     background: rgba(239, 68, 68, 0.2); border: 1px solid rgba(239, 68, 68, 0.4);
     color: #fff; border-radius: 8px; padding: 0.3rem 0.5rem; cursor: pointer; font-size: 0.95rem;
