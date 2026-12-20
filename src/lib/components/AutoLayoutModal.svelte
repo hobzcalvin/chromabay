@@ -336,7 +336,7 @@
           {/if}
         </div>
         {#if phase === 'frame'}
-          {#if zoomCap}
+          {#if zoomCap && !(shape === 'tree' && treeScans.length)}<!-- 3D scans share one focal length: zoom stays put once scanning starts -->
             <label class="al-slider">🔍 <input type="range" min={zoomCap.min} max={zoomCap.max} step={zoomCap.step} value={zoom} oninput={(e) => applyZoom(parseFloat(e.currentTarget.value))} /></label>
           {/if}
           <div class="al-seg" role="group" aria-label="Shape">

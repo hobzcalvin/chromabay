@@ -497,8 +497,15 @@ export function reconstructTree(views: TreeView[], numLeds: number, opts: TreeOp
     return { x: nb.reduce((a, p) => a + p.x, 0) / nb.length, y: nb.reduce((a, p) => a + p.y, 0) / nb.length, z: nb.reduce((a, p) => a + p.z, 0) / nb.length };
   };
   const fromTree = (p: P3) => { const d = [sideSign * p.x / scale, p.y / scale, p.z / scale]; return [origin[0] + right[0] * d[0] + up[0] * d[1] + front[0] * d[2], origin[1] + right[1] * d[0] + up[1] * d[1] + front[1] * d[2], origin[2] + right[2] * d[0] + up[2] * d[1] + front[2] * d[2]]; };
+  // Filling in from strand neighbours only makes sense if consecutive LEDs really are neighbours:
+  // compare the typical distance between consecutive triangulated LEDs with the nearest-neighbour one.
+  const triIdx = [...Array(numLeds).keys()].filter((i) => source[i] === 'tri');
+  const d3 = (p: P3, q: P3) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+  const consec = triIdx.filter((i) => source[i + 1] === 'tri').map((i) => d3(pts3[i]!, pts3[i + 1]!));
+  const nn = triIdx.map((i) => { let m = Infinity; for (const j of triIdx) if (j !== i) m = Math.min(m, d3(pts3[i]!, pts3[j]!)); return m; });
+  const strand = consec.length >= 5 && median(consec) < 3 * median(nn);
   for (const o of allObs) {
-    if (seenIn[o.i] !== 1 || source[o.i]) continue;
+    if (!strand || seenIn[o.i] !== 1 || source[o.i]) continue;
     const guess = nearKnown(o.i, 3); if (!guess) continue;
     // the point on the LED's camera ray nearest the guess
     const c = st.cams[o.k], C = centers[o.k];
@@ -512,7 +519,7 @@ export function reconstructTree(views: TreeView[], numLeds: number, opts: TreeOp
     if (pts3[i]) continue;
     let a = i - 1; while (a >= 0 && !pts3[a]) a--;
     let b = i + 1; while (b < numLeds && !pts3[b]) b++;
-    if (a < 0 || b >= numLeds || b - a - 1 > gapMax) continue;
+    if (!strand || a < 0 || b >= numLeds || b - a - 1 > gapMax) continue;
     const A = pts3[a]!, B = pts3[b]!, t = (i - a) / (b - a);
     pts3[i] = { x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, z: A.z + (B.z - A.z) * t }; source[i] = 'interp';
   }

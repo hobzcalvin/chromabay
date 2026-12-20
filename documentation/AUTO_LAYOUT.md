@@ -132,7 +132,29 @@ unwrap puts them (best global seam offset), plus angle/height error and mirror c
 `--full` renders every scan with the synthetic camera (`layout: { kind: 'projected' }` in
 `autoLayoutSim.ts`) and runs the real `runAutoScan` + decoder on it.
 
-TREE_RESULTS_PLACEHOLDER
+Full mode (rendered + real decoder, 15 setups, 200–500 LEDs; "±1 cell" = share of all LEDs within
+one cell of their true unwrapped position):
+
+| setup | seen / scan | placed (triangulated) | angle median / 95% | height median | ±1 cell |
+|---|---|---|---|---|---|
+| draped 300, turntable, 8 / 6 / 4 scans | 179 / 185 / 181 | 300 (300 / 300 / 281) | 1.0° / ≤3.8° | 0.2% | 99% |
+| draped 300, handheld walk-around, 8 scans | 184 | 300 (300) | 0.5° / 3.6° | 0.1% | 99% |
+| … sloppy steps (±15°), 6 scans | 174 | 300 (300) | 0.6° / 2.1° | 0.1% | 99% |
+| draped 500, walk-around, 10 scans | 250 | 500 (498) | 0.7° / 3.5° | 0.1% | 99% |
+| spiral 200 (turning either way) | 102–120 | 200 | 0.9–1.3° / ≤6.5° | 0.2% | 96% |
+| vertical runs 240 | 154 | 240 | 0.9° / 3.1° | 0.1% | 98% |
+| close + wide lens (f 0.6) / far + zoomed (f 1.3) | 163 / 171 | 300 / 300 | 0.7° / 0.6° | 0.1% | 98% / 99% |
+| dense foliage (a third visible per scan) | 102 | 299 (221) | 1.8° / 7.3° | 0.4% | 99% |
+| 5 scans over half a circle | 182 | 300 (272) | 1.2° / 7.6° | 0.2% | 98% |
+| 1% misread codes | 176 | 300 (300) | 1.5° / 2.9° | 0.1% | 99% |
+| bulbs scattered at random (no strand) | 116 | 263 (263) | 1.0° / 3.0° | 0.5% | 75% (37 never seen) |
+
+Mirror image correct in every run, decided by the perspective fit itself (cost ratio 3.8–6.3×).
+Fast mode (ideal decode + 0.35 px noise, 9 seeds × 15 setups): ~96% within ±1 cell, median angle
+~1.1°, height ~0.3%, never mirrored, no failures. Two collapses the bench found and fixed: misread
+codes wrecked the orthographic init (now IRLS-weighted), and filling unseen LEDs from their index
+neighbours misplaced scattered bulbs (now only when consecutive LEDs are measurably neighbours).
+Reconstruction takes 1–3 s for 300–500 LEDs on a laptop; each scan is the usual ~15–40 s.
 
 **Caveats.** All synthetic; the foliage model is the guess most likely to be wrong (real branches
 are lumpy, ornaments reflect). A real tree may need more scans than the bench suggests. The ledmap is
