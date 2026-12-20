@@ -53,7 +53,10 @@
 //  14 "ptl", TXT "lead" and the JSON layout document's "id" are written like device info "id"
 //     (they had the bytes reversed); a networked strip there's no memory for says "nst":"nomem",
 //     and "ptstrips" entries say "nomem":1
-#define FIRMWARE_FEATURES 14
+//  15 calibration mode 3 (inverse pairs: [ON][OFF][bit0][~bit0]..[par][~par]) and trailing [u8 bits]
+//     [u8 frameMs/10] [u16 n][target mask n B][u8 anchorBri][anchor mask] on the CALIBRATION write
+//     (app-chosen code length, flash rate, and the targeted pass: only some LEDs flash, anchors dimmer)
+#define FIRMWARE_FEATURES 15
 
 // --- Firmware Signature Verification ---
 // ECDSA P-256 Public Key (Raw 64-byte format: 32-byte X + 32-byte Y coordinates)

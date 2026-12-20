@@ -129,7 +129,8 @@ PatternRendererBase* patternRenderer = nullptr;
 #define CHARACTERISTIC_UUID_LAYOUT_SET "a0be83f5-8dc9-47f0-ab40-b19721d20ed1"
 // Layout read-back: write u8 stripIndex to request; device NOTIFYs the layout chunked.
 #define CHARACTERISTIC_UUID_LAYOUT_GET "a0be83f6-8dc9-47f0-ab40-b19721d20ed1"
-// Auto-layout camera calibration: write [u8 cmd(1=start,0=stop)][u8 stripIndex(0xFF=all)][u8 brightness(0=>default 40)][u8 mode(0=strobe,1=full;default 1)].
+// Auto-layout camera calibration: write [u8 cmd(1=start,0=stop)][u8 stripIndex(0xFF=all)][u8 brightness(0=>default 40)]
+// [u8 mode(0=strobe,1=full,2=steady on,3=inverse pairs;default 1)][u8 bits(0=auto)][u8 frameMs/10 (0=>220)] (bits/frame: feat>=15).
 #define CHARACTERISTIC_UUID_CALIBRATION "a0be83f7-8dc9-47f0-ab40-b19721d20ed1"
 
 // Timestamp Sync Characteristic - for synchronizing time across devices
@@ -257,6 +258,16 @@ static uint8_t calibBrightness = 40;  // per-channel white level while flashing 
                                       // Kept LOW on purpose: at full 255 the LEDs saturate the
                                       // camera and bloom into one solid blob, so adjacent LEDs
                                       // can't be told apart. Dim => distinct dots => decodable.
+// Targeted pass (feat>=15), bytes 6.. of the write: [u16 targetLen][target bitmask][u8 anchorBri]
+// [anchor bitmask] (LSB-first per LED). Target LEDs flash at the write's brightness, anchor LEDs at
+// anchorBri, the rest stay dark — so a dim/occluded LED can flash at full level without its
+// neighbours' glow (or the exposure drop of many bright LEDs) burying it, while a few anchors at the
+// normal level let the app register the pass against earlier ones. Fixed buffers (not vectors):
+// the BLE callback writes while loop() reads; a torn frame is harmless, a reallocation is not.
+static uint8_t calibMask[512], calibAnchor[512];
+static volatile uint16_t calibMaskLen = 0;   // 0 = every LED, no targeting
+static volatile uint16_t calibAnchorLen = 0;
+static uint8_t calibAnchorBri = 40;
 static uint8_t calibMode = 1;         // 0 = strobe (ALL off/on only — for fast exposure tuning),
                                       // 1 = full structured-light sequence (off/on + bit planes).
 static uint32_t calibStartMs = 0;
@@ -266,6 +277,7 @@ static uint32_t calibStartMs = 0;
 // sharp image). 220ms ≈ 6-7 frames/slot, which is the value that decoded reliably. Camera motion
 // is handled by registration in the decoder, not by blinking faster.
 static const uint32_t CALIB_FRAME_MS = 220;
+static uint32_t calibFrameMs = CALIB_FRAME_MS;  // per-session override (feat>=15 write byte 5)
 
 // Blink Pins: a wiring aid. For BLINK_DURATION_MS every strip's data pin (and clock pin, on
 // 4-wire chipsets) is released from its LED driver and driven as a plain GPIO, high for one
@@ -1593,10 +1605,27 @@ static void onCalibrationWrite(const uint8_t* data, size_t len, Endpoints::Link&
                 if (s && s->getLength() > maxN) maxN = s->getLength();
             }
             uint8_t bits = 1; while ((1u << bits) < maxN) bits++;
+            // The app knows which strip it is mapping and may send its own code length (feat>=15):
+            // auto sizes from the LONGEST strip, which disagreed with the app on uneven devices.
+            if (v.length() >= 5 && (uint8_t)v[4] >= 1 && (uint8_t)v[4] <= 16) bits = (uint8_t)v[4];
+            calibFrameMs = (v.length() >= 6 && (uint8_t)v[5] >= 4) ? (uint32_t)(uint8_t)v[5] * 10u : CALIB_FRAME_MS;
+            calibMaskLen = 0; calibAnchorLen = 0;
+            if (v.length() >= 8) {
+                const uint8_t* d = (const uint8_t*)v.data();
+                size_t tlen = std::min((size_t)(d[6] | (d[7] << 8)), std::min(v.length() - 8, sizeof(calibMask)));
+                memcpy(calibMask, d + 8, tlen);
+                size_t at = 8 + (size_t)(d[6] | (d[7] << 8));
+                if (v.length() > at) {
+                    calibAnchorBri = d[at] ? d[at] : 40;
+                    size_t alen = std::min(v.length() - at - 1, sizeof(calibAnchor));
+                    memcpy(calibAnchor, d + at + 1, alen); calibAnchorLen = (uint16_t)alen;
+                }
+                calibMaskLen = (uint16_t)std::max<size_t>(tlen, 1);   // targeting on (even if empty)
+            }
             calibBits = bits; calibStrip = strip; calibStartMs = millis(); calibrating = true;
             DiagLog::note("calib start mode %d", calibMode);
             Serial.printf("[Calib] START strip=%d bits=%d bright=%d mode=%d (cycle=%d frames @ %dms)\n",
-                          strip, bits, calibBrightness, calibMode, calibMode == 0 ? 2 : 2 + bits, (int)CALIB_FRAME_MS);
+                          strip, bits, calibBrightness, calibMode, calibMode == 0 ? 2 : calibMode == 3 ? 2 + 2 * (bits + 1) : 1 + bits, (int)calibFrameMs);
         } else {
             calibrating = false;
             Serial.println("[Calib] STOP");
@@ -3182,8 +3211,13 @@ void renderCalibrationFrame() {
     // OFF level from the bit frames it's dark in):
     //   strobe (mode 0): [OFF][ON]                  — fast exposure tuning only, cycleLen 2
     //   full   (mode 1): [ALL-ON][bit0]..[bit(b-1)] — structured light, cycleLen 1+bits
-    uint32_t cycleLen = (calibMode == 0) ? 2u : (1u + calibBits);
-    uint32_t frame = ((millis() - calibStartMs) / CALIB_FRAME_MS) % cycleLen;
+    //   pairs  (mode 3): [ALL-ON][ALL-OFF][bit0][~bit0]..[bit(b-1)][~bit(b-1)][par][~par],
+    //                    cycleLen 2+2·(bits+1); par = XOR of the index bits (rejects 1-bit misreads).
+    //                    Each bit is read as "brighter in b than in ~b": no threshold, ambient
+    //                    cancels, every LED blinks (mode 1's all-ones code never does), and the
+    //                    lit count is ~constant so auto-exposure stays put. src/lib/structuredLight.ts.
+    uint32_t cycleLen = (calibMode == 0) ? 2u : (calibMode == 3) ? (2u + 2u * (calibBits + 1u)) : (1u + calibBits);
+    uint32_t frame = ((millis() - calibStartMs) / calibFrameMs) % cycleLen;
     for (size_t s = 0; s < ledMgr.getNumStrips(); s++) {
         LedConfig::LedBus* st = ledMgr.getStrip(s);
         if (!st) continue;
@@ -3192,11 +3226,26 @@ void renderCalibrationFrame() {
         for (uint16_t i = 0; i < n; i++) {
             bool on;
             if (!targetStrip) on = false;              // non-target strips stay dark
+            bool anchor = false;
+            if (targetStrip && calibMaskLen) {
+                bool inT = (i >> 3) < calibMaskLen && ((calibMask[i >> 3] >> (i & 7)) & 1u);
+                anchor = !inT && (i >> 3) < calibAnchorLen && ((calibAnchor[i >> 3] >> (i & 7)) & 1u);
+                if (!inT && !anchor) { st->setPixelColor(i, CRGB(0, 0, 0)); continue; }   // not in the targeted set
+            }
             else if (calibMode == 2) on = true;         // steady ALL-ON (detection: tune exposure)
             else if (calibMode == 0) on = (frame == 1); // strobe: 0=off, 1=on
+            else if (calibMode == 3) {                  // inverse pairs
+                if (frame == 0) on = true;
+                else if (frame == 1) on = false;
+                else {
+                    uint32_t b = (frame - 2) >> 1;
+                    bool v = (b < calibBits) ? (((i >> b) & 1u) != 0) : (__builtin_parity(i) != 0);
+                    on = v != (((frame - 2) & 1u) != 0);
+                }
+            }
             else if (frame == 0) on = true;             // full: ALL-ON reference + sync anchor
             else on = ((i >> (frame - 1)) & 1u) != 0;   // full: bit (frame-1) of the LED index
-            uint8_t b = calibBrightness;
+            uint8_t b = anchor ? calibAnchorBri : calibBrightness;
             st->setPixelColor(i, on ? CRGB(b, b, b) : CRGB(0, 0, 0));
         }
     }

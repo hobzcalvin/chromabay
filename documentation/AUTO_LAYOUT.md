@@ -1,7 +1,96 @@
 # Camera auto-layout
 
 Point the phone at the running LEDs, they flash a coded sequence, and we recover a WLED
-ledmap automatically. Branch `feat/auto-layout` (off `feat/arbitrary-layouts`).
+ledmap automatically.
+
+## v2 (2026-11) — current design
+
+| Piece | Where |
+|---|---|
+| Flash sequences + decoder | `src/lib/structuredLight.ts` |
+| Closed-loop scan (brightness probe → decode → retry) | `src/lib/autoScan.ts` (wired into `AutoLayoutModal.svelte`) |
+| Geometry (rectify, lattice fit, rotate) | `src/lib/autoLayout.ts` |
+| Synthetic camera + scoring | `src/lib/autoLayoutSim.ts` |
+| Offline bench (20 physical setups) | `node --import ./automation/ts-resolve.mjs automation/autolayout-sim.ts` |
+| Real-hardware rig (hands-free, CfT) | `automation/autolayout-rig.mjs --expect=16x16s --runs=5` |
+| Replay a real capture | `automation/replay-capture.ts <run.bin> --expect=…` |
+
+**Firmware mode 3 (feat 9): inverse pairs + parity.** `[ALL-ON][ALL-OFF][bit0][¬bit0]..[bitN][¬bitN][par][¬par]`. Each
+bit is read per pixel as "brighter in b than in ¬b" (Scharstein & Szeliski, CVPR 2003): no
+threshold, ambient light cancels, every LED blinks (in mode 1 an all-ones code — the last LED of
+any 64/256/1024 strip — never did), and about half the LEDs are lit in every frame, so
+auto-exposure holds still. A pixel lit by two LEDs (bloom between them) reads ~equal on the bits
+they differ in and is rejected as low-confidence instead of decoding to a wrong ID. The app now
+sends `bits` (firmware sized it from the *longest* strip, mismatching the app on uneven devices).
+
+**Decoder.** (1) Exposure: divide out each frame's gain (median ratio to a temporal-median
+reference). (2) Timing: frame-to-frame change energy spikes at every device frame edge; fit the
+edge train's period + phase (device clock drifts ±8%, camera unsynced), drop edge frames.
+(3) Per pixel, average every clean frame of each slot over all cycles; find which slot is ALL-ON by
+the sequence's *structure* (pairs sum to ON+OFF), not mean brightness. (4) Read codes, cluster
+same-code pixels, position = core-only weighted centroid (a one-sided halo past edge LEDs pulled
+whole-blob centroids ½ pitch outward).
+
+**Parity.** Under hard light (flicker, PWM, off-axis spots) the dominant error is one misread bit,
+which lands an LED exactly on a neighbour's spot. The parity pair rejects those pixels; anything
+that slips through and lands on another ID's spot loses to the stronger ID (collision guard).
+
+**Reflections.** A code seen in two places (glossy floor, window) → keep the sharpest (highest
+peak contrast) among substantial candidates; a reflection is diffuse.
+
+**Closed loop.** The readable flash level spans ~1–200 across setups (close-up dense panel vs lit
+room), so a fixed level can't work. Probe with a strobe: dimmer while LED cores clip, brighter while
+ON−OFF contrast < 30; then decode. Up to two more passes fill in what was missed — dimmer if
+clipping plausibly hides LEDs, otherwise brighter — merging only new IDs, registered (affine fit on
+shared IDs) so a handheld camera's drift between passes doesn't misplace them. Last, a **targeted
+pass** (firmware calibration mask) flashes only the still-missing LEDs at full level with the rest
+dark (plus a few anchors at the normal level, for registration): a dim/occluded LED is buried in
+its neighbours' glow at any shared level, never alone.
+
+**Wiring fit** (`fitWiring` in `autoLayout.ts`). Most installs are a W×H matrix wired by rows or
+columns, straight or serpentine. For every such wiring of `numLeds`, fit a homography from ideal
+grid coordinates to the decoded points (trimmed least squares; one grid step must be ≈ one pitch
+and the axes not parallel, or a straight strip "fits" everything) and take a clear winner. Exact by
+construction — jitter up to 0.2 pitch, perspective, 30% of LEDs missing or out of frame — and it
+places undetected LEDs by their wiring. Free-form installs get null and fall back to the lattice fit
+(which now grows LED-to-LED instead of snapping to one global grid, so bent arrays hold together).
+
+**Bench results, harsh set** (33 scenarios / 4898 LEDs, adding: fairy lights at random angles,
+wavy curtain, 10× brightness spread, 20% occluded, floor reflection, 120 Hz mains flicker with short
+exposure, LED PWM at 400 Hz / 1.2 kHz, panel filling the frame, defocus, 160×90 camera, partly out
+of frame, all at once), each on 3 random installs/captures (`--seed=0/2/3`): closed loop + wiring
+fit → **99.4–99.5% LEDs located, 0 misplaced, 96/96 layouts exact** (the missing ~0.5% are dead or
+out of frame — the wiring fit still places them). Scans take 10–40 s.
+
+More things the harsh set forced:
+- **Exposure gain from background only.** When the panel fills the frame there is no background;
+  the gain fit then divided the flash itself out (IDs scrambled) — so it's skipped.
+- **Flicker bands** (mains light + short exposure + rolling shutter) are flattened per row, but only
+  for the *timing fit* (kept if it gives sharper edges): in a row-wired panel the code bits are row
+  patterns, and per-row flattening of the pixel read would erase them.
+- **Strip continuity.** An LED far (>2 gaps) from BOTH wiring neighbours is suspect (a reflection
+  that won): use the code's other sighting, or drop it.
+- **Targeted pass anchors.** It also lights ~12 found LEDs (away from where the missing ones should
+  be) at the main pass's level so it can be registered; the missing ones alone go to 255.
+- If two passes can't be registered, keep whichever read more LEDs (a bad first pass no longer wins).
+
+**Bench results, first set** (synthetic; `autolayout-sim.ts`, 20 scenarios / 3274 LEDs):
+
+| Pipeline | LEDs correct | Wrong positions | Layouts exact |
+|---|---|---|---|
+| v1 (old decoder, mode 1) | 8.3% | 72 | 2/19 |
+| v2 decoder, mode 1 (old firmware) | 90.2% | 58 | 9/19 |
+| v2 decoder, mode 3 | 96.0% | 10 | 16/19 |
+| closed loop, mode 3 | 99.8% (every scenario at its max) | 0 | 18/19 (the 19th has dead LEDs) |
+
+The same bench found four lattice-fit bugs (even grids came out N+1×M+1, dense grids drifted,
+rectify squashed aspect, straight strips collapsed to 1×1) — fixed. **Caveat:** the simulator and
+decoder were written together; real captures are the arbiter. Known risk: very close/dense setups
+bottom out at flash level 1–2, where WS2812 output is coarse.
+
+---
+
+## v1 notes (historical)
 
 ## Status
 
@@ -53,7 +142,7 @@ hard physical limit:
   (Pure frame-differencing can't do this — a moving lit pattern differs at every edge; you must
   register. Rotation/zoom registration is the next step if translation isn't enough.)
 
-### Adaptive auto-scan (`autoMap`) — two phases, ~60s budget
+### Adaptive auto-scan (`autoMap`) — two phases, ~60s budget (never merged; superseded by `autoScan.ts`)
 
 **Phase 1 — exposure sweep (strobe).** The device STROBES all LEDs on/off; we sweep flash
 brightness low→high (`[8,13,20,30,44,64,92,130]`), grab a short burst at each, and pick the
