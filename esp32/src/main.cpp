@@ -19,6 +19,7 @@
 #include <WiFi.h>       // WiFi transport (alternative to BLE, chosen per comm mode)
 #include <WiFiUdp.h>    // Art-Net / sACN realtime pixel streaming (UDP)
 #include <ESPmDNS.h>    // advertise the endpoint as _chromabay._tcp for app discovery
+#include <mdns.h>       // mdns_service_txt_item_remove: ESPmDNS can set a TXT item but not drop one
 #include "play_together.h" // Play together: devices on the WiFi share one renderer
 #include "net_http.h"
 #include "net_find.h"   // Find: pixel receivers on the network (mDNS + ArtPoll), for the network-strip picker
@@ -4223,14 +4224,23 @@ static void onCommConfigWrite(const uint8_t* data, size_t len, Endpoints::Link& 
 
 // Play together in the mDNS TXT record, for the app's nearby list: grp (the group, empty when
 // off), role (solo/leader/follower) and lead (the leader's id). Setting an item replaces it.
+//
+// An empty value is left out, never sent: mDNS encodes it as a bare key with no "=", and the
+// App Store iOS app's Bonjour code crashes on such a key (NetService.dictionary(fromTXTRecord:)
+// turns it into NSNull, which Swift can't bridge to Data). The app reads a missing key as empty.
+static void setTxt(const char* key, const char* value) {
+    if (value && *value) MDNS.addServiceTxt("chromabay", "tcp", key, value);
+    else mdns_service_txt_item_remove("_chromabay", "_tcp", key); // not there yet: harmless error
+}
+
 static void groupTxt() {
     const Group::State& g = Group::st();
     const bool on = gSettings.ptEnable;
     char lead[13] = "";
     if (on && g.leaderId) Group::idText(g.leaderId, lead);
-    MDNS.addServiceTxt("chromabay", "tcp", "grp", on ? gSettings.ptGroup.c_str() : "");
-    MDNS.addServiceTxt("chromabay", "tcp", "role", on ? Group::roleName(g.role) : "off");
-    MDNS.addServiceTxt("chromabay", "tcp", "lead", (const char*)lead);
+    setTxt("grp", on ? gSettings.ptGroup.c_str() : "");
+    setTxt("role", on ? Group::roleName(g.role) : "off");
+    setTxt("lead", lead);
 }
 
 // WebSocket control transport (hand-rolled over WiFiServer — the browser can only speak
@@ -4473,7 +4483,7 @@ namespace WifiLink {
         if (host.length() == 0) host = "chromabay";
         if (MDNS.begin(host.c_str())) {
             MDNS.addService("chromabay", "tcp", CHROMABAY_TCP_PORT);
-            MDNS.addServiceTxt("chromabay", "tcp", "name", deviceName.c_str());
+            setTxt("name", deviceName.c_str());
             MDNS.addServiceTxt("chromabay", "tcp", "chip", chipModelName());
             // For other devices' Find: how many LEDs this one drives (wired and network).
             { uint32_t leds = 0; for (size_t i = 0; i < ledMgr.getNumStrips(); i++) { auto* st = ledMgr.getStrip(i); if (st) leds += st->getLength(); }

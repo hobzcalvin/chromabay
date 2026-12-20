@@ -210,7 +210,9 @@ hears a higher term steps down.
 
 On WiFi boots with Play together on, device info carries `ptg` (group), `ptr` (role) and
 `ptl` (the leader's `id`), and the mDNS TXT record `grp`, `role`, `lead` and `id`, updated as the
-group changes (feature level 13). The Devices page re-reads device info of connected WiFi devices
+group changes (feature level 13). An empty TXT value (`grp` or `lead` with Play together off, or
+no leader yet) is left out of the record, not sent bare: the App Store iOS app crashes on a key
+with no `=`. The apps read a missing key as empty. The Devices page re-reads device info of connected WiFi devices
 every 10 s, and puts two or more connected devices of one group in one card:
 
 ```

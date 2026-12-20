@@ -22,6 +22,10 @@ when it starts. Clear an item once the build carrying it is live.
   and `NSLocationTemporaryUsageDescriptionDictionary` (key `WifiName`).
 - The Bonjour plugin passes the TXT fields `id`, `grp`, `role` and `lead`. Only the nearby
   list's *Leading "Home"* line uses them, and the app works without them.
+- The Bonjour plugin reads a TXT record's `name` itself instead of with
+  `NetService.dictionary(fromTXTRecord:)`, which crashes the app on a key with no `=`. Firmware
+  from 2026-12-19 sent `grp` and `lead` that way when empty, and the App Store app crashed on
+  launch whenever such a device was on the phone's WiFi. Firmware now leaves empty keys out.
 
 ## Once it's live
 

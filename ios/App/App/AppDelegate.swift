@@ -197,12 +197,27 @@ public class BonjourDiscoveryPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceDele
 
     private func displayName(for service: NetService, key serviceKey: String) -> String {
         if let name = txtNames[serviceKey] { return name }
-        if let data = service.txtRecordData(),
-           let nameData = NetService.dictionary(fromTXTRecord: data)["name"],
-           let name = String(data: nameData, encoding: .utf8), !name.isEmpty {
+        if let data = service.txtRecordData(), let name = Self.txtValue(data, key: "name"), !name.isEmpty {
             return name
         }
         return service.name
+    }
+
+    /// One value from raw TXT record data: length-prefixed "key=value" strings. Parsed by hand
+    /// because NetService.dictionary(fromTXTRecord:) crashes the app on a key with no "="
+    /// (it yields NSNull, which Swift can't bridge to Data), and firmware once sent those.
+    private static func txtValue(_ data: Data, key: String) -> String? {
+        let bytes = [UInt8](data)
+        var i = 0
+        while i < bytes.count {
+            let len = Int(bytes[i])
+            let start = i + 1, end = min(start + len, bytes.count)
+            i = start + len
+            guard start < end, let entry = String(bytes: bytes[start..<end], encoding: .utf8) else { continue }
+            let parts = entry.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            if parts[0].lowercased() == key.lowercased() { return parts.count > 1 ? String(parts[1]) : "" }
+        }
+        return nil
     }
 
     public func netServiceDidResolveAddress(_ sender: NetService) {
