@@ -1,7 +1,7 @@
 {
-  "version": "1.2.457",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.457.zip",
-  "buildDate": "2026-12-20T20:33:14Z",
-  "commitHash": "ccacbd64f6413f0e1f75ffa1bf83b05c450dd7a1",
-  "commitMessage": "Bluetooth: recover from what Chrome does to connections; boards stay findable"
+  "version": "1.2.458",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.458.zip",
+  "buildDate": "2026-12-20T22:54:58Z",
+  "commitHash": "5e3f29c51ae58b159816155bed434569537f2783",
+  "commitMessage": "Fix iOS app crashing at launch when a ChromaBay is on the phone's WiFi"
 }
