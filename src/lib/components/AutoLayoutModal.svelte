@@ -11,7 +11,9 @@
   import { captureRawFrames, measureSwing, type Frame } from '$lib/cameraDecode';
   import { runAutoScan, type ScanResult } from '$lib/autoScan';
   import { buildLedmap, fitWiring, rectifyPoints, rotateLedmap, type Pt, type Ledmap } from '$lib/autoLayout';
+  import { reconstructTree, unwrapLedmap, type TreeRecon } from '$lib/tree3d';
   import LayoutPreview from './LayoutPreview.svelte';
+  import TreePreview3D from './TreePreview3D.svelte';
 
   function portal(node: HTMLElement) { document.body.appendChild(node); return { destroy() { node.remove(); } }; }
 
@@ -40,7 +42,7 @@
   let zoom = $state(1);
   let alive = true;
 
-  let phase = $state<'frame' | 'tune' | 'capture' | 'result'>('frame');
+  let phase = $state<'frame' | 'tune' | 'capture' | 'result' | 'tree'>('frame');
   let points: (Pt | null)[] = $state([]);
   let snap = $state(1);
   let rectify = $state(true);
@@ -57,7 +59,22 @@
   // even with jitter, perspective or LEDs the camera missed; anything else uses the generic grid fit.
   let useWiring = $state(true);
   const wiring = $derived(points.length ? fitWiring(points, numLeds) : null);
+
+  // 3D (a tree, anything not flat): several scans from around it → src/lib/tree3d.ts rebuilds every
+  // LED's 3D position and unwraps it about the trunk, so x goes round the tree and y goes up it.
+  // Users are told to move the same way every time (camera steps to its right / the tree turns so
+  // its front moves left) — that settles the mirror image when the 3D fit itself can't.
+  let shape = $state<'flat' | 'tree'>('flat');
+  let treeScans = $state<{ points: (Pt | null)[]; aspect: number; found: number }[]>([]);
+  let recon = $state<TreeRecon | null>(null);
+  let density = $state(3);
+  let mirror = $state(false);
+  let seam = $state(0);
+  const TREE_HINT = 'Step to your right around the tree (or turn the tree so the side facing you moves left), about ⅛ of the way round, keep the whole tree in view, then capture again.';
+  const treeLayout = $derived(recon ? unwrapLedmap(recon.unwrapped, { density, mirror, seam }) : null);
+
   const layout = $derived.by((): Ledmap | null => {
+    if (phase === 'tree') return treeLayout;
     if (!points.length) return null;
     if (wiring && useWiring) return rotateLedmap(wiring.ledmap, turns);
     const src = rectify ? rectifyPoints(points) : points;
@@ -105,7 +122,9 @@
   // PHASE 1 — framing. Device steady ALL-ON so the array is clearly lit to aim at.
   function startFrame() {
     phase = 'frame';
-    status = 'Frame the whole device, hold steady, then tap Capture.';
+    status = shape === 'tree'
+      ? (treeScans.length ? `Scan ${treeScans.length} done. ${TREE_HINT}` : 'Frame the whole tree from where you can see most of it, hold steady (lean the phone on something), then tap Capture. You will take 6–8 scans from all the way round.')
+      : 'Frame the whole device, hold steady, then tap Capture.';
     startCalibration(deviceId, stripIndex, calBright, 'detect').catch(() => {});
   }
 
@@ -175,8 +194,18 @@
       });
       clearInterval(pt); progress = 1;
       if (myGen !== gen) return;
-      points = res.points;
       calBright = res.brightness;
+      if (shape === 'tree') {
+        stopCalibration(deviceId).catch(() => {});
+        if (res.found >= 6) {
+          const f0 = lastScanFrames[0];
+          treeScans = [...treeScans, { points: res.points, aspect: f0 ? f0.h / f0.w : 9 / 16, found: res.found }];
+          startFrame();
+          status = `Scan ${treeScans.length}: found ${res.found}/${numLeds} LEDs. ` + (treeScans.length >= 6 ? 'You can build the 3D layout now, or add more scans for the hidden ones. ' : treeScans.length >= 3 ? 'Enough to try building; 6–8 scans all round is better. ' : '') + TREE_HINT;
+        } else { startFrame(); status = `That scan only found ${res.found} LEDs (${res.reason}) — check the whole tree is in view and try again.`; }
+        return;
+      }
+      points = res.points;
       if (lastScanFrames.length) {
         // Backdrop: the brightest captured frame (an ALL-ON) with every found LED dotted on it.
         let bi = 0, bm = -1; for (let i = 0; i < lastScanFrames.length; i++) { let m = 0; const g = lastScanFrames[i].gray; for (let j = 0; j < g.length; j += 7) m += g[j]; if (m > bm) { bm = m; bi = i; } }
@@ -199,6 +228,25 @@
 
   function recapture() { capture(true); }     // reuse the current (possibly hand-tuned) brightness
   function reframe() { points = []; overlay = null; startFrame(); }
+
+  async function buildTree() {
+    gen++;
+    stopCalibration(deviceId).catch(() => {});
+    phase = 'capture'; capLabel = 'Building 3D…'; progress = 0;
+    status = `Working out the 3D shape from ${treeScans.length} scans…`;
+    await sleep(30);                              // let the label paint before the solve blocks
+    const r = reconstructTree(treeScans.map((t) => ({ points: t.points, aspect: t.aspect })), numLeds, { direction: 1 });
+    if (!r.ok) { recon = null; startFrame(); status = `Couldn't build the 3D layout: ${r.reason}`; return; }
+    recon = r; mirror = false; seam = 0; phase = 'tree';
+    const tri = r.source.filter((s) => s === 'tri').length, guessed = r.source.filter((s) => s && s !== 'tri').length;
+    const placed = tri + guessed;
+    status = `Placed ${placed}/${numLeds} LEDs in 3D (${tri} seen from two or more angles${guessed ? `, ${guessed} estimated from their neighbours` : ''}).` +
+      (r.mirrorDecided === 'guess' ? ' Left/right may be mirrored — use Mirror if a pattern goes round the wrong way.' : '') +
+      (placed < numLeds ? ' Add scans from the angles where LEDs were hidden to place the rest.' : '');
+    (window as any).__chromabayTree3d = { at: Date.now(), scans: treeScans.length, placed, tri, rmsPx: r.rmsPx, focal: r.focal, mirror: r.mirrorDecided, layout: treeLayout && $state.snapshot(treeLayout) };
+  }
+  function undoScan() { treeScans = treeScans.slice(0, -1); startFrame(); }
+  function setShape(s: 'flat' | 'tree') { if (shape === s) return; shape = s; treeScans = []; recon = null; startFrame(); }
 
   // Record the raw structured-light frames to a .bin (CBC1) for offline decode debugging — at the
   // auto-tuned brightness, so the recording matches what the decoder actually sees.
@@ -232,11 +280,12 @@
   }
 
   async function use() {
-    if (!layout) return;
-    gen++; phase = 'result';
+    const L = layout && $state.snapshot(layout);   // read before the phase change below re-derives it
+    if (!L) return;
+    gen++; if (phase !== 'tree') phase = 'result';
     try {
       await stopCalibration(deviceId);
-      await uploadStripLayout(deviceId, stripIndex, layout);
+      await uploadStripLayout(deviceId, stripIndex, L);
       onClose();
     } catch (e: any) { status = 'Upload failed: ' + (e?.message || e); }
   }
@@ -271,7 +320,9 @@
         <video bind:this={video} playsinline muted style="display:none"></video>
         <div class="al-camwrap">
           <!-- sentry-block: these show the camera, which must never be in a session replay. -->
-          {#if phase === 'result'}
+          {#if phase === 'tree' && recon}
+            <TreePreview3D {recon} />
+          {:else if phase === 'result'}
             <canvas bind:this={resultCanvas} class="al-preview sentry-block"></canvas>
             {#if overlay}<div class="al-badge ok">{overlay.pts.length} / {numLeds} found</div>{/if}
           {:else}
@@ -288,14 +339,41 @@
           {#if zoomCap}
             <label class="al-slider">🔍 <input type="range" min={zoomCap.min} max={zoomCap.max} step={zoomCap.step} value={zoom} oninput={(e) => applyZoom(parseFloat(e.currentTarget.value))} /></label>
           {/if}
-          <div class="al-detrow">
-            <button class="btn primary" onclick={() => capture()}>Capture</button>
-            <button class="btn" onclick={record} title="Save the raw capture for offline debugging">⏺ Record</button>
+          <div class="al-seg" role="group" aria-label="Shape">
+            <button class="btn small" class:on={shape === 'flat'} onclick={() => setShape('flat')}>Flat</button>
+            <button class="btn small" class:on={shape === 'tree'} onclick={() => setShape('tree')}>3D (tree)</button>
           </div>
+          <div class="al-detrow">
+            {#if shape === 'tree'}
+              <button class="btn primary" onclick={() => capture(treeScans.length > 0)}>Capture scan {treeScans.length + 1}</button>
+              {#if treeScans.length >= 3}<button class="btn primary" onclick={buildTree}>Build 3D layout</button>{/if}
+            {:else}
+              <button class="btn primary" onclick={() => capture()}>Capture</button>
+              <button class="btn" onclick={record} title="Save the raw capture for offline debugging">⏺ Record</button>
+            {/if}
+          </div>
+          {#if shape === 'tree' && treeScans.length}
+            <div class="al-scans">
+              {#each treeScans as t, k}<span class="al-chip">{k + 1}: {t.found}</span>{/each}
+              <button class="btn small" onclick={undoScan}>Undo last</button>
+            </div>
+          {/if}
         {/if}
       </div>
       <div class="al-controls">
         <p class="al-status">{status}</p>
+        {#if phase === 'tree' && layout}
+          <div class="al-result">Unwrapped round the trunk: {layout.width}×{layout.height} (left↔right wraps round the tree, top = treetop)</div>
+          <LayoutPreview width={layout.width} height={layout.height} map={layout.map} />
+          <label class="al-slider">Detail <input type="range" min="1" max="8" step="0.5" bind:value={density} /><span>{density}×</span></label>
+          <label class="al-slider">Seam <input type="range" min="0" max="1" step="0.02" bind:value={seam} /><span>{Math.round(seam * 360)}°</span></label>
+          <label class="cb"><input type="checkbox" bind:checked={mirror} /> Mirror (patterns go round the other way)</label>
+          <div class="al-actions">
+            <button class="btn" onclick={startFrame}>Add a scan</button>
+            <button class="btn" onclick={() => { treeScans = []; recon = null; startFrame(); }}>Start over</button>
+            <button class="btn primary" onclick={use}>Use this map</button>
+          </div>
+        {/if}
         {#if phase === 'result' && layout}
           <div class="al-rotate">Rotate
             <button class="btn small" onclick={() => (turns = (turns + 3) % 4)}>⟲</button>
@@ -360,7 +438,11 @@
   .al-status { font-size: 0.9rem; opacity: 0.9; min-height: 2.4em; }
   .al-rotate { display: flex; align-items: center; gap: 0.4rem; font-size: 0.9rem; }
   .al-result { font-size: 0.85rem; opacity: 0.9; }
-  .al-detrow { display: flex; gap: 0.5rem; }
+  .al-detrow { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+  .al-seg { display: flex; gap: 0.35rem; }
+  .al-panel .btn.on { background: rgba(59,130,246,0.35); border-color: #3b82f6; }
+  .al-scans { display: flex; gap: 0.35rem; flex-wrap: wrap; align-items: center; font-size: 0.8rem; }
+  .al-chip { padding: 2px 8px; border-radius: 9px; background: rgba(46,204,113,0.18); color: #7ee2a8; font-variant-numeric: tabular-nums; }
   .al-actions { display: flex; gap: 0.5rem; }
   .al-actions .btn { flex: 1; }
   .cb { display: flex; align-items: center; gap: 0.45rem; font-size: 0.85rem; }

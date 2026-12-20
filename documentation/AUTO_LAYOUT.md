@@ -15,7 +15,7 @@ ledmap automatically.
 | Real-hardware rig (hands-free, CfT) | `automation/autolayout-rig.mjs --expect=16x16s --runs=5` |
 | Replay a real capture | `automation/replay-capture.ts <run.bin> --expect=…` |
 
-**Firmware mode 3 (feat 9): inverse pairs + parity.** `[ALL-ON][ALL-OFF][bit0][¬bit0]..[bitN][¬bitN][par][¬par]`. Each
+**Firmware mode 3 (feat 15): inverse pairs + parity.** `[ALL-ON][ALL-OFF][bit0][¬bit0]..[bitN][¬bitN][par][¬par]`. Each
 bit is read per pixel as "brighter in b than in ¬b" (Scharstein & Szeliski, CVPR 2003): no
 threshold, ambient light cancels, every LED blinks (in mode 1 an all-ones code — the last LED of
 any 64/256/1024 strip — never did), and about half the LEDs are lit in every frame, so
@@ -87,6 +87,57 @@ The same bench found four lattice-fit bugs (even grids came out N+1×M+1, dense 
 rectify squashed aspect, straight strips collapsed to 1×1) — fixed. **Caveat:** the simulator and
 decoder were written together; real captures are the arbiter. Known risk: very close/dense setups
 bottom out at flash level 1–2, where WS2812 output is coarse.
+
+## 3D mode (2026-12, experimental) — trees and other non-flat installs
+
+A tree isn't a plane: one camera view can't say how far round the trunk an LED is, and half the
+lights are behind the foliage in any shot. The modal's **3D (tree)** switch runs the same scan
+(closed loop + decoder, unchanged) several times from different angles and combines them in
+`src/lib/tree3d.ts`. The result is the tree **unwrapped about its trunk**: x = angle round the trunk
+(columns span exactly one turn, so a sideways-scrolling pattern wraps round seamlessly), y = height
+(top row = treetop). The first scan's view is the middle column.
+
+**Capturing.** 6–8 scans all the way round, each with the whole tree in frame and the phone held
+still (leaning on something helps). Between scans either step to your right round the tree or turn
+the tree so the side facing you moves left — either works, mixed is fine, but *the same way* each
+time: that is the tie-breaker for left/right (below). ~⅛ turn per scan; LEDs need to be seen in two
+scans to be triangulated, so bigger gaps leave holes. Zoom must not change between scans (one shared
+focal length). Brightness is probed on the first scan and reused.
+
+**Reconstruction.**
+1. *Orthographic turntable factorization.* Each view ≈ the tree turned by θₖ: x = s(X cosθ − Z sinθ) + tx,
+   y = −sY + ty. Alternating least squares over the observed entries only (the far side is missing in
+   every view), started from a few step guesses (20°…120°), keeping the best; then the Tomasi–Kanade
+   metric upgrade that makes every view a scaled rotation.
+2. *Perspective bundle adjustment* — LM, LED blocks eliminated by Schur complement, Huber loss: full
+   6-DOF pose per scan (so handheld walk-arounds work, not just a fixed phone) and one focal length,
+   recovered from the perspective itself (tested 0.6–1.3 image widths from a 0.8 start).
+3. *Mirror.* An orthographic fit can't tell turning left from turning right; perspective usually can
+   (cost ratio 2–30× on the bench). When it can't (<1.25×) the told direction decides; the UI warns
+   and offers **Mirror** if neither is reliable.
+4. Outlier observations (>6× median residual) dropped, refit. LEDs seen in one scan go on their camera
+   ray next to their strand neighbours; unseen runs ≤4 LEDs are interpolated along the strand.
+5. *Trunk.* Start from the normal of the plane the cameras orbit in, then fit a cone (axis position,
+   tilt, radius = α + β·height, Huber) to the LEDs. Height-slice centroids alone were biased ~6° on
+   spiral wraps; the orbit normal alone ~3° on handheld walk-arounds.
+6. `unwrapLedmap`: rows × cols sized so cells ≈ density × LEDs (default 3) with cols/rows = the
+   circumference at the median radius ÷ height; collisions take the nearest free cell, wrapping in x.
+
+**Bench** (`automation/tree3d-sim.ts`, scene in `src/lib/tree3dSim.ts`): a cone of foliage with a
+spiral / hand-draped / vertical-run / random strand; light reaching the camera attenuated by the
+foliage path (mean free path 12 cm), blocked by the trunk, scaled by which way each bulb faces, and
+scattered into a wider spot. Cameras orbit with sloppy steps (±8°, ±15°), handheld walk-arounds add
+distance/height/aim/roll noise. Score: share of LEDs within ±1 cell of where the true geometry's
+unwrap puts them (best global seam offset), plus angle/height error and mirror correctness.
+`--full` renders every scan with the synthetic camera (`layout: { kind: 'projected' }` in
+`autoLayoutSim.ts`) and runs the real `runAutoScan` + decoder on it.
+
+TREE_RESULTS_PLACEHOLDER
+
+**Caveats.** All synthetic; the foliage model is the guess most likely to be wrong (real branches
+are lumpy, ornaments reflect). A real tree may need more scans than the bench suggests. The ledmap is
+rectangular, so the treetop's few LEDs share rows with nothing to their sides — patterns look
+stretched there, as they would on any unwrapped cone.
 
 ---
 

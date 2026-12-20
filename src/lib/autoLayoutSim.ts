@@ -18,7 +18,10 @@ import { seqLength, seqOn, type SeqKind } from './structuredLight';
 export type SimLayout =
   | { kind: 'grid'; cols: number; rows: number; serpentine?: boolean }
   | { kind: 'strip'; n: number; shape: 'line' | 'zigzag' | 'spiral'; rowLen?: number }
-  | { kind: 'points'; pts: Pt[] };
+  | { kind: 'points'; pts: Pt[] }
+  // Already in image pixels (a 3D scene projected by the caller, e.g. tree3dSim.ts): per-LED light
+  // reaching the camera (occlusion, facing) and spot widening (light scattered by foliage).
+  | { kind: 'projected'; img: Pt[]; gain?: number[]; blur?: number[] };
 
 export type SimScenario = {
   name: string;
@@ -89,6 +92,7 @@ function gauss(rnd: () => number) { let u = 0; while (u === 0) u = rnd(); return
 /** Physical LED positions (units = LED pitch) in index order, plus the ideal ledmap if gridded. */
 export function layoutPositions(l: SimLayout): { pts: Pt[]; expected: Ledmap | null } {
   if (l.kind === 'points') return { pts: l.pts, expected: null };
+  if (l.kind === 'projected') return { pts: l.img, expected: null };
   if (l.kind === 'grid') {
     const pts: Pt[] = []; const map = new Array(l.cols * l.rows).fill(-1);
     for (let r = 0; r < l.rows; r++) for (let k = 0; k < l.cols; k++) {
@@ -129,7 +133,9 @@ export function simulateCapture(sc: SimScenario): SimResult {
   const scale = (sc.coverage ?? 0.6) * Math.min(W / Math.max(mxx - mnx, 1e-6), H / Math.max(mxy - mny, 1e-6));
   const rot = ((sc.rotDeg ?? 0) * Math.PI) / 180, cr = Math.cos(rot), sr = Math.sin(rot), tilt = sc.tilt ?? 0;
   const cx0 = (mnx + mxx) / 2, cy0 = (mny + mxy) / 2;
+  const projected = sc.layout.kind === 'projected' ? sc.layout : null;
   const project = (p: Pt): Pt => {
+    if (projected) return p;
     const u = (p.x - cx0) / span, v = (p.y - cy0) / span;       // ~[-0.5,0.5]
     const d = 1 + tilt * v;                                    // nearer at the bottom when tilted
     const pu = u / d, pv = v / d;
@@ -137,7 +143,7 @@ export function simulateCapture(sc: SimScenario): SimResult {
     return { x: W / 2 + x, y: H / 2 + y };
   };
   const pitch0 = medianNN(phys);
-  const physJ = sc.posJitter ? phys.map((p) => ({ x: p.x + gauss(irnd) * sc.posJitter! * pitch0, y: p.y + gauss(irnd) * sc.posJitter! * pitch0 })) : phys;
+  const physJ = sc.posJitter && !projected ? phys.map((p) => ({ x: p.x + gauss(irnd) * sc.posJitter! * pitch0, y: p.y + gauss(irnd) * sc.posJitter! * pitch0 })) : phys;
   const img0 = physJ.map(project).map((p) => ({ x: p.x + (sc.offsetX ?? 0) * W, y: p.y }));
   const spacingPx = medianNN(img0);
   const sigma = Math.max(sc.minSpotPx ?? 0.7, (sc.spotFrac ?? 0.12) * spacingPx);
@@ -145,11 +151,13 @@ export function simulateCapture(sc: SimScenario): SimResult {
   const level = sc.ledLevel ?? 0.6, ledVar = sc.ledVar ?? 0.15;
   const gainLed = phys.map(() => level * (1 + ledVar * (2 * irnd() - 1)) * (sc.ledVarLog ? Math.exp(gauss(irnd) * sc.ledVarLog) : 1));
   for (const d of sc.deadLeds ?? []) if (d < n) gainLed[d] = 0;
+  if (projected?.gain) for (let i = 0; i < n; i++) gainLed[i] *= projected.gain[i] ?? 1;
   const anch = new Set(sc.anchorLeds ?? []);
   const inMask = sc.onlyLeds ? new Set([...sc.onlyLeds, ...anch]) : null;
   if (sc.onlyLeds) for (const i of anch) if (!sc.onlyLeds.includes(i)) gainLed[i] *= sc.anchorScale ?? 1;
   // Off-axis LEDs: dimmer and their spot stretches along a random axis (projected emitter).
   const spotA = new Float32Array(n).fill(sigma), spotB = new Float32Array(n).fill(sigma), spotPhi = new Float32Array(n);
+  if (projected?.blur) for (let i = 0; i < n; i++) { const b = projected.blur[i] ?? 1; spotA[i] *= b; spotB[i] *= b; if (b > 1) gainLed[i] /= b; }
   if (sc.facingDeg) for (let i = 0; i < n; i++) {
     const c = Math.max(0.3, Math.cos((irnd() * sc.facingDeg * Math.PI) / 180));
     gainLed[i] *= c * c * c; spotA[i] = sigma / c; spotPhi[i] = irnd() * Math.PI;
