@@ -1,7 +1,7 @@
 {
-  "version": "1.2.447",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.447.zip",
-  "buildDate": "2026-12-20T01:29:57Z",
-  "commitHash": "5f1f1cf800f69d5b654fa8766e065ad28855605a",
-  "commitMessage": "Fix dark strips, Play together leading, runaway Code nodes; WiFi on 1.5 MB ESP32s"
+  "version": "1.2.448",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.448.zip",
+  "buildDate": "2026-12-20T01:36:37Z",
+  "commitHash": "a018edb245a870d4bdbf43cb84b69116f7e6a86d",
+  "commitMessage": "Networked strips: keep the status line current; Find skips the device itself"
 }
