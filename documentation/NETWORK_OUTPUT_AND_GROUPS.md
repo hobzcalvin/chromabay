@@ -350,6 +350,4 @@ costs heap and some radio time.
 
 ## Waiting on an App Store release
 
-- The iOS Bonjour plugin (`ios/App/App/AppDelegate.swift`) now passes the TXT fields `id`,
-  `grp`, `role` and `lead`. Only the nearby list's *Leading “Home”* line uses them, and the app
-  works without them. Not yet compiled; it ships with the next native release.
+See [NEXT_IOS_RELEASE.md](NEXT_IOS_RELEASE.md) (the Bonjour TXT fields are listed there).

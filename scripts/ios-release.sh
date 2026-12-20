@@ -15,6 +15,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# What this native build is meant to carry, and what has to be done for it first.
+if [ -f documentation/NEXT_IOS_RELEASE.md ]; then
+  echo "──── documentation/NEXT_IOS_RELEASE.md ────"; cat documentation/NEXT_IOS_RELEASE.md; echo "────"
+fi
+
 [ -f ios/.asc.env ] && source ios/.asc.env
 : "${ASC_KEY_ID:?set ASC_KEY_ID (or create ios/.asc.env)}"
 : "${ASC_ISSUER_ID:?set ASC_ISSUER_ID (or create ios/.asc.env)}"
