@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ChromaBay devices speak plain ws:// and http:// on the local network (<name>.local,
+     private IPs, WLED's 4.3.2.1), which Android blocks by default. Its per-domain rules can't
+     name IP ranges or every .local host, so cleartext is allowed as a whole. Everything on
+     the internet (gallery, updates, Sentry) is addressed as https://. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -1,5 +1,5 @@
 // The name (SSID) of the WiFi network the phone is on, from the app's own native plugin
-// (ios/App/App/AppDelegate.swift, android/.../WifiSsidPlugin.java). Both platforms give an app
+// (ios/App/App/AppDelegate.swift, android/app/src/main/java/com/revoltlabs/chromabay/WifiSsidPlugin.java). Both platforms give an app
 // the SSID only with location permission; the plugin asks for it on the first currentSsid()
 // call, so call that only when the user is about to type a network name. Browsers have no
 // way to read it: there, available() is false.

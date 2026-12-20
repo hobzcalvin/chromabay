@@ -8,6 +8,8 @@ export type BonjourDevice = {
   name: string;
   host: string;
   port: number;
+  // Android only: the device's IP address. Not every Android version resolves `.local` names.
+  address?: string;
   // From the TXT record (firmware feat >= 13): the device id, and Play together's group
   // (empty when off), role ('off' | 'solo' | 'leader' | 'follower') and the leader's id.
   id?: string;
@@ -36,15 +38,15 @@ interface BonjourDiscoveryPlugin {
 const BonjourDiscovery = registerPlugin<BonjourDiscoveryPlugin>('BonjourDiscovery');
 
 /**
- * Browse the iPhone's current LAN for ChromaBay's `_chromabay._tcp` service.
- * Browsers cannot browse mDNS, so non-iOS callers get an inert cleanup function.
+ * Browse the phone's current LAN for ChromaBay's `_chromabay._tcp` service.
+ * Browsers cannot browse mDNS, so there callers get an inert cleanup function.
  */
 export async function watchBonjourDevices(
   onDevices: (devices: BonjourDevice[]) => void,
   onError: (message: string) => void
 ): Promise<() => Promise<void>> {
   if (
-    Capacitor.getPlatform() !== 'ios'
+    !Capacitor.isNativePlatform()
     || !Capacitor.isPluginAvailable('BonjourDiscovery')
   ) return async () => {};
 

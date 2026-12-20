@@ -1,6 +1,6 @@
 // Devices reachable over WiFi.
 //
-// This store's only job is *finding* them. The iOS app browses `_chromabay._tcp` with Bonjour;
+// This store's only job is *finding* them. The iOS and Android apps browse `_chromabay._tcp` with Bonjour;
 // browsers cannot browse mDNS, so there we keep a small remembered list of `<name>.local`
 // hosts (populated when you switch a device to WiFi, or when you add one by host).
 //
@@ -11,7 +11,7 @@
 // anywhere above this file.
 import { derived, writable, get } from 'svelte/store';
 import { browser } from '$app/environment';
-import { WifiTransport } from '$lib/wifiTransport';
+import { WifiTransport, setHostAddress } from '$lib/wifiTransport';
 import { registerTransport, unregisterTransport, wifiIdFor } from '$lib/transport';
 import { addConnectedDevice, connectedDevices } from './deviceStore';
 import { disconnectFromDevice, handleDeviceDisconnected, initializeConnectedDevice } from '$lib/ble';
@@ -61,6 +61,7 @@ export async function startWifiDiscovery(
 ): Promise<() => Promise<void>> {
   const stop = await watchBonjourDevices(
     (devices) => {
+      for (const d of devices) if (d.host && d.address) setHostAddress(d.host, d.address);
       discoveredWifi.set(
         devices
           .filter((device) => device.host && device.name)

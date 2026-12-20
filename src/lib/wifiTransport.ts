@@ -18,6 +18,17 @@ import { OP, channelForUuid, wifiIdFor, type Transport } from './transport';
 
 export const WIFI_PORT = 8080;
 
+// Where a `.local` host was last seen, when discovery reports addresses (the Android app does:
+// not every Android version resolves `.local`). Only the connection uses it; the device is still
+// known by its host name everywhere else.
+const addresses = new Map<string, string>();
+export function setHostAddress(host: string, address: string) {
+  addresses.set(host.toLowerCase(), address);
+}
+export function addressForHost(host: string): string {
+  return addresses.get(host.toLowerCase()) ?? host;
+}
+
 type NotifyCb = (v: DataView) => void;
 
 export class WifiTransport implements Transport {
@@ -62,7 +73,7 @@ export class WifiTransport implements Transport {
   connect(timeoutMs = 6000): Promise<void> {
     return new Promise((resolve, reject) => {
       let done = false;
-      const url = `ws://${this.host}:${WIFI_PORT}/`;
+      const url = `ws://${addressForHost(this.host)}:${WIFI_PORT}/`;
       let ws: WebSocket;
       try { ws = new WebSocket(url); } catch (e) { reject(e); return; }
       ws.binaryType = 'arraybuffer';

@@ -360,6 +360,9 @@
   
   .pattern-name {
     font-size: 1rem;
+    /* Clear of the editor header's corner buttons, which a long name reached on a phone. */
+    padding: 0 3.5rem;
+    overflow-wrap: anywhere;
     color: #666;
   }
   

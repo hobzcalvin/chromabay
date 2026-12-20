@@ -1,7 +1,7 @@
 <script lang="ts">
   // Finding devices on WiFi — and nothing else.
   //
-  // iOS browses `_chromabay._tcp` and adds nearby devices to this list automatically. A
+  // The iOS and Android apps browse `_chromabay._tcp` and adds nearby devices to this list automatically. A
   // browser cannot browse mDNS, so there this is the manual half of discovery: remembered
   // hosts plus a box to add one by name or IP. Once connected, the device appears in the
   // device list above with the SAME card, settings, OTA and LED editor as a Bluetooth device.
@@ -65,7 +65,6 @@
         // installations usable if they receive this web bundle before the new binary.
         if (
           available
-          && platform === 'ios'
           && Capacitor.isPluginAvailable('BonjourDiscovery')
         ) {
           usesBonjourDiscovery = true;

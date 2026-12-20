@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.revoltlabs.chromabay",
+      "sha256_cert_fingerprints": ["00:4C:18:59:74:31:5D:EE:59:ED:E0:2C:07:56:FA:4C:8C:40:50:6C:F1:77:53:C2:27:6B:00:CE:AB:BF:7C:1F"]
+    }
+  }
+]

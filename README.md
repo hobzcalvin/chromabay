@@ -62,7 +62,7 @@ Already running [WLED](https://kno.wled.ge/)? Use **Convert a WLED device** inst
 needed.
 
 > **Browser support:** Bluetooth uses Web Bluetooth, which works in Chrome and Edge on desktop and
-> in Chrome on Android. There's no native Android app; Chrome on Android runs the full web app,
+> in Chrome on Android. The native Android app isn't in Google Play yet; Chrome on Android runs the full web app,
 > Bluetooth included. USB flashing uses Web Serial and needs desktop Chrome or Edge. On iOS, use
 > the [native app](https://apps.apple.com/us/app/chromabay/id6781765952).
 
@@ -73,7 +73,7 @@ src/                 SvelteKit app (routes/ = pages, lib/ = transports, stores, 
 native/              C++ pattern engine and operators (compiled into firmware and to WASM)
 esp32/               PlatformIO firmware project
 static/native/       Prebuilt WASM build of the pattern engine used by the app
-ios/                 Capacitor native shell (android/ is an unsupported leftover)
+ios/                 Capacitor native shell (android/ is the Android one, not in Google Play yet)
 supabase/            Database migrations for accounts, library sync and the gallery
 automation/          Scripts for driving the app and devices in tests
 scripts/             Release, signing and asset-generation scripts

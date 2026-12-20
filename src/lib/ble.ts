@@ -434,7 +434,9 @@ let unloadHandlerRegistered = false;
 
 export async function initBle(): Promise<void> {
   try {
-    await BleClient.initialize();
+    // Android 12+: don't ask for location just to scan. The manifest makes the same promise
+    // (BLUETOOTH_SCAN with neverForLocation). Ignored elsewhere.
+    await BleClient.initialize({ androidNeverForLocation: true });
     console.log('BLE Client initialized successfully');
 
     // On web, a full page reload (e.g. Vite's WASM auto-reload) tears the page down

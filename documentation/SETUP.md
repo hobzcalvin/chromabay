@@ -37,7 +37,7 @@ npm run dev
 # iOS development (requires Xcode)
 npm run ios
 
-# Android development (requires Android Studio)
+# Android development (setup: ANDROID_RELEASE.md)
 npm run android
 
 # Manual build (auto happens on commit)

@@ -110,6 +110,17 @@ if (browser && Capacitor.isNativePlatform()) {
   });
 }
 
+// Android's back button or gesture: the previous page, or out of the app from the first one
+// (the plugin's default does nothing there). iOS never fires this.
+if (browser && Capacitor.getPlatform() === 'android') {
+  import('@capacitor/app').then(({ App }) => {
+    App.addListener('backButton', ({ canGoBack }) => {
+      if (canGoBack) window.history.back();
+      else void App.minimizeApp();
+    });
+  }).catch(() => {});
+}
+
 // Disable prerendering since the app uses browser-specific APIs
 export const prerender = false;
 export const ssr = false; 
