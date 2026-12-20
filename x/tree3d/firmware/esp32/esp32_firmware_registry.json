@@ -1,0 +1,72 @@
+[
+  {
+    "version": "fwv0.1.60-tree3d",
+    "chip": "esp32c3",
+    "wifi": true,
+    "size": 1628944,
+    "hardwareVersion": "hwv0.0.1",
+    "path": "x/tree3d/firmware/esp32/fwv0.1.60-tree3d/esp32c3/firmware.bin",
+    "signaturePath": "x/tree3d/firmware/esp32/fwv0.1.60-tree3d/esp32c3/firmware.sig",
+    "date": "2026-12-20T20:39:49Z"
+  },
+  {
+    "version": "fwv0.1.60-tree3d",
+    "chip": "esp32c3",
+    "wifi": false,
+    "size": 1146848,
+    "hardwareVersion": "hwv0.0.1",
+    "path": "x/tree3d/firmware/esp32/fwv0.1.60-tree3d/esp32c3/firmware-nowifi.bin",
+    "signaturePath": "x/tree3d/firmware/esp32/fwv0.1.60-tree3d/esp32c3/firmware-nowifi.sig",
+    "date": "2026-12-20T20:39:49Z"
+  },
+  {
+    "version": "fwv0.1.60-tree3d",
+    "chip": "esp32s3",
+    "wifi": true,
+    "size": 1460704,
+    "hardwareVersion": "hwv0.0.1",
+    "path": "x/tree3d/firmware/esp32/fwv0.1.60-tree3d/esp32s3/firmware.bin",
+    "signaturePath": "x/tree3d/firmware/esp32/fwv0.1.60-tree3d/esp32s3/firmware.sig",
+    "date": "2026-12-20T20:39:49Z"
+  },
+  {
+    "version": "fwv0.1.60-tree3d",
+    "chip": "esp32s3",
+    "wifi": false,
+    "size": 1024704,
+    "hardwareVersion": "hwv0.0.1",
+    "path": "x/tree3d/firmware/esp32/fwv0.1.60-tree3d/esp32s3/firmware-nowifi.bin",
+    "signaturePath": "x/tree3d/firmware/esp32/fwv0.1.60-tree3d/esp32s3/firmware-nowifi.sig",
+    "date": "2026-12-20T20:39:49Z"
+  },
+  {
+    "version": "fwv0.1.60-tree3d",
+    "chip": "esp32",
+    "wifi": true,
+    "size": 1587632,
+    "hardwareVersion": "hwv0.0.1",
+    "path": "x/tree3d/firmware/esp32/fwv0.1.60-tree3d/esp32/firmware.bin",
+    "signaturePath": "x/tree3d/firmware/esp32/fwv0.1.60-tree3d/esp32/firmware.sig",
+    "date": "2026-12-20T20:39:49Z"
+  },
+  {
+    "version": "fwv0.1.60-tree3d",
+    "chip": "esp32",
+    "wifi": true,
+    "size": 1554800,
+    "hardwareVersion": "hwv0.0.1",
+    "path": "x/tree3d/firmware/esp32/fwv0.1.60-tree3d/esp32/firmware-small.bin",
+    "signaturePath": "x/tree3d/firmware/esp32/fwv0.1.60-tree3d/esp32/firmware-small.sig",
+    "date": "2026-12-20T20:39:49Z"
+  },
+  {
+    "version": "fwv0.1.60-tree3d",
+    "chip": "esp32",
+    "wifi": false,
+    "size": 1126336,
+    "hardwareVersion": "hwv0.0.1",
+    "path": "x/tree3d/firmware/esp32/fwv0.1.60-tree3d/esp32/firmware-nowifi.bin",
+    "signaturePath": "x/tree3d/firmware/esp32/fwv0.1.60-tree3d/esp32/firmware-nowifi.sig",
+    "date": "2026-12-20T20:39:49Z"
+  }
+]
