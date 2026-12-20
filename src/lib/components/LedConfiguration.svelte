@@ -174,7 +174,9 @@
   let baselineCfg: unknown = null;   // the ledConfig object the baseline belongs to
   let lastSent = '';
   let applyTimer: ReturnType<typeof setTimeout> | undefined;
-  const snapshot = (cfg: any) => JSON.stringify(cfg?.strips ?? []);
+  // What the device reports back (the sending status) isn't an edit, so it isn't compared.
+  const REPORTED = new Set(['netStatus', 'netFrames', 'netFps']);
+  const snapshot = (cfg: any) => JSON.stringify(cfg?.strips ?? [], (k, v) => (REPORTED.has(k) ? undefined : v));
 
   function problem(): string | null {
     const chip = settings.deviceInfo?.chip;

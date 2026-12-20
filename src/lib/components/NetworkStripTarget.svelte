@@ -42,7 +42,8 @@
     const out: Row[] = [...rows];
     const seen = new Set(rows.flatMap((r) => [r.host.toLowerCase(), r.ip]));
     for (const d of $wifiDevices) {
-      if (seen.has(d.host.toLowerCase()) || (ownName && d.name === ownName)) continue;
+      // Not the device itself, which may be known here only by the address it was added with.
+      if (seen.has(d.host.toLowerCase()) || (ownName && d.name === ownName) || deviceId === `wifi:${d.host}`) continue;
       out.push({ name: d.name, host: d.host, ip: '', kind: 'chromabay', fromApp: true });
     }
     return out;
