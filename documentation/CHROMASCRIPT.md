@@ -172,7 +172,10 @@ formula.
   (`array(count)`-style arrays share what fixed-size ones leave, so they fit any display that
   fits the budget).
 - Per pixel, 4096 instructions; per frame, 200 000. Past that, the section stops and the editor
-  shows **step budget hit**.
+  shows **step budget hit**. A program that keeps running past them gets less, so it can't slow
+  the device to a crawl: once 8 pixels of a frame have run out, the rest of that frame's pixels
+  share 32 768 instructions (at least 64 each), and a frame block that runs out gets half as many
+  next time, down to 20 000, until it finishes again.
 - No recursion (functions are inlined); `while` loops are bounded only by the budget.
 - When one graph drives several strips, `frame` and `var` state are shared: `frame` runs once
   per frame, not once per strip.

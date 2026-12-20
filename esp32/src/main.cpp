@@ -885,7 +885,7 @@ String buildDeviceInfoJson() {
     if (gWifiMode && gSettings.ptEnable) {
         const Group::State& g = Group::st();
         j += "\"ptg\":\"" + jsonEscape(gSettings.ptGroup.c_str()) + "\",\"ptr\":\"" + String(Group::roleName(g.role)) + "\",";
-        if (g.leaderId) { char b[13]; snprintf(b, sizeof(b), "%012llx", (unsigned long long)g.leaderId); j += "\"ptl\":\"" + String(b) + "\","; }
+        if (g.leaderId) { char b[13]; j += "\"ptl\":\"" + String(Group::idText(g.leaderId, b)) + "\","; }
     }
 #endif
     j += "\"sleep\":" + String(gSettings.sleepMinutes) + ",";
@@ -1052,7 +1052,7 @@ uint8_t* serializeLedConfigMpack(size_t* outLen) {
             // "notfound", "nolink" (a Bluetooth boot has no WiFi to send on); and frames sent.
             const LedConfig::LedBus* bus = ledMgr.getStrip(si);
             const NetOutputBus* nb = bus ? bus->netBus() : nullptr;
-            mpack_write_cstr(&writer, "nst"); mpack_write_cstr(&writer, NetOut::statusOf(nb ? nb->slot() : -1).c_str());
+            mpack_write_cstr(&writer, "nst"); mpack_write_cstr(&writer, nb && nb->held() ? "nomem" : NetOut::statusOf(nb ? nb->slot() : -1).c_str());
             mpack_write_cstr(&writer, "nfr"); mpack_write_u32(&writer, nb ? nb->framesSent() : 0);
             // Frames a second the networked strips are held to (0 = every frame; see the send
             // budget in net_output.h).
@@ -2834,6 +2834,8 @@ void processReceivedLedConfig() {
             // Apply the new configuration. Safe here: we are on the loop task and run
             // outside update()/render(), so nothing else touches the renderer buffers
             // or LED strips while we reallocate/recreate them.
+            // The old render buffers go first, so old and new never have to fit side by side.
+            if (patternRenderer) patternRenderer->releaseBuffers();
             configMgr.applyConfiguration(newConfig);
             applyBoardPinDefaults();
             DiagLog::note("ledcfg %u strips bri %u", (unsigned)newConfig.strips.size(), (unsigned)newConfig.globalBrightness);
@@ -4214,7 +4216,7 @@ static void groupTxt() {
     const Group::State& g = Group::st();
     const bool on = gSettings.ptEnable;
     char lead[13] = "";
-    if (on && g.leaderId) snprintf(lead, sizeof(lead), "%012llx", (unsigned long long)g.leaderId);
+    if (on && g.leaderId) Group::idText(g.leaderId, lead);
     MDNS.addServiceTxt("chromabay", "tcp", "grp", on ? gSettings.ptGroup.c_str() : "");
     MDNS.addServiceTxt("chromabay", "tcp", "role", on ? Group::roleName(g.role) : "off");
     MDNS.addServiceTxt("chromabay", "tcp", "lead", (const char*)lead);
@@ -5006,7 +5008,7 @@ namespace LayoutDoc {
     static uint32_t cachedRev = 0;
 
     static uint64_t deviceId() { return ESP.getEfuseMac() & 0xFFFFFFFFFFFFULL; }
-    static String idHex() { char b[13]; snprintf(b, sizeof(b), "%012llx", (unsigned long long)deviceId()); return String(b); }
+    static String idHex() { return deviceIdHex(); } // the same text as device info "id"
 
     static String b64(const uint8_t* d, size_t n) {
         size_t olen = 0;
@@ -5193,6 +5195,7 @@ namespace PlayTogether {
     // Leader: one runtime DDP strip per follower strip, the follower's shape and layout, at
     // the pixel offset the follower's own stream receiver gives it (physical order).
     static void buildRuntime() {
+        if (patternRenderer) patternRenderer->releaseBuffers(); // updateMatrixConfig() below takes them again
         ledMgr.removeRuntimeStrips();
         size_t added = 0;
         for (const auto& d : docs) {
@@ -5325,10 +5328,17 @@ namespace PlayTogether {
         if (g.role == Group::LEADER) {
             j += ",\"ptstrips\":[";
             first = true;
-            for (const auto& d : docs) for (size_t i = 0; i < d.strips.size(); i++) {
+            // The runtime strips follow this device's own, in the order buildRuntime adds them.
+            std::vector<bool> held;
+            for (size_t i = 0; i < ledMgr.getNumStrips(); i++) {
+                auto* s = ledMgr.getStrip(i);
+                if (s && s->getConfig().netRuntime) held.push_back(s->netBus() && s->netBus()->held());
+            }
+            size_t k = 0;
+            for (const auto& d : docs) for (size_t i = 0; i < d.strips.size(); i++, k++) {
                 if (!first) j += ",";
                 first = false;
-                j += "{\"from\":\"" + jsonEscape(d.name.c_str()) + "\",\"strip\":" + String(i + 1) + ",\"num\":" + String(d.strips[i].num) + "}";
+                j += "{\"from\":\"" + jsonEscape(d.name.c_str()) + "\",\"strip\":" + String(i + 1) + ",\"num\":" + String(d.strips[i].num) + (k < held.size() && held[k] ? ",\"nomem\":1}" : "}");
             }
             j += "]";
         }

@@ -283,6 +283,26 @@ public:
 
     static const uint32_t kPixelBudget = 4096;
     static const uint32_t kFrameBudget = 200000;
+    static const uint32_t kMinFrameBudget = 20000;  // see nextFrameBudget
+    // Pixels may each use kPixelBudget, but a loop that never ends uses it on every pixel: on a
+    // 360-LED matrix that was 3 seconds a frame, with everything else on the device waiting.
+    // After kMaxOverPixels have run out in one frame, the rest of it shares kPixelPool.
+    static const uint32_t kMaxOverPixels = 8;
+    static const uint32_t kPixelPool = 32768;
+    static const uint32_t kMinPixelBudget = 64;     // what an ordinary pixel program needs
+
+    /** The per-pixel limit for the rest of a frame once `over` of its pixels have run out. */
+    static uint32_t pixelBudget(uint32_t over, uint32_t pixels) {
+        if (over < kMaxOverPixels || !pixels) return kPixelBudget;
+        uint32_t b = kPixelPool / pixels;
+        return b < kMinPixelBudget ? kMinPixelBudget : b > kPixelBudget ? kPixelBudget : b;
+    }
+    /** The next frame's limit for a frame or prep section: half after one that ran out, doubling
+     *  back up after one that finished. */
+    static uint32_t nextFrameBudget(uint32_t used, bool finished) {
+        uint32_t b = finished ? used * 2 : used / 2;
+        return b < kMinFrameBudget ? kMinFrameBudget : b > kFrameBudget ? kFrameBudget : b;
+    }
 
     bool load(const std::vector<uint8_t>& bytes) {
         status = ST_EMPTY;
@@ -346,12 +366,12 @@ public:
     }
 
     // Run one section. `env` is needed by SAMPLE (pixel and prep only).
-    // Returns false if the budget ran out.
-    bool run(int sec, const Env* env) {
+    // Returns false if the budget ran out (`limit` instructions; 0 = the section's own limit).
+    bool run(int sec, const Env* env, uint32_t limit = 0) {
         if (!prog.ok) return true;
         const uint8_t* c = prog.code.data() + prog.start[sec];
         const uint32_t n = prog.len[sec];
-        uint32_t budget = sec == SEC_PIXEL ? kPixelBudget : kFrameBudget;
+        uint32_t budget = limit ? limit : sec == SEC_PIXEL ? kPixelBudget : kFrameBudget;
         uint32_t pc = 0;
         float* r = R;
         while (pc < n) {

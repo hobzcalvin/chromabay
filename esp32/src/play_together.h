@@ -198,6 +198,14 @@ inline bool elect() {
     return before != s.leaderId;
 }
 
+/** A member id as text, the way device info "id" writes the MAC: first byte first. (The id is the
+ *  eFuse MAC as a little-endian integer, so printing it with %012llx gives the bytes reversed, and
+ *  nothing could match a leader to a device.) `out` holds 13 bytes. */
+inline const char* idText(uint64_t id, char* out) {
+    for (int i = 0; i < 6; i++) snprintf(out + i * 2, 3, "%02x", (unsigned)((id >> (8 * i)) & 0xFF));
+    return out;
+}
+
 inline const Member* leaderPeer() {
     for (const auto& p : st().peers) if (p.id == st().leaderId && live(p)) return &p;
     return nullptr;
@@ -236,6 +244,12 @@ inline bool tick() {
         encode(s.self, out);
         IPAddress bc = WiFi.broadcastIP();
         if (sock().beginPacket(bc, BEACON_PORT)) { sock().write(out, sizeof(out)); sock().endPacket(); }
+        // And straight to each member we know. WiFi neither acknowledges nor resends a broadcast,
+        // and three lost in a row split the group for a few seconds; it does resend these.
+        for (const auto& p : s.peers) {
+            if (!p.id || !p.ip || (uint32_t)(now - p.seenMs) > PEER_TIMEOUT_MS * 4) continue;
+            if (sock().beginPacket(IPAddress(p.ip), BEACON_PORT)) { sock().write(out, sizeof(out)); sock().endPacket(); }
+        }
     }
     return changed;
 }

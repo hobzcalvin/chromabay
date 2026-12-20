@@ -344,6 +344,11 @@ public:
         return _internalType == ITYPE_NET_OUTPUT ? static_cast<const NetOutputBus*>(_busPtr) : nullptr;
     }
 
+    // Stop (or resume) sending a networked strip; see NetOutputBus::setHeld.
+    void holdNetwork(bool h) {
+        if (_internalType == ITYPE_NET_OUTPUT && _busPtr) static_cast<NetOutputBus*>(_busPtr)->setHeld(h);
+    }
+
     bool isValid() const {
         return _busPtr != nullptr && _internalType != ITYPE_NONE;
     }

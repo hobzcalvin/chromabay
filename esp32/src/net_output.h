@@ -235,7 +235,7 @@ public:
         strncpy(_host, host ? host : "", sizeof(_host) - 1);
         NetOut::totalPixels() += count;
     }
-    ~NetOutputBus() { NetOut::totalPixels() -= (uint32_t)(_px.size() / 3); }
+    ~NetOutputBus() { if (!_held) NetOut::totalPixels() -= (uint32_t)(_px.size() / 3); }
     NetOutputBus(const NetOutputBus&) = delete;
     NetOutputBus& operator=(const NetOutputBus&) = delete;
 
@@ -260,9 +260,20 @@ public:
     int slot() const { return _slot; }
     uint32_t framesSent() const { return _frames; }
 
+    // Held: there's no memory to render this strip, so send nothing. (Sending black would keep
+    // the target in streaming mode, dark, when it could be showing its own pattern.)
+    // It leaves the send budget too, so it doesn't slow the strips that are sending.
+    void setHeld(bool h) {
+        if (h == _held) return;
+        _held = h;
+        const uint32_t px = (uint32_t)(_px.size() / 3);
+        if (h) NetOut::totalPixels() -= px; else NetOut::totalPixels() += px;
+    }
+    bool held() const { return _held; }
+
     void Show(bool /*consistent*/ = false) {
 #if NETOUT_ENABLED
-        if (!NetOut::linkUp() || _px.empty()) return;
+        if (_held || !NetOut::linkUp() || _px.empty()) return;
         // Over budget: send only on the first frame of each interval. A shared time bucket,
         // not a per-strip timer, so all networked strips send the same frames.
         const uint32_t iv = NetOut::sendIntervalMs();
@@ -294,6 +305,7 @@ private:
     uint8_t _seq = 0;
     uint32_t _frames = 0;
     uint32_t _lastBucket = 0xFFFFFFFF;
+    bool _held = false;
 
     inline uint8_t scale(uint8_t v) const { return _lum == 255 ? v : (uint8_t)(((uint16_t)v * (_lum + 1)) >> 8); }
 

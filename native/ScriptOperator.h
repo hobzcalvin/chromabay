@@ -21,6 +21,8 @@ class ScriptOperator : public BaseOperator {
     std::vector<CRGB> _prev;         // last output, for `prev` (feedback)
     uint32_t _prevW = 0, _prevH = 0;
     std::vector<uint8_t> _pixIds, _pixRegs; // pixel builtins this program reads
+    uint32_t _overPixels = 0;        // pixels that ran out of budget this frame
+    uint32_t _frameBudget = ChromaScript::Machine::kFrameBudget, _prepBudget = ChromaScript::Machine::kFrameBudget;
 
     void load(const std::string& code) {
         _loaded = code;
@@ -29,6 +31,8 @@ class ScriptOperator : public BaseOperator {
         else if (!ChromaScript::base64Decode(code, bytes)) { _vm.load(std::vector<uint8_t>()); _vm.status = ChromaScript::ST_BAD_CODE; }
         else _vm.load(bytes);
         _haveFrame = false;
+        _overPixels = 0;
+        _frameBudget = _prepBudget = ChromaScript::Machine::kFrameBudget;
         _prev.clear(); _prevW = _prevH = 0;
         _pixIds.clear(); _pixRegs.clear();
         for (size_t i = 0; i < _vm.prog.builtinId.size(); i++) {
@@ -113,18 +117,20 @@ public:
                 _vm.setBuiltin(BI_HOUR, clockPart(0)); _vm.setBuiltin(BI_MINUTE, clockPart(1)); _vm.setBuiltin(BI_SECOND, clockPart(2));
             }
             if (!_haveFrame) _vm.run(SEC_INIT, &env); // `var` starting values, once per load
-            _vm.run(SEC_FRAME, &env);
+            _frameBudget = Machine::nextFrameBudget(_frameBudget, _vm.run(SEC_FRAME, &env, _frameBudget));
+            _overPixels = 0;
             _vm.frames++;
             _haveFrame = true;
             _lastTs = timestampMs;
         }
 
-        _vm.run(SEC_PREP, &env);
+        _prepBudget = Machine::nextFrameBudget(_prepBudget, _vm.run(SEC_PREP, &env, _prepBudget));
 
         const size_t nb = _pixIds.size();
         const float invW = width > 1 ? 1.0f / (float)(width - 1) : 0.0f;
         const float invH = height > 1 ? 1.0f / (float)(height - 1) : 0.0f;
         uint32_t i = 0;
+        uint32_t limit = Machine::pixelBudget(_overPixels, n);
         for (uint32_t y = 0; y < height; y++) {
             const float v = fr.v(y);
             for (uint32_t x = 0; x < width; x++, i++) {
@@ -146,7 +152,10 @@ public:
                     _vm.R[_pixRegs[b]] = val;
                 }
                 _vm.out[0] = _vm.out[1] = _vm.out[2] = 0.0f;
-                if (!_vm.run(SEC_PIXEL, &env)) _vm.out[0] = _vm.out[1] = _vm.out[2] = 0.0f;
+                if (!_vm.run(SEC_PIXEL, &env, limit)) {
+                    _vm.out[0] = _vm.out[1] = _vm.out[2] = 0.0f;
+                    limit = Machine::pixelBudget(++_overPixels, n);
+                }
                 out[i] = CRGB(OpUtil::to8(_vm.out[0]), OpUtil::to8(_vm.out[1]), OpUtil::to8(_vm.out[2]));
             }
         }

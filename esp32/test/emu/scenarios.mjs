@@ -857,6 +857,38 @@ export const scenarios = [
   },
 
   {
+    name: 'mixed-shapes',
+    what: 'a matrix and a long line together: render buffers fit the largest single strip, not the widest times the tallest, so every strip runs; a networked strip too big for memory is held and reported "nomem" while the rest keep going',
+    async run() {
+      const h = await handles(S3);
+      const SET = need(h, 'LED_CONFIG_SET').handle, GET = need(h, 'LED_CONFIG_GET').handle;
+      const net = (o) => ({ co: 0, rmt: 0, ort: 0, gm: 100, wp: 0xffffff, de: false, pin: 0, cs: 70, host: '10.0.2.2', noff: 0, ...o });
+      const own = { cs: 22, pin: 8, num: STRIP, co: 2, rmt: 0, w: STRIP, h: 1, ort: 0, gm: 100, wp: 0xffffff, de: false };
+      const matrix = net({ num: 400, w: 20, h: 20 });
+      // 2000 x 20 = 40,000 pixels a lane is 480 KB; 2,000 is 24 KB.
+      const fits = { gb: 255, strips: [own, matrix, net({ num: 2000, w: 2000, h: 1, port: 4050 })] };
+      // 16,000 pixels need 192 KB of lanes, more than is left on this chip.
+      const tooBig = { gb: 255, strips: [own, matrix, net({ num: 16000, w: 16000, h: 1, port: 4051 })] };
+      const pattern = solid('EmuShapes', 160);
+      for (const [label, cfg, held] of [['fits', fits, false], ['too big', tooBig, true]]) {
+        const sc = new Script().connect(CONNECT).mtu(3.05, 517).write(3.1, need(h, 'BRIGHTNESS').handle, [255]);
+        pushPattern(sc, 3.2, h, pattern, false);
+        sc.write(3.6, SET, msgpackEncode(cfg)).readLong(4.6, GET);
+        sc.write(6.0, need(h, 'COMM_CONFIG').handle, msgpackEncode({ mode: 'wifi', ssid: WIFI_SSID, pass: WIFI_PASS }));
+        const run = await runEmu({ name: `${this.name}-${held ? 'big' : 'fits'}`, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 13,
+                                   extra: ['--wifi', `ssid=${WIFI_SSID},psk=${WIFI_PASS}`] });
+        checkHealthy(run, { expectedResets: 1 });
+        const nst = msgpackDecode(oneRead(run, GET, 4.6, 'LED config')).strips?.map((x) => x.nst);
+        check((nst?.[2] === 'nomem') === held && nst?.[1] !== 'nomem', () => `${label}: strip status ${JSON.stringify(nst)}`, run);
+        checkRing(run, ringMean(run, 4.6, 5.4, label), await expectedRing(pattern, 255), 1.5, `${label}: the device's own strip still shows the pattern`, 4.6, 5.4);
+        const sent = (port) => run.udp.filter((u) => u.port === port && u.t >= 10 && u.t < 13).length;
+        check(sent(4048) > 30, `${label}: the matrix got only ${sent(4048)} packets in 3 s`, run);
+        check(held ? sent(4051) === 0 : sent(4050) > 30, `${label}: the long strip got ${sent(held ? 4051 : 4050)} packets in 3 s`, run);
+      }
+    },
+  },
+
+  {
     name: 'play-together',
     what: 'Play together: a device hears a preferred leader\'s beacon, follows it (beacons name the leader), shows the leader\'s DDP stream although its own streaming is off, takes the group brightness, and plays its own pattern again once the leader is gone; then, with a weaker peer, it leads (beacons say so, with a newer term), fetches the peer\'s layout document over HTTP and streams the peer\'s strip to it as DDP. Find over BLE answers at once that there is no network to search',
     async run() {

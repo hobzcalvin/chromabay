@@ -422,7 +422,7 @@
               {#if settings.ptrole === 'leader' && settings.ptstrips?.length}
                 <ul class="group-strips">
                   {#each settings.ptstrips as s}
-                    <li>From group: {s.from}, strip {s.strip} · {s.num} LEDs</li>
+                    <li>From group: {s.from}, strip {s.strip} · {s.num} LEDs{s.nomem ? ' (too big for this leader, so it plays its own pattern)' : ''}</li>
                   {/each}
                 </ul>
               {/if}

@@ -8,8 +8,13 @@ import sys
 def _check(source, target, env):
     build = env.subst("$BUILD_DIR")
     script = os.path.join(env.subst("$PROJECT_DIR"), "scripts", "check_image_fits.py")
-    r = subprocess.run([sys.executable, script, os.path.join(build, "firmware.bin"),
-                        os.path.join(build, "partitions.bin"), "--margin", "0x10000"])
+    args = [sys.executable, script, os.path.join(build, "firmware.bin"),
+            os.path.join(build, "partitions.bin"), "--margin", "0x10000"]
+    # A variant for boards on an older table with smaller slots than this build's.
+    slot = env.GetProjectOption("custom_max_slot", "")
+    if slot:
+        args += ["--legacy-slot", slot]
+    r = subprocess.run(args)
     if r.returncode != 0:
         env.Exit(1)
 

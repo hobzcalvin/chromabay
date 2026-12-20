@@ -63,42 +63,79 @@ PatternRendererBase::~PatternRendererBase() {
     deallocateBuffers();
 }
 
+// What one strip renders: its layout's virtual matrix, else its configured or linear size.
+static uint32_t stripPixels(const LedConfig::LedBus* s) {
+    // uint32 so width*height can't overflow a uint16 for larger matrices (300x300 = 90000):
+    // truncation there sized buffers far too small and let operators write past them.
+    return s ? (uint32_t)s->effectiveWidth() * (uint32_t)s->effectiveHeight() : 0;
+}
+
+bool PatternRendererBase::allocateLanes(uint32_t pixels) {
+    buffers = new CRGB*[NUM_BUFFERS];
+    for (int i = 0; i < NUM_BUFFERS; i++) {
+        buffers[i] = new (std::nothrow) CRGB[pixels];
+        if (!buffers[i]) {
+            // Out of memory. Roll back instead of writing into a null/short buffer (which
+            // would corrupt the heap once operators render width*height pixels).
+            for (int k = 0; k < i; k++) delete[] buffers[k];
+            delete[] buffers;
+            buffers = nullptr;
+            return false;
+        }
+        for (uint32_t j = 0; j < pixels; j++) buffers[i][j] = CRGB::Black;
+    }
+    allocatedPixels = pixels;
+    buffersAllocated = true;
+    return true;
+}
+
+// Heap that must stay free after making room for a networked strip. Those strips are sized by
+// what they're sent to, not by this device, and a lane allocation that only just fits leaves the
+// WiFi stack unable to answer at all (measured: near 30 KB free a classic ESP32 stopped responding).
+// The device's own strips aren't held to it: lighting those is what it's for.
+static const uint32_t NET_STRIP_HEAP_RESERVE = 40 * 1024;
+
+// Lanes for the largest strip there is memory for. A strip that needs more than that is skipped
+// (renderFrame) and, if networked, held back and reported as "nomem"; the rest keep running.
 void PatternRendererBase::allocateBuffers() {
     if (buffersAllocated) {
         deallocateBuffers();
     }
-    
-    uint32_t totalPixels = getTotalPixels();
-    if (totalPixels == 0) {
+    if (getTotalPixels() == 0) {
         Serial.println("PatternRenderer: refusing to allocate 0-pixel buffers");
         return; // buffersAllocated stays false; update()/render() bail via their guards
     }
-
-    buffers = new CRGB*[NUM_BUFFERS];
-    for (int i = 0; i < NUM_BUFFERS; i++) {
-        buffers[i] = new (std::nothrow) CRGB[totalPixels];
-        if (!buffers[i]) {
-            // Out of memory — the configured matrix is too large for available
-            // RAM. Roll back instead of writing into a null/short buffer (which
-            // would corrupt the heap once operators render width*height pixels).
-            Serial.printf("PatternRenderer: failed to allocate %u-pixel buffer (out of memory)\n",
-                          (unsigned)totalPixels);
-            for (int k = 0; k < i; k++) delete[] buffers[k];
-            delete[] buffers;
-            buffers = nullptr;
-            return; // buffersAllocated stays false
+    const size_t strips = ledManager ? ledManager->getNumStrips() : 0;
+    uint32_t below = UINT32_MAX; // sizes at or above this have been tried
+    while (!buffersAllocated) {
+        uint32_t px = 0;
+        bool own = strips == 0; // one of the device's own strips needs this size
+        if (strips == 0) px = below > 64 ? 64 : 0;
+        for (size_t i = 0; i < strips; i++) {
+            const LedConfig::LedBus* s = ledManager->getStrip(i);
+            const uint32_t n = stripPixels(s);
+            if (n == 0 || n >= below || n < px) continue;
+            if (n > px) { px = n; own = false; }
+            if (!s->getConfig().isNetwork()) own = true;
         }
-        for (uint32_t j = 0; j < totalPixels; j++) {
-            buffers[i][j] = CRGB::Black;
+        if (px == 0) break; // nothing smaller left to try
+        below = px;
+        if (!own && ESP.getFreeHeap() < (uint64_t)px * sizeof(CRGB) * NUM_BUFFERS + NET_STRIP_HEAP_RESERVE) {
+            Serial.printf("PatternRenderer: not enough memory for a %u-pixel networked strip\n", (unsigned)px);
+            continue;
         }
+        if (!allocateLanes(px))
+            Serial.printf("PatternRenderer: failed to allocate %u-pixel buffers (out of memory)\n", (unsigned)px);
     }
-    allocatedPixels = totalPixels;
-    buffersAllocated = true;
+    for (size_t i = 0; i < strips; i++) {
+        LedConfig::LedBus* s = ledManager->getStrip(i);
+        if (s) s->holdNetwork(stripPixels(s) > allocatedPixels);
+    }
 }
 
 uint32_t PatternRendererBase::bufferBytes() const {
     if (!buffersAllocated) return 0;
-    uint32_t bytes = (uint32_t)NUM_BUFFERS * getTotalPixels() * (uint32_t)sizeof(CRGB);
+    uint32_t bytes = (uint32_t)NUM_BUFFERS * allocatedPixels * (uint32_t)sizeof(CRGB);
     bytes += fadeBufferPixels * (uint32_t)sizeof(CRGB); // released alongside them
     return bytes;
 }
@@ -131,7 +168,7 @@ bool PatternRendererBase::ensureFadeBuffer() {
     // enforced here rather than trusting the caller's OTA gate to stay where it is.
     if (!buffersAllocated) return false;
 
-    uint32_t totalPixels = getTotalPixels();
+    uint32_t totalPixels = allocatedPixels;
     if (totalPixels == 0) return false;
     if (fadeBuffer && fadeBufferPixels == totalPixels) return true;
     releaseFadeBuffer();
@@ -192,75 +229,18 @@ void PatternRendererBase::deallocateBuffers() {
     }
 }
 
-uint16_t PatternRendererBase::getMatrixWidth() const {
-    if (!ledManager || ledManager->getNumStrips() == 0) return 8; // Default fallback
-
-    // Multiple strips MIRROR the same pattern (see render()): the canvas is sized to
-    // the widest strip, and each strip samples the full canvas independently. Using
-    // the max (not strip 0) keeps the canvas stable when a smaller strip is added or
-    // removed, so strips don't share a coordinate space.
-    if (ledManager->getNumStrips() > 1) {
-        uint16_t maxW = 0;
-        for (size_t i = 0; i < ledManager->getNumStrips(); i++) {
-            const LedConfig::LedBus* s = ledManager->getStrip(i);
-            if (!s) continue;
-            uint16_t w = s->effectiveWidth(); // layout's virtual matrix, else configured/linear
-            if (w > maxW) maxW = w;
-        }
-        return maxW > 0 ? maxW : 8;
-    }
-
-    const LedConfig::LedBus* strip = ledManager->getStrip(0);
-    if (!strip) return 8; // Default fallback
-    if (strip->hasLayout()) return strip->layoutWidth();
-
-    const auto& config = strip->getConfig();
-    if (config.width > 0) {
-        return config.width;
-    } else {
-        // Linear strip (no matrix dimensions): treat it as a 1 x numLeds row so
-        // every LED is driven. The previous sqrt(numLeds) "square" left the tail
-        // LEDs of any non-perfect-square strip permanently dark (e.g. 300 LEDs
-        // rendered as 17x17 = 289, leaving 11 dark) and folded a 2D image onto a
-        // 1D strip, which isn't meaningful anyway.
-        return config.numLeds;
-    }
-}
-
-uint16_t PatternRendererBase::getMatrixHeight() const {
-    if (!ledManager || ledManager->getNumStrips() == 0) return 8; // Default fallback
-
-    // Mirror multi-strip mode: canvas height is the tallest strip (see getMatrixWidth).
-    if (ledManager->getNumStrips() > 1) {
-        uint16_t maxH = 0;
-        for (size_t i = 0; i < ledManager->getNumStrips(); i++) {
-            const LedConfig::LedBus* s = ledManager->getStrip(i);
-            if (!s) continue;
-            uint16_t h = s->effectiveHeight();
-            if (h > maxH) maxH = h;
-        }
-        return maxH > 0 ? maxH : 1;
-    }
-
-    const LedConfig::LedBus* strip = ledManager->getStrip(0);
-    if (!strip) return 8; // Default fallback
-    if (strip->hasLayout()) return strip->layoutHeight();
-
-    const auto& config = strip->getConfig();
-    if (config.height > 0) {
-        return config.height;
-    } else {
-        // Linear strip: a single row (see getMatrixWidth). totalPixels then
-        // equals numLeds and the strip is driven 1:1.
-        return 1;
-    }
-}
-
+// Each strip renders at its own size, one after another, into the same lanes (renderFrame), so a
+// lane has to hold the largest single strip. It used to be the widest strip times the tallest,
+// which no strip needs: a 350-pixel line next to a 16x16 matrix asked for 5,600 pixels a lane,
+// ran out of memory, and every output went dark.
 uint32_t PatternRendererBase::getTotalPixels() const {
-    // uint32 so width*height can't overflow a uint16 for larger matrices
-    // (e.g. 300x300 = 90000) — truncation there sized buffers far too small and
-    // let operators write past them (heap corruption).
-    return (uint32_t)getMatrixWidth() * (uint32_t)getMatrixHeight();
+    if (!ledManager || ledManager->getNumStrips() == 0) return 64; // default fallback (8x8)
+    uint32_t most = 0;
+    for (size_t i = 0; i < ledManager->getNumStrips(); i++) {
+        const uint32_t px = stripPixels(ledManager->getStrip(i));
+        if (px > most) most = px;
+    }
+    return most;
 }
 
 void PatternRendererBase::initializeFromLedConfig() {
@@ -275,18 +255,9 @@ void PatternRendererBase::initializeFromLedConfig() {
         return;
     }
     
-    const auto& config = strip->getConfig();
-    uint16_t width = getMatrixWidth();
-    uint16_t height = getMatrixHeight();
-    uint32_t pixels = getTotalPixels();
-    
-    if (config.width > 0 && config.height > 0) {
-        Serial.printf("PatternRenderer: Matrix mode %dx%d (%d pixels)\n", width, height, pixels);
-    } else {
-        Serial.printf("PatternRenderer: Linear mode, using %dx%d matrix (%d of %d pixels)\n", 
-                     width, height, pixels, config.numLeds);
-    }
-    
+    Serial.printf("PatternRenderer: %u strip(s), strip 0 is %ux%u, largest renders %u pixels\n",
+                  (unsigned)ledManager->getNumStrips(), (unsigned)strip->effectiveWidth(),
+                  (unsigned)strip->effectiveHeight(), (unsigned)getTotalPixels());
     allocateBuffers();
 }
 
@@ -301,7 +272,7 @@ void PatternRendererBase::updateMatrixConfig() {
 void PatternRendererBase::clearBuffer(int bufferIndex) {
     if (bufferIndex < 0 || bufferIndex >= NUM_BUFFERS || !buffersAllocated) return;
     
-    uint32_t totalPixels = getTotalPixels();
+    uint32_t totalPixels = allocatedPixels;
     for (uint32_t i = 0; i < totalPixels; i++) {
         buffers[bufferIndex][i] = CRGB::Black;
     }
@@ -666,10 +637,9 @@ void PatternRendererBase::render() {
     if (!measureNextFrame || !hasPattern || !buffersAllocated) { renderFrame(); return; }
     // A new pattern's first frame: operators allocate their buffers now (sized to each strip).
     measureNextFrame = false;
-    const uint32_t before = ESP.getFreeHeap();
+    HeapTally::Scope tally;
     renderFrame();
-    const uint32_t after = ESP.getFreeHeap();
-    if (before > after) patHeap += before - after;
+    patHeap += tally.held();
 }
 
 void PatternRendererBase::renderFrame() {
@@ -682,7 +652,7 @@ void PatternRendererBase::renderFrame() {
     // falls back to showing the incoming pattern alone, which is where the fade was headed.
     const bool fading = fadeActive && hasOutgoing && fadeOp &&
                         (fadeHoldLane >= 0 ||
-                         (fadeBuffer && fadeBufferPixels == getTotalPixels()));
+                         (fadeBuffer && fadeBufferPixels == allocatedPixels));
 
     // Nothing wired to the Output node: meta.output is the sentinel -1 (or otherwise
     // out of range). Show black rather than whatever a node happens to leave in a lane
@@ -705,7 +675,7 @@ void PatternRendererBase::renderFrame() {
     // 1xN; a WxH matrix renders at WxH — independent coordinate spaces. The shared
     // buffers are sized to the largest strip and reused per strip: we output to the
     // strip immediately after rendering, before the next strip overwrites them.
-    const uint32_t bufferCap = getTotalPixels(); // capacity = largest strip's pixels
+    const uint32_t bufferCap = allocatedPixels; // capacity = the largest strip there was memory for
 
     // Strips that share the same canvas dimensions render an IDENTICAL graph (same w,h, same
     // frame time) — so render once and reuse the buffers for each consecutive same-size strip.
@@ -723,12 +693,8 @@ void PatternRendererBase::renderFrame() {
         uint16_t w = strip->effectiveWidth();   // layout virtual matrix, else configured/linear
         uint16_t h = strip->effectiveHeight();
         if (w == 0 || h == 0) continue;
-        // Safety net: never render past the allocated buffers (shouldn't trigger —
-        // buffers are sized to the widest x tallest strip).
-        if ((uint32_t)w * (uint32_t)h > bufferCap) {
-            w = (uint16_t)(bufferCap / h);
-            if (w == 0) continue;
-        }
+        // Bigger than the lanes: there wasn't memory for it (allocateBuffers). Never render past them.
+        if ((uint32_t)w * (uint32_t)h > bufferCap) continue;
 
         if (!haveRender || w != lastRenderW || h != lastRenderH) {
             if (fading) composite = renderCrossfadeAt(w, h); else renderGraphAt(currentPattern, w, h);
@@ -781,7 +747,7 @@ void PatternRendererBase::renderFrame() {
 }
 
 bool PatternRendererBase::loadPatternFromMessagePack(const uint8_t* data, unsigned int size) {
-    const uint32_t heapBefore = ESP.getFreeHeap();
+    HeapTally::Scope tally; // the operators and their parameters (the mpack tree is malloc'd, and freed)
     mpack_tree_t tree;
     mpack_tree_init_data(&tree, (const char*)data, size);
     mpack_tree_parse(&tree);
@@ -1062,8 +1028,7 @@ bool PatternRendererBase::loadPatternFromMessagePack(const uint8_t* data, unsign
 
     // What parsing kept: the new operators (and the pattern's params). The old pattern is
     // still alive here, so this is the new one's alone.
-    const uint32_t heapAfter = ESP.getFreeHeap();
-    pendingParseHeap = heapBefore > heapAfter ? heapBefore - heapAfter : 0;
+    pendingParseHeap = tally.held();
     setPattern(std::move(pattern));
     return true;
 }

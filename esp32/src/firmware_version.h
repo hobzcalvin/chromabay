@@ -50,7 +50,10 @@
 //  13 LAYOUT_GET 0xF8 answers with the layout document (msgpack, every strip and its custom
 //     layout); Play together: device info carries "id" and, while on, "ptg" (group), "ptr"
 //     (role) and "ptl" (leader's id), and the mDNS TXT record "id", "grp", "role", "lead" (group empty and role "off" while off)
-#define FIRMWARE_FEATURES 13
+//  14 "ptl", TXT "lead" and the JSON layout document's "id" are written like device info "id"
+//     (they had the bytes reversed); a networked strip there's no memory for says "nst":"nomem",
+//     and "ptstrips" entries say "nomem":1
+#define FIRMWARE_FEATURES 14
 
 // --- Firmware Signature Verification ---
 // ECDSA P-256 Public Key (Raw 64-byte format: 32-byte X + 32-byte Y coordinates)

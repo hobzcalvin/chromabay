@@ -116,6 +116,7 @@
     const st = strip.netStatus;
     if (!st) return '';
     if (st === 'nolink') return 'Not sending: the device is on Bluetooth. Switch it to WiFi to send.';
+    if (st === 'nomem') return 'Not sending: this device doesn’t have the memory for a strip this big. Try fewer LEDs, or split them over several devices.';
     if (st === 'resolving') return `Looking up ${strip.host}…`;
     if (st === 'notfound') return `Can’t find ${strip.host} on the device’s network.`;
     return `Sending to ${strip.host}${st !== strip.host ? ` (${st})` : ''} · ${(strip.netFrames ?? 0).toLocaleString()} frames so far${strip.netFps ? ` · ${strip.netFps} a second (over the WiFi budget)` : ''}`;

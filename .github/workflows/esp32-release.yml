@@ -97,7 +97,8 @@ jobs:
           # Test-only builds for the esp32sim emulator (firmware-emu.yml). They are never
           # published or run by anyone, so there are no crashes to symbolicate; building
           # them here would only add release jobs and Sentry uploads for nothing.
-          skip-environments: esp32-s3-emu,esp32-c3-emu
+          # esp32dev-small has no Sentry in it: it gets its own build-small job.
+          skip-environments: esp32-s3-emu,esp32-c3-emu,esp32dev-small
 
       - name: Determine firmware version
         id: version
@@ -281,9 +282,59 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # WiFi for classic ESP32s converted from WLED, whose app slots are 1.5 MB. Crash reporting is
+  # what's left out to fit, so there are no debug files to upload and the Sentry steps above
+  # don't apply (they refuse an image without the SDK's build-id).
+  build-small:
+    name: Build esp32dev-small
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Setup Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            esp32/.pio
+          key: pio-${{ runner.os }}-esp32dev-small-${{ hashFiles('esp32/platformio.ini') }}
+          restore-keys: |
+            pio-${{ runner.os }}-esp32dev-small-
+            pio-${{ runner.os }}-
+      - name: Drop the cached SDK so the branch is re-resolved
+        run: rm -rf esp32/.pio/libdeps/*/sentry-micro
+      - name: Stamp firmware version into source
+        run: |
+          sed -i "s/#define FIRMWARE_VERSION \".*\"/#define FIRMWARE_VERSION \"${{ needs.plan.outputs.version }}\"/" esp32/src/firmware_version.h
+          grep '#define FIRMWARE_VERSION' esp32/src/firmware_version.h
+      # The build itself fails if the image doesn't fit the 1.5 MB slot (custom_max_slot).
+      - name: Build
+        run: |
+          pip install --upgrade platformio
+          pio run -d esp32 -e esp32dev-small
+      - name: Check the image fits a 1.5 MB slot
+        run: |
+          BUILD="esp32/.pio/build/esp32dev-small"
+          python3 esp32/scripts/check_image_fits.py "$BUILD/firmware.bin" "$BUILD/partitions.bin" --legacy-slot 0x180000
+          mkdir -p artifact && cp "$BUILD/firmware.bin" artifact/
+      - name: Upload build output
+        uses: actions/upload-artifact@v4
+        with:
+          name: fw-esp32dev-small
+          path: artifact/
+          retention-days: 7
+          if-no-files-found: error
+
   publish:
     name: Sign and publish
-    needs: [plan, build]
+    needs: [plan, build, build-small]
     runs-on: ubuntu-latest
     permissions:
       contents: write  # Required to create releases and push to gh-pages
@@ -431,6 +482,9 @@ jobs:
           cp "$BN/firmware.bin" "dist/firmware-$CHIP-nowifi.bin"
           ls -l "dist/chromabay-factory-$CHIP.bin" "dist/firmware-$CHIP.bin" "dist/firmware-$CHIP-nowifi.bin"
         done
+        # Classic ESP32 only: the small WiFi build (OTA-only, for 1.5 MB slots).
+        ./psa_sign_firmware builds/fw-esp32dev-small/firmware.bin private_key.raw dist/firmware-esp32-small.sig
+        cp builds/fw-esp32dev-small/firmware.bin dist/firmware-esp32-small.bin
 
     - name: Create release
       if: startsWith(github.ref, 'refs/tags/')  # GitHub Releases only for real fwv* tags, not every main build
@@ -553,8 +607,21 @@ jobs:
             --arg date "$BUILD_DATE" --argjson size "$NOWIFI_SIZE" \
             '{version: $ver, chip: $chip, wifi: false, size: $size, hardwareVersion: $hwver, path: $path, signaturePath: $sigpath, date: $date}')
           echo "New entries: $WIFI_ENTRY / $NOWIFI_ENTRY"
-          # Prepend both, newest first.
-          UPDATED_REGISTRY=$(jq --argjson w "$WIFI_ENTRY" --argjson n "$NOWIFI_ENTRY" '[$w, $n] + .' "$REGISTRY_FILE")
+          # The small WiFi build, where there is one. It goes after the full one: app versions
+          # that know only one WiFi build take the first.
+          SMALL_ENTRIES="[]"
+          if [ -f "dist/firmware-$CHIP-small.bin" ]; then
+            cp "dist/firmware-$CHIP-small.bin" "$DEST/firmware-small.bin"
+            cp "dist/firmware-$CHIP-small.sig" "$DEST/firmware-small.sig"
+            SMALL_ENTRIES=$(jq -n \
+              --arg ver "$VER" --arg chip "$CHIP" --arg hwver "$HARDWARE_VERSION" \
+              --arg path "${PREFIX}firmware/esp32/$VER/$CHIP/firmware-small.bin" \
+              --arg sigpath "${PREFIX}firmware/esp32/$VER/$CHIP/firmware-small.sig" \
+              --arg date "$BUILD_DATE" --argjson size "$(stat -c%s "dist/firmware-$CHIP-small.bin")" \
+              '[{version: $ver, chip: $chip, wifi: true, size: $size, hardwareVersion: $hwver, path: $path, signaturePath: $sigpath, date: $date}]')
+          fi
+          # Prepend them, newest first.
+          UPDATED_REGISTRY=$(jq --argjson w "$WIFI_ENTRY" --argjson s "$SMALL_ENTRIES" --argjson n "$NOWIFI_ENTRY" '[$w] + $s + [$n] + .' "$REGISTRY_FILE")
           echo "$UPDATED_REGISTRY" > "$REGISTRY_FILE"
 
           BUILDS_JSON="${BUILDS_JSON}{ \"chipFamily\": \"$FAMILY\", \"parts\": [ { \"path\": \"https://chromabay.app/${PREFIX}firmware/esp32/$VER/$CHIP/chromabay-factory.bin\", \"offset\": 0 } ] },"

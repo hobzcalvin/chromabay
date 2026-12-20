@@ -125,6 +125,12 @@ name goes through `MDNS.queryHost()`, any other name through DNS, on a low-prior
 both block. Until it resolves, the strip renders and drops the frame; send errors trigger a new
 lookup.
 
+**Memory.** Every strip renders at its own size, one after another, into the same buffers, so those
+fit the largest single strip (12 bytes a pixel). A networked strip is only taken on if 40 KB of heap
+stays free after it. One that doesn't fit is held: it sends nothing, so its target plays its own
+pattern, it doesn't count toward the send budget, and its status (`nst`) is `nomem`. On a leader the
+follower's entry in `ptstrips` says `"nomem":1`.
+
 **Unicast only.** Broadcast and multicast on WiFi go out at the AP's lowest rate with no
 retries, and every station has to receive them.
 
@@ -188,6 +194,10 @@ Each member broadcasts a 62-byte **beacon** once a second on UDP 4049:
 Broadcast is fine at this size and rate; ESPmDNS queries block and are too slow for state that
 changes every second. A peer is gone after 3.5 s without a beacon.
 
+The same beacon also goes straight to each member already known. WiFi doesn't acknowledge or
+resend broadcasts, and a leader that missed three in a row dropped the group for a few seconds;
+unicast packets are resent.
+
 The leader is the highest `(prefer, score, id)`. The score is an integer, so ties stay
 deterministic: chip (S3 > ESP32 > C3), PSRAM, free heap, not on battery, RSSI (the leader sends
 the most), minus a little for its own pixel count.
@@ -249,6 +259,8 @@ Emulator scenarios (`esp32/test/emu`):
   makes it lead, with a newer term; Find over BLE answers `link:false`.
 - `gatt`: the endpoint table, including duplicate UUIDs.
 
+- `mixed-shapes`: a 20x20 strip and a 2,000-pixel line run together; a 16,000-pixel one is held as
+  `nomem` while the rest keep going.
 - `net-budget`: a 20-pixel and a 4,600-pixel DDP strip; both report `nfps` 30, send about 30
   times a second, and send the same frames.
 - `play-together` also serves a peer's `/layout.mpk` from the test, through the emulator's NAT

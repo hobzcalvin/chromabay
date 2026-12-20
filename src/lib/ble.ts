@@ -351,7 +351,9 @@ export interface DeviceSettings {
   ptlead?: string;
   ptleadip?: string;
   ptpeers?: { name: string; ip: string; lead: number }[];
-  ptstrips?: { from: string; strip: number; num: number }[];  // leader: the others' strips it drives
+  // leader: the others' strips it drives (nomem: it hasn't the memory for this one, so that
+  // device plays its own pattern)
+  ptstrips?: { from: string; strip: number; num: number; nomem?: number }[];
 }
 // A patch written to COMM_CONFIG (msgpack). All fields optional; changing mode/ssid/pass reboots the device.
 export interface DeviceSettingsPatch {
@@ -1136,14 +1138,19 @@ export function resolveFirmware(
   const pool = compatible.length ? compatible : byDateDesc;
   const newestVersion = pool[0].version;
   const sameVersion = pool.filter(e => e.version === newestVersion);
-  const wifi = sameVersion.find(e => e.wifi === true) ?? null;
   const nowifi = sameVersion.find(e => e.wifi === false) ?? null;
   const slotBytes = slot && slot > 0 ? slot : LEGACY_OTA_SLOT_BYTES;
+  // A chip can have two WiFi builds: the full one, and a smaller one (no crash reporting) for
+  // boards converted from WLED, whose 1.5 MB slots the full one doesn't fit. Take the biggest
+  // that fits; when neither does, the smallest is the one to talk about.
+  const fits = (e: FirmwareRegistryEntry) => (e.size != null ? e.size <= slotBytes : slotBytes > LEGACY_OTA_SLOT_BYTES);
+  const wifiBuilds = sameVersion.filter(e => e.wifi === true).sort((a, b) => (b.size ?? 0) - (a.size ?? 0));
+  const wifi = wifiBuilds.find(fits) ?? wifiBuilds[wifiBuilds.length - 1] ?? null;
   // Legacy single-variant version (no wifi field): just return it.
   if (!wifi && !nowifi) return { recommended: sameVersion[0], wifi: null, nowifi: null, wifiFits: false, slotBytes };
   // WiFi fits if we have it and either its size is known-and-fits, or size is unknown but the
   // slot is clearly the new large partition (> legacy).
-  const wifiFits = !!wifi && (wifi.size != null ? wifi.size <= slotBytes : slotBytes > LEGACY_OTA_SLOT_BYTES);
+  const wifiFits = !!wifi && fits(wifi);
   const recommended = wifiFits ? wifi : (nowifi ?? wifi);
   return { recommended, wifi, nowifi, wifiFits, slotBytes };
 }

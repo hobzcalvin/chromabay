@@ -260,6 +260,27 @@ describe('ChromaScript semantics', () => {
   });
 });
 
+describe('runaway programs', () => {
+  const ENDLESS = 'pixel {\n let a = 0\n while (a < 1) { a = a * 1 }\n return 1\n}';
+  test('an endless pixel loop stops, and the frame stays cheap', () => {
+    const res = compileScript(ENDLESS);
+    expect(res.ok).toBe(true);
+    const t0 = performance.now();
+    const out = render(res.code, { w: 64, h: 64, times: [0, 16, 32, 48, 64] });
+    const ms = (performance.now() - t0) / 5;
+    expect(out.status & 2).toBe(2);
+    expect(out[4].every((v) => v === 0)).toBe(true);
+    // 4,096 pixels x 4,096 instructions would be 16.8 million a frame; it's held to about 300,000.
+    expect(ms).toBeLessThan(40);
+  });
+
+  test('pixels that finish keep their color after others ran out', () => {
+    // The left half never ends; the right half is ordinary.
+    const { frames } = run('pixel {\n let a = 0\n while (x < 0.5 && a < 1) { a = a * 1 }\n return 1\n}', { w: 16, h: 8 });
+    for (let y = 0; y < 8; y++) { expect(px(frames[0], 16, 2, y)).toEqual([0, 0, 0]); expect(px(frames[0], 16, 13, y)).toEqual([255, 255, 255]); }
+  });
+});
+
 describe('ChromaScript compiler', () => {
   test('opcodes match the VM', async () => {
     const { readFileSync } = await import('node:fs');

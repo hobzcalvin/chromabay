@@ -5,6 +5,7 @@
 #include "led_manager.h"
 #include "mpack.h"
 #include "lane_repack.h"
+#include "heap_tally.h"
 
 #define NUM_BUFFERS 4 // Three lanes for patterns (0/1/2) + one scratch (3)
 #define SCRATCH_BUFFER 3 // Internal: render here when output aliases an input, then copy back
@@ -149,6 +150,7 @@ protected:
     void clearBuffer(int bufferIndex);
     CRGB* getBufferPtr(int bufferIndex);
     void allocateBuffers();
+    bool allocateLanes(uint32_t pixels);
     void deallocateBuffers();
     void initializeFromLedConfig();
     unsigned long getCurrentTime(); // Get current time (synced or local)
@@ -161,9 +163,7 @@ protected:
                        const LaneAssignment* lanes = nullptr);
     
     // Get current dimensions from LED config (single source of truth)
-    uint16_t getMatrixWidth() const;
-    uint16_t getMatrixHeight() const;
-    uint32_t getTotalPixels() const;
+    uint32_t getTotalPixels() const; // the largest strip's render size
     
 public:
     // Called with each frame's total R+G+B (as rendered, before brightness) and LED count just
@@ -179,7 +179,7 @@ public:
     // Render buffers, around a firmware update.
     //
     // These are the biggest display-proportional allocation in the firmware — NUM_BUFFERS
-    // full-grid CRGB buffers, so 4 * width * height * 3 bytes — and they are large CONTIGUOUS
+    // CRGB buffers the size of the largest strip, so 4 * pixels * 3 bytes — and they are large CONTIGUOUS
     // blocks, which is the currency an update actually needs. Rendering is already suspended
     // for the duration of an update, so holding them through one buys nothing and costs
     // exactly the memory the update is short of. The bigger the installation, the more this
