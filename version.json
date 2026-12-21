@@ -1,7 +1,7 @@
 {
-  "version": "1.2.466",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.466.zip",
-  "buildDate": "2026-12-21T06:31:29Z",
-  "commitHash": "9f3f408b61f2d7dc0508ef10f0ed8745af704266",
-  "commitMessage": "Firmware: announce the WiFi service with its whole TXT record at once"
+  "version": "1.2.467",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.467.zip",
+  "buildDate": "2026-12-21T06:41:35Z",
+  "commitHash": "eed6aab3e04f7ba62189a3953158d6ab1e57b835",
+  "commitMessage": "Moving Blobs: soft Gaussian blobs that drift and curve, slower by default"
 }
