@@ -3,17 +3,24 @@
 #include "BaseOperator.h"
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
-// Moving Blob operator - three RGB blobs that wander the display with organic,
-// pseudo-random motion. Ported from a reference random-walk model: each blob picks a
-// random velocity + direction, holds it for a random number of frames, then re-rolls.
-// This replaces the old Perlin-noise positioning, which looked mechanical/on-rails.
+// Moving Blob operator - three soft red, green and blue blobs that drift around the display
+// and add up where they overlap.
 //
-// The blobs wrap toroidally (pop off one edge, reappear on the opposite one).
+// Each blob is a Gaussian (brightness exp(-d^2 / 2 sigma^2)), so it has no edge: it fades out
+// smoothly. Size sets sigma. The display wraps toroidally (a blob sliding off one edge comes
+// back on the opposite one), and the Gaussian is summed over the neighbouring copies so a blob
+// stays round and seamless as it crosses an edge. A Gaussian is separable, so each frame costs
+// one exp per blob per row and per column, not per pixel.
+//
+// Motion: each blob steers. Every few seconds it picks a new heading and a new pace (a
+// fraction of the top speed), and its velocity eases toward that over about a second, so it
+// curves gently instead of jumping between directions. Speed scales the top speed live
+// (1.0 = one display length per second; 0 holds the blobs still).
 //
 // Motion is intentionally NOT time-synced across devices: state lives in the operator
-// instance and the RNG is seeded per-instance, so each device drifts independently
-// (the previous version used the shared synced clock, so every device moved alike).
+// instance and the RNG is seeded per-instance, so each device drifts independently.
 class MovingBlobOperator : public BaseOperator {
 public:
     void render(
@@ -28,8 +35,8 @@ public:
     ) override {
         if (width == 0 || height == 0) return;
 
-        float speed = getFloat(parameters, 0, 0.5f);          // 0..1 (was settings.hue)
-        float blob_size[3] = {                                 // 0..1 each (was saturation)
+        float speed = getFloat(parameters, 0, 0.3f);           // 0..1
+        float blob_size[3] = {                                  // 0..1 each
             getFloat(parameters, 1, 0.3f),
             getFloat(parameters, 2, 0.3f),
             getFloat(parameters, 3, 0.3f)
@@ -39,94 +46,64 @@ public:
         const float fh = (float)height;
         const float maxDim = fw > fh ? fw : fh;
 
-        // Lazy one-time init: blobs start centered; seed the RNG with per-instance
-        // entropy so two devices running the same pattern diverge.
+        // Lazy one-time init: seed the RNG with per-instance entropy so two devices running
+        // the same pattern diverge, and scatter the blobs so they don't start stacked up.
         if (!initialized_) {
-            for (int c = 0; c < 3; c++) {
-                xPos_[c] = fw * 0.5f;
-                yPos_[c] = fh * 0.5f;
-                steps_[c] = 0;
-            }
             rng_ = (uint32_t)((uintptr_t)this) ^ (timestampMs * 2654435761u) ^ 0x9e3779b9u;
             if (rng_ == 0) rng_ = 0xDEADBEEFu;
+            for (int c = 0; c < 3; c++) {
+                xPos_[c] = randUnit() * fw;
+                yPos_[c] = randUnit() * fh;
+                pickHeading(c);
+                vx_[c] = tx_[c];
+                vy_[c] = ty_[c];
+            }
             initialized_ = true;
         }
 
-        // Per-frame duration in ms, derived from the timestamp (don't trust deltaTimeMs).
-        uint32_t dt;
-        if (haveLastTs_) {
-            dt = (timestampMs >= lastTs_) ? (timestampMs - lastTs_) : 16u;
-        } else {
-            dt = 16u;
-        }
+        // Frame time from the timestamp (don't trust deltaTimeMs), clamped so a stall
+        // doesn't teleport a blob.
+        uint32_t dtMs = 16u;
+        if (haveLastTs_ && timestampMs >= lastTs_) dtMs = timestampMs - lastTs_;
         lastTs_ = timestampMs;
         haveLastTs_ = true;
-        if (dt < 1u) dt = 1u;
-        if (dt > 100u) dt = 100u; // clamp so a stall doesn't teleport a blob
+        if (dtMs > 100u) dtMs = 100u;
+        const float dt = (float)dtMs * 0.001f;
 
-        // Blob radius in pixels (size 1.0 ~ largest display dimension).
-        float size[3] = { blob_size[0] * maxDim, blob_size[1] * maxDim, blob_size[2] * maxDim };
+        // --- Move the blobs ---
+        const float topSpeed = speed * maxDim;                  // pixels per second
+        const float ease = 1.0f - expf(-dt / STEER_SECONDS);
+        for (int c = 0; c < 3; c++) {
+            holdLeft_[c] -= dt;
+            if (holdLeft_[c] <= 0.0f) pickHeading(c);
+            vx_[c] += (tx_[c] - vx_[c]) * ease;
+            vy_[c] += (ty_[c] - vy_[c]) * ease;
+            xPos_[c] = wrap(xPos_[c] + vx_[c] * topSpeed * dt, fw);
+            yPos_[c] = wrap(yPos_[c] + vy_[c] * topSpeed * dt, fh);
+        }
 
-        // --- Render the blobs (per-channel linear falloff, wrapping distance) ---
+        // --- Render: per-blob Gaussian profiles along x and along y, multiplied ---
+        if (gx_.size() != 3 * width) gx_.assign(3 * width, 0.0f);
+        if (gy_.size() != 3 * height) gy_.assign(3 * height, 0.0f);
+        bool on[3];
+        for (int c = 0; c < 3; c++) {
+            float sigma = blob_size[c] * SIGMA_PER_SIZE * maxDim;
+            on[c] = sigma > 0.01f;
+            if (!on[c]) continue;
+            float k = -0.5f / (sigma * sigma);
+            profile(&gx_[c * width], width, xPos_[c], k);
+            profile(&gy_[c * height], height, yPos_[c], k);
+        }
         for (uint32_t y = 0; y < height; y++) {
             for (uint32_t x = 0; x < width; x++) {
                 uint8_t rgb[3] = { 0, 0, 0 };
                 for (int c = 0; c < 3; c++) {
-                    if (size[c] <= 0.0f) continue;
-                    float xd = wrapDist((float)x, xPos_[c], fw);
-                    float yd = wrapDist((float)y, yPos_[c], fh);
-                    float dist = sqrtf(xd * xd + yd * yd);
-                    float v = 255.0f * (size[c] - fminf(size[c], dist)) / size[c];
-                    if (v < 0.0f) v = 0.0f;
-                    else if (v > 255.0f) v = 255.0f;
-                    rgb[c] = (uint8_t)v;
+                    if (!on[c]) continue;
+                    float v = gx_[c * width + x] * gy_[c * height + y] * 255.0f + 0.5f;
+                    rgb[c] = v >= 255.0f ? 255 : (uint8_t)v;
                 }
                 outputBuffer[y * width + x] = CRGB(rgb[0], rgb[1], rgb[2]);
             }
-        }
-
-        // Re-roll all segments immediately if the speed changed (apply it live).
-        if (speed != lastSpeed_) {
-            for (int c = 0; c < 3; c++) steps_[c] = 0;
-            lastSpeed_ = speed;
-        }
-
-        // --- Move the blobs ---
-        // On a >1px display, allow an axis increment near zero so motion isn't always
-        // diagonal; a single-pixel display forces movement along the meaningful axis.
-        bool allowZero = (width > 1 || height > 1);
-        long rangeX = (long)(fw * speed * 255.0f);
-        long rangeY = (long)(fh * speed * 255.0f);
-        for (int c = 0; c < 3; c++) {
-            if (steps_[c] <= 0) {
-                long loX = allowZero ? 0 : rangeX / 2;
-                long loY = allowZero ? 0 : rangeY / 2;
-                // pixels per ms; +100 guarantees a minimum drift even at speed 0.
-                xInc_[c] = (float)(randRange(loX, rangeX) + 100) / 50000.0f;
-                yInc_[c] = (float)(randRange(loY, rangeY) + 100) / 50000.0f;
-                if (randRange(0, 2)) xInc_[c] = -xInc_[c];
-                if (randRange(0, 2)) yInc_[c] = -yInc_[c];
-                // Hold this heading for a random span of frames (scaled by frame time)...
-                long candidate = randRange((long)dt * 5, (long)dt * 25);
-                // ...but cap the segment so a blob travels at most a couple of display
-                // lengths before re-rolling, instead of cycling around and around.
-                float pxPerMs = sqrtf(xInc_[c] * xInc_[c] + yInc_[c] * yInc_[c]);
-                if (pxPerMs > 0.0f) {
-                    const float MAX_SEGMENT_TRAVEL = maxDim * 2.0f; // ~2 traversals max
-                    long maxSteps = (long)(MAX_SEGMENT_TRAVEL / (pxPerMs * (float)dt));
-                    if (maxSteps < 1) maxSteps = 1;
-                    if (candidate > maxSteps) candidate = maxSteps;
-                }
-                steps_[c] = candidate < 1 ? 1 : candidate;
-            }
-            xPos_[c] += xInc_[c] * (float)dt;
-            yPos_[c] += yInc_[c] * (float)dt;
-            // Toroidal wrap.
-            while (xPos_[c] >= fw) xPos_[c] -= fw;
-            while (xPos_[c] < 0.0f) xPos_[c] += fw;
-            while (yPos_[c] >= fh) yPos_[c] -= fh;
-            while (yPos_[c] < 0.0f) yPos_[c] += fh;
-            steps_[c]--;
         }
     }
 
@@ -140,7 +117,7 @@ public:
 
     std::vector<ParameterInfo> getParameterInfo() const override {
         return {
-            ParameterInfo("speed", "Speed", ParameterInfo::FLOAT, 0.5f, 0.0f, 1.0f),
+            ParameterInfo("speed", "Speed", ParameterInfo::FLOAT, 0.3f, 0.0f, 1.0f),
             ParameterInfo("red_size", "Red Blob Size", ParameterInfo::FLOAT, 0.3f, 0.0f, 1.0f),
             ParameterInfo("green_size", "Green Blob Size", ParameterInfo::FLOAT, 0.3f, 0.0f, 1.0f),
             ParameterInfo("blue_size", "Blue Blob Size", ParameterInfo::FLOAT, 0.3f, 0.0f, 1.0f)
@@ -148,11 +125,35 @@ public:
     }
 
 private:
-    // Wrapping (toroidal) distance between two coordinates on an axis of length span.
-    static inline float wrapDist(float a, float b, float span) {
-        float d = fabsf(a - b);
-        float w = span - d;
-        return d < w ? d : w;
+    // Sigma as a fraction of the display's larger side, at size 1.0. Size 0.3 gives a blob
+    // whose glow reaches about a third of the display.
+    static constexpr float SIGMA_PER_SIZE = 0.5f;
+    // How long a blob takes to swing most of the way onto a new heading.
+    static constexpr float STEER_SECONDS = 1.2f;
+
+    // exp(k * d^2) at each pixel of an axis of length n, summed over the blob at center and
+    // its copies one span to either side (the wrap).
+    static void profile(float* out, uint32_t n, float center, float k) {
+        const float span = (float)n;
+        for (uint32_t i = 0; i < n; i++) {
+            float d = (float)i - center;
+            float a = d - span, b = d + span;
+            out[i] = expf(k * d * d) + expf(k * a * a) + expf(k * b * b);
+        }
+    }
+
+    static inline float wrap(float v, float span) {
+        v = fmodf(v, span);
+        return v < 0.0f ? v + span : v;
+    }
+
+    // A new heading and pace for blob c, held for 2 to 5 seconds.
+    void pickHeading(int c) {
+        float angle = randUnit() * 6.2831853f;
+        float pace = 0.4f + 0.6f * randUnit();
+        tx_[c] = cosf(angle) * pace;
+        ty_[c] = sinf(angle) * pace;
+        holdLeft_[c] = 2.0f + 3.0f * randUnit();
     }
 
     // Per-instance xorshift32 PRNG (independent per blob set -> devices diverge).
@@ -162,22 +163,21 @@ private:
         rng_ = x;
         return x;
     }
-    // Half-open [lo, hi); returns lo if the range is empty.
-    inline long randRange(long lo, long hi) {
-        if (hi <= lo) return lo;
-        return lo + (long)(nextRand() % (uint32_t)(hi - lo));
-    }
+    // Uniform in [0, 1).
+    inline float randUnit() { return (float)(nextRand() >> 8) * (1.0f / 16777216.0f); }
 
     bool initialized_ = false;
     bool haveLastTs_ = false;
     uint32_t lastTs_ = 0;
     uint32_t rng_ = 0;
-    float lastSpeed_ = -1.0f;
     float xPos_[3] = {0, 0, 0};
     float yPos_[3] = {0, 0, 0};
-    float xInc_[3] = {0, 0, 0};
-    float yInc_[3] = {0, 0, 0};
-    long steps_[3] = {0, 0, 0};
+    float vx_[3] = {0, 0, 0};      // velocity, as a fraction of the top speed
+    float vy_[3] = {0, 0, 0};
+    float tx_[3] = {0, 0, 0};      // the velocity it is steering toward
+    float ty_[3] = {0, 0, 0};
+    float holdLeft_[3] = {0, 0, 0}; // seconds until the next new heading
+    std::vector<float> gx_, gy_;
 };
 
 REGISTER_OPERATOR(MovingBlobOperator);
