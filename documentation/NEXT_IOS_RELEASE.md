@@ -4,6 +4,10 @@ Native changes that are on `main` but not in any store build yet. A live update 
 them: they need a new build (`npm run ship:ios`). `scripts/ios-release.sh` prints this file
 when it starts. Clear an item once the build carrying it is live.
 
+**Status (2026-12-20):** 1.3.0, build 1797811775, is in App Store review and is released
+automatically on approval. The Access WiFi Information capability is on. Once it is live,
+move package.json to 1.3.x (the hot-update line) and clear the items below.
+
 ## Before building
 
 - **Access WiFi Information capability.** The WiFi network name autofill (`WifiSsidPlugin` in
