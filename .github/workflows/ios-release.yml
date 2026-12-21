@@ -8,7 +8,7 @@ name: iOS release (App Store)
 # so automatic signing can create the distribution certificate and profiles):
 #   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (the whole AuthKey_<id>.p8 file)
 #
-#   gh workflow run ios-release.yml -f marketing_version=1.3.0 -f submit=true -f whats_new="…"
+#   gh workflow run ios-release.yml -f marketing_version=1.4.0 -f submit=true -f whats_new="…"
 
 on:
   workflow_dispatch:
