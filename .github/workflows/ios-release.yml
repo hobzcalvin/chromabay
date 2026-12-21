@@ -77,6 +77,7 @@ jobs:
           BUILD: ${{ steps.release.outputs.build }}
           VERSION: ${{ inputs.marketing_version }}
           WHATS_NEW: ${{ inputs.whats_new }}
+        shell: bash  # with pipefail, so `| tee` doesn't hide asc-submit's failure
         run: |
           # asc-submit.mjs refuses a build that is not VALID yet; processing takes ~5–30 min.
           for i in $(seq 1 45); do
