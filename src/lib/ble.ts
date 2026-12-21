@@ -1684,6 +1684,20 @@ export async function syncPatternToAllDevices(only?: string[]): Promise<void> {
   }
 }
 
+/**
+ * Show a pattern that isn't the app's current one (the gallery's press-and-hold preview) on
+ * every connected device, as a Live push: shown now, not added to the library. The device
+ * keeps it as its boot pattern too, so the caller puts back what was playing afterwards.
+ */
+export async function previewPatternOnDevices(pattern: any): Promise<void> {
+  const deviceIds = getConnectedDevices();
+  if (deviceIds.length === 0 || !pattern) return;
+  const data = msgpackEncode({ ...stripAppOnlyParams(migrateLegacyPattern(pattern)), lib: false }) as Uint8Array;
+  if (data.byteLength > DEVICE_PATTERN_MAX_BYTES) throw new Error('Pattern is too large for the device');
+  bleEvent('pattern push (preview)', { name: pattern?.meta?.name ?? '', bytes: data.byteLength, devices: deviceIds.length });
+  await Promise.allSettled(deviceIds.map((id) => sendPatternChunked(id, data)));
+}
+
 // ── The device's heap, once edits settle ────────────────────────────────────────────────────
 // The editor compares a pattern's memory need with what each device has (patternMemory.ts:
 // free heap + what its pattern holds). Both change with the pattern, so the info is read again

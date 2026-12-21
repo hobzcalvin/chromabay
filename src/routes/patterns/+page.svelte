@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, onDestroy } from 'svelte';
   import { goto } from '$app/navigation';
   import { base } from '$app/paths';
   import { patterns, loadPatterns, switchToPattern, currentPatternName, createEmptyPattern, saveAsPattern, patternNameExists, suggestPatternName, importLibraryPattern, forkToLibrary } from '$lib/stores/patternsStore';
@@ -7,12 +7,12 @@
   import PatternPreview from '$lib/components/PatternPreview.svelte';
   import type { SerializedPattern } from '$lib/patternSerializer';
   import { uniqueKeys } from '$lib/patternKey';
-  import { deletePatternOnAllDevices, sendSinglePatternToDevice, deletePatternOnDevice, clearDeviceLibrary } from '$lib/ble';
+  import { deletePatternOnAllDevices, sendSinglePatternToDevice, deletePatternOnDevice, clearDeviceLibrary, previewPatternOnDevices, syncPatternToAllDevices, setCycleOnDevice } from '$lib/ble';
   import { deviceLibraries, libraryHeldBack, refreshDeviceLibraries, syncedCountFor, markSyncedLocally, markUnsyncedLocallyOn, clearDeviceLibraryLocally } from '$lib/stores/deviceLibraryStore';
   import { currentPattern } from '$lib/stores/patternsStore';
   import { connectedDevices, getConnectedDevicesList } from '$lib/stores/deviceStore';
   import { authUser } from '$lib/stores/authStore';
-  import { cycleEnabled, cycleSeconds, cycleCrossfadeSeconds, applyCycle, exitCycle } from '$lib/stores/cycleStore';
+  import { cycleEnabled, cycleSeconds, cycleCrossfadeSeconds, applyCycle, exitCycle, normalizedCycleSettings } from '$lib/stores/cycleStore';
   import { browseGallery, importGalleryPattern, myPublishedNames, publishPattern, unpublishPattern, type GalleryPattern, type GallerySort } from '$lib/gallery';
   import { isSupabaseConfigured } from '$lib/supabase';
   import { get } from 'svelte/store';
@@ -263,6 +263,53 @@
       const b = { ...galleryBusy }; delete b[g.id]; galleryBusy = b;
     }
   }
+
+  // --- Press and hold a gallery entry: it plays on the connected devices while held, then
+  // they go back to what they were doing (the app's current pattern, or cycling).
+  const PREVIEW_HOLD_MS = 350;
+  const PREVIEW_MOVE_PX = 10; // a drag (scrolling) cancels the hold
+  let previewTimer: ReturnType<typeof setTimeout> | null = null;
+  let previewStart: { x: number; y: number } | null = null;
+  let previewingId: string | null = null;
+  let previewChain: Promise<unknown> = Promise.resolve(); // pushes go out in order
+
+  function onGalleryPointerDown(g: GalleryPattern, e: PointerEvent) {
+    if ((e.target as HTMLElement).closest('button')) return; // Import / Unpublish taps stay taps
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    cancelPreviewTimer();
+    previewStart = { x: e.clientX, y: e.clientY };
+    previewTimer = setTimeout(() => {
+      previewTimer = null;
+      if (getConnectedDevicesList(get(connectedDevices)).length === 0) return;
+      previewingId = g.id;
+      previewChain = previewChain.then(() => previewPatternOnDevices(g.blob)).catch((err) => console.error('Preview failed:', err));
+    }, PREVIEW_HOLD_MS);
+  }
+  function onGalleryPointerMove(e: PointerEvent) {
+    if (!previewTimer || !previewStart) return;
+    if (Math.hypot(e.clientX - previewStart.x, e.clientY - previewStart.y) > PREVIEW_MOVE_PX) cancelPreviewTimer();
+  }
+  function cancelPreviewTimer() {
+    if (previewTimer) { clearTimeout(previewTimer); previewTimer = null; }
+  }
+  function endGalleryPreview() {
+    cancelPreviewTimer();
+    previewStart = null;
+    if (!previewingId) return;
+    previewingId = null;
+    previewChain = previewChain.then(restoreAfterPreview).catch((err) => console.error('Restoring after preview failed:', err));
+  }
+  async function restoreAfterPreview() {
+    if (get(cycleEnabled)) {
+      // Re-sending the cycle state makes each device show its current slot again.
+      const { secs, fade } = normalizedCycleSettings();
+      const ids = getConnectedDevicesList(get(connectedDevices)).map((d) => d.deviceId);
+      await Promise.allSettled(ids.map((id) => setCycleOnDevice(id, true, secs, fade)));
+    } else {
+      await syncPatternToAllDevices();
+    }
+  }
+  onDestroy(endGalleryPreview);
 
   // Remove a pattern from ONE device's library (not from My Patterns). Optimistic: the row
   // disappears immediately. We do NOT re-dump on success — the BLE dump is lossy (drops
@@ -662,6 +709,7 @@
         bind:value={gallerySearch}
         oninput={onGallerySearch}
       />
+      <p class="gallery-hint">Press and hold on a pattern to preview it on connected devices.</p>
       {#if galleryError}
         <p class="section-empty">Couldn't load the gallery ({galleryError}). <button class="link-btn" onclick={() => loadGallery()}>Retry</button></p>
       {:else if galleryLoading && onlinePatterns.length === 0}
@@ -671,7 +719,18 @@
       {/if}
       {#each onlinePatterns as g (g.id)}
         {@const st = galleryState(g)}
-        <div class="simple-row" class:dim={galleryLoading}>
+        <div
+          class="simple-row gallery-row"
+          class:dim={galleryLoading}
+          class:previewing={previewingId === g.id}
+          role="listitem"
+          onpointerdown={(e) => onGalleryPointerDown(g, e)}
+          onpointermove={onGalleryPointerMove}
+          onpointerup={endGalleryPreview}
+          onpointercancel={endGalleryPreview}
+          onpointerleave={endGalleryPreview}
+          oncontextmenu={(e) => e.preventDefault()}
+        >
           <PatternPreview pattern={g.blob} size={44} />
           <span class="simple-name">{withAudioMark(g.name, patternUsesAudio(g.blob), patternUsesMotion(g.blob))}<span class="by">{st === 'mine' ? ' · yours' : g.handle ? ` · by ${g.handle}` : ''}</span></span>
           <span class="upvotes" title="Upvotes (importing a pattern upvotes it)">▲ {g.upvote_count}</span>
@@ -753,6 +812,10 @@
     color: #fff; font-size: 0.9rem;
   }
   .gallery-search::placeholder { color: rgba(255, 255, 255, 0.55); }
+  .gallery-hint { color: rgba(255, 255, 255, 0.7); font-size: 0.8rem; margin: -0.4rem 0 0.75rem; }
+  /* Press and hold previews: no text selection or iOS callout getting in the way of the hold. */
+  .gallery-row { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; transition: box-shadow 0.15s ease; }
+  .gallery-row.previewing { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85); background: rgba(255, 255, 255, 0.15); }
   .section-empty.small { font-size: 0.8rem; margin-top: 0.5rem; }
   .link-btn { background: none; border: none; color: #fff; text-decoration: underline; cursor: pointer; padding: 0; font: inherit; }
   .import-btn:disabled, .mini-btn:disabled { opacity: 0.5; cursor: default; }
