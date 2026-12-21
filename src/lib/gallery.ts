@@ -41,6 +41,9 @@ export async function publishPattern(p: SerializedPattern): Promise<{ ok: boolea
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
+/** Is the online gallery configured in this build? */
+export const isGalleryAvailable = (): boolean => supabase !== null;
+
 export type GallerySort = 'top' | 'new';
 
 /**
@@ -122,8 +125,15 @@ export async function upvoteSharedIfPublished(p: SerializedPattern): Promise<voi
   }
 }
 
-/** Copy a gallery pattern into the local library (attributed to its author) + upvote it. */
-export async function importGalleryPattern(g: GalleryPattern): Promise<{ name: string; collided: boolean }> {
+/**
+ * Copy a gallery pattern into the local library (attributed to its author) + upvote it. Pass
+ * `upvote: false` for copies the user didn't pick one by one (the example-pattern buttons), so a
+ * bulk add doesn't count as adopting each.
+ */
+export async function importGalleryPattern(
+  g: GalleryPattern,
+  opts: { upvote?: boolean } = {},
+): Promise<{ name: string; collided: boolean }> {
   const incoming: SerializedPattern = {
     nodes: g.blob?.nodes ?? [],
     meta: {
@@ -139,7 +149,7 @@ export async function importGalleryPattern(g: GalleryPattern): Promise<{ name: s
   const res = updated ? { name: updated.name, collided: false } : await importLibraryPattern(incoming);
   // Adopting a pattern is an upvote (idempotent per user).
   const uid = get(authUser)?.id;
-  if (supabase && uid) {
+  if (supabase && uid && opts.upvote !== false) {
     await supabase.from('upvotes').upsert({ user_id: uid, pattern_id: g.id }).then(
       () => {},
       (e: any) => console.warn('[gallery] upvote failed:', e?.message),
