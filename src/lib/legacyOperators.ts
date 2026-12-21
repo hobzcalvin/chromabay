@@ -105,45 +105,7 @@ function migrateClock(n: SerializedNode): SerializedNode {
   return out;
 }
 
-/**
- * Parameters renamed within an operator that kept its type: a stored value under the old name
- * moves to the new one (in p, x and m), unless the node already has the new name.
- */
-export const RENAMED_PARAMS: Record<string, Record<string, string>> = {
-  // Rainbow's "frequency" only set the radial ring count; as "density" it also sets how many
-  // hue cycles the linear style spans. 1 renders both styles exactly as before.
-  rainbow: { frequency: 'density' },
-};
-
-function hasRenamedParams(n: SerializedNode): boolean {
-  const r = n && RENAMED_PARAMS[n.t];
-  if (!r) return false;
-  return Object.keys(r).some((k) => (['p', 'x', 'm'] as const).some((f) => n[f] && k in (n[f] as object)));
-}
-
-function renameParams(n: SerializedNode): SerializedNode {
-  if (!hasRenamedParams(n)) return n;
-  const r = RENAMED_PARAMS[n.t];
-  const out: SerializedNode = { ...n };
-  for (const f of ['p', 'x', 'm'] as const) {
-    const rec = n[f] as Record<string, any> | undefined;
-    if (!rec) continue;
-    const moved: Record<string, any> = {};
-    for (const [k, v] of Object.entries(rec)) {
-      const to = r[k];
-      if (to && to in rec) continue; // the new name already holds a value: keep it
-      moved[to ?? k] = v;
-    }
-    out[f] = moved as any;
-  }
-  return out;
-}
-
 export function migrateLegacyNode(n: SerializedNode): SerializedNode {
-  return renameParams(migrateLegacyType(n));
-}
-
-function migrateLegacyType(n: SerializedNode): SerializedNode {
   if (isOldClock(n)) return migrateClock(n);
   const lo = n && LEGACY_OPERATORS[n.t];
   if (!lo) return n;
@@ -160,6 +122,6 @@ function migrateLegacyType(n: SerializedNode): SerializedNode {
 
 /** The pattern with every retired node type replaced (the same object when there are none). */
 export function migrateLegacyPattern<P extends SerializedPattern>(sp: P): P {
-  if (!sp?.nodes?.some((n) => n && (LEGACY_OPERATORS[n.t] || isOldClock(n) || hasRenamedParams(n)))) return sp;
+  if (!sp?.nodes?.some((n) => n && (LEGACY_OPERATORS[n.t] || isOldClock(n)))) return sp;
   return { ...sp, nodes: sp.nodes.map(migrateLegacyNode) };
 }
