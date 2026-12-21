@@ -31,6 +31,13 @@ move package.json to 1.3.x (the hot-update line) and clear the items below.
   from 2026-12-19 sent `grp` and `lead` that way when empty, and the App Store app crashed on
   launch whenever such a device was on the phone's WiFi. Firmware now leaves empty keys out.
 
+## After 1.3.0 (in the next build, not in 1.3.0)
+
+- Minimum iOS 14.0 → 15.0 (Podfile and the project's `IPHONEOS_DEPLOYMENT_TARGET`). From April
+  2027 Apple refuses uploads that target lower (ITMS-90068). iOS 14 phones stay on 1.3.0.
+- Built with Xcode 27 / the iOS 27 SDK (`ios-release.yml` runs on the `xcode-27` runner), which
+  Apple requires from April 2027 (ITMS-90725). 1.3.0 was built with the iOS 26.5 SDK.
+
 ## Once it's live
 
 - The Bonjour follow-up change that depends on the TXT fields above reaching users.

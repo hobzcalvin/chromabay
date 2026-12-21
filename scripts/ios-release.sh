@@ -75,6 +75,10 @@ xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Release
 xcodebuild -exportArchive -archivePath build/ChromaBay.xcarchive -exportPath build/ipa \
   -exportOptionsPlist ios/ExportOptions.plist "${AUTH[@]}"
 
+if [ -n "${SKIP_UPLOAD:-}" ]; then
+  echo "✅ Built and signed build/ipa/App.ipa ($BUILD); SKIP_UPLOAD set, so not uploaded."; exit 0
+fi
+
 xcrun altool --upload-app -f build/ipa/App.ipa -t ios \
   --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
 
