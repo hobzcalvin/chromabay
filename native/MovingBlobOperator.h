@@ -9,10 +9,12 @@
 // and add up where they overlap.
 //
 // Each blob is a Gaussian (brightness exp(-d^2 / 2 sigma^2)), so it has no edge: it fades out
-// smoothly. Size sets sigma. The display wraps toroidally (a blob sliding off one edge comes
-// back on the opposite one), and the Gaussian is summed over the neighbouring copies so a blob
-// stays round and seamless as it crosses an edge. A Gaussian is separable, so each frame costs
-// one exp per blob per row and per column, not per pixel.
+// smoothly. Size sets sigma. Blobs move in a space twice the display's size, centred on it:
+// a blob's center travels half a display past an edge, out of view, before it wraps around
+// to half a display past the opposite edge and drifts back in. The Gaussian is summed over
+// the copies one space to either side, so a large blob stays seamless across the wrap. A
+// Gaussian is separable, so each frame costs one exp per blob per row and per column, not
+// per pixel.
 //
 // Motion: each blob steers. Every few seconds it picks a new heading and a new pace (a
 // fraction of the top speed), and its velocity eases toward that over about a second, so it
@@ -52,7 +54,7 @@ public:
             rng_ = (uint32_t)((uintptr_t)this) ^ (timestampMs * 2654435761u) ^ 0x9e3779b9u;
             if (rng_ == 0) rng_ = 0xDEADBEEFu;
             for (int c = 0; c < 3; c++) {
-                xPos_[c] = randUnit() * fw;
+                xPos_[c] = randUnit() * fw; // start in view
                 yPos_[c] = randUnit() * fh;
                 pickHeading(c);
                 vx_[c] = tx_[c];
@@ -78,8 +80,8 @@ public:
             if (holdLeft_[c] <= 0.0f) pickHeading(c);
             vx_[c] += (tx_[c] - vx_[c]) * ease;
             vy_[c] += (ty_[c] - vy_[c]) * ease;
-            xPos_[c] = wrap(xPos_[c] + vx_[c] * topSpeed * dt, fw);
-            yPos_[c] = wrap(yPos_[c] + vy_[c] * topSpeed * dt, fh);
+            xPos_[c] = wrapAround(xPos_[c] + vx_[c] * topSpeed * dt, fw);
+            yPos_[c] = wrapAround(yPos_[c] + vy_[c] * topSpeed * dt, fh);
         }
 
         // --- Render: per-blob Gaussian profiles along x and along y, multiplied ---
@@ -130,11 +132,13 @@ private:
     static constexpr float SIGMA_PER_SIZE = 0.5f;
     // How long a blob takes to swing most of the way onto a new heading.
     static constexpr float STEER_SECONDS = 1.2f;
+    // The space blobs move in, as a multiple of the display along each axis (centred on it).
+    static constexpr float WORLD_SCALE = 2.0f;
 
     // exp(k * d^2) at each pixel of an axis of length n, summed over the blob at center and
-    // its copies one span to either side (the wrap).
+    // its copies one space (twice the axis) to either side (the wrap).
     static void profile(float* out, uint32_t n, float center, float k) {
-        const float span = (float)n;
+        const float span = WORLD_SCALE * (float)n;
         for (uint32_t i = 0; i < n; i++) {
             float d = (float)i - center;
             float a = d - span, b = d + span;
@@ -142,9 +146,13 @@ private:
         }
     }
 
-    static inline float wrap(float v, float span) {
-        v = fmodf(v, span);
-        return v < 0.0f ? v + span : v;
+    // A position on an axis of length n, wrapped into the space [-n/2, 3n/2).
+    static inline float wrapAround(float v, float n) {
+        const float margin = 0.5f * (WORLD_SCALE - 1.0f) * n;
+        const float span = WORLD_SCALE * n;
+        v = fmodf(v + margin, span);
+        if (v < 0.0f) v += span;
+        return v - margin;
     }
 
     // A new heading and pace for blob c, held for 2 to 5 seconds.

@@ -51,7 +51,7 @@ public:
             ParameterInfo("angle", "Angle (linear)", ParameterInfo::FLOAT, 0.0f, 0.0f, 360.0f),
             ParameterInfo("center_x", "Center X (radial)", ParameterInfo::FLOAT, 0.5f, 0.0f, 1.0f),
             ParameterInfo("center_y", "Center Y (radial)", ParameterInfo::FLOAT, 0.5f, 0.0f, 1.0f),
-            ParameterInfo("density", "Density", ParameterInfo::FLOAT, 1.0f, 0.0f, 10.0f)
+            ParameterInfo("frequency", "Density", ParameterInfo::FLOAT, 1.0f, 0.0f, 10.0f)
         };
     }
 

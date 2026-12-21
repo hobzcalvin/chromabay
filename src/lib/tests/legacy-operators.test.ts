@@ -38,14 +38,7 @@ test('a retired node becomes its replacement: type, renamed params, fixed values
     x: { scroll: 1 }, m: { scroll: { s: 0, lo: -100, hi: 100, pr: 4 } },
   });
   expect(migrateLegacyNode({ t: 'radial_rainbow', o: 0, p: { frequency: 3 } })).toEqual(
-    { t: 'rainbow', o: 0, p: { style: 1, density: 3 } });
-  // Rainbow's frequency is now density, in p, x and m; a node already using density keeps it.
-  expect(migrateLegacyNode({ t: 'rainbow', o: 0, p: { style: 1, frequency: 2 }, x: { frequency: 0 }, m: { frequency: { s: 0, lo: 1, hi: 4, pr: 2 } } }))
-    .toEqual({ t: 'rainbow', o: 0, p: { style: 1, density: 2 }, x: { density: 0 }, m: { density: { s: 0, lo: 1, hi: 4, pr: 2 } } });
-  expect(migrateLegacyNode({ t: 'rainbow', o: 0, p: { frequency: 2, density: 5 } }))
-    .toEqual({ t: 'rainbow', o: 0, p: { density: 5 } });
-  expect(migrateLegacyPattern({ nodes: [{ t: 'rainbow', o: 0, p: { frequency: 2 } }], meta: { output: 0 } }).nodes[0])
-    .toEqual({ t: 'rainbow', o: 0, p: { density: 2 } });
+    { t: 'rainbow', o: 0, p: { style: 1, frequency: 3 } });
   // Current types pass through untouched, and so does a pattern with none retired.
   const n = { t: 'plasma', o: 0, p: { speed: 2 } };
   expect(migrateLegacyNode(n)).toBe(n);
