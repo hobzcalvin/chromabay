@@ -8,12 +8,20 @@
     type MotionStatus, type MotionSettingsPatch,
   } from '$lib/ble';
   import { gpioChoices } from '$lib/gpio';
-  import { MOTION_EXAMPLES, addExamples } from '$lib/examplePatterns';
+  import { addGalleryMotionExamples } from '$lib/examplePatterns';
 
+  // Copies motion patterns from the online gallery into the library (never makes new ones).
   let examplesMsg = $state('');
+  let addingExamples = $state(false);
   async function addMotionExamples() {
-    const added = await addExamples(MOTION_EXAMPLES).catch(() => null);
-    examplesMsg = added == null ? 'Couldn’t add them.' : added.length ? `Added: ${added.join(', ')}.` : 'They’re already in your patterns.';
+    addingExamples = true;
+    examplesMsg = 'Looking in the gallery…';
+    const r = await addGalleryMotionExamples();
+    addingExamples = false;
+    examplesMsg = !r.ok ? r.error
+      : r.added.length ? `Added from the gallery: ${r.added.join(', ')}.`
+      : r.found ? 'You already have the gallery’s motion patterns.'
+      : 'The gallery has no motion patterns yet.';
   }
 
   let { deviceId, chip }: { deviceId: string; chip?: string } = $props();
@@ -228,8 +236,8 @@
     {/if}
 
     <div class="field">
-      <button type="button" class="btn small" onclick={addMotionExamples}>Add motion example patterns</button>
-      <p class="help">{examplesMsg || 'Sand, water, a level horizon, a rolling marble and more, added to your patterns (📳 marks patterns that react to motion).'}</p>
+      <button type="button" class="btn small" disabled={addingExamples} onclick={addMotionExamples}>Add motion example patterns</button>
+      <p class="help" aria-live="polite">{examplesMsg || 'Copies the gallery’s top patterns that react to motion into your patterns (📳 marks them).'}</p>
     </div>
 
     <p class="note" class:err={noteErr} aria-live="polite">{note}&nbsp;</p>
