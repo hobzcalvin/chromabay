@@ -1,7 +1,7 @@
 {
-  "version": "1.2.470",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.470.zip",
-  "buildDate": "2026-12-21T07:14:57Z",
-  "commitHash": "91ded16923d2b6e54010e7a21820d48aa233c933",
-  "commitMessage": "Moving Blobs: a blob drifts half a display out of view before it wraps"
+  "version": "1.2.471",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.471.zip",
+  "buildDate": "2026-12-21T07:18:22Z",
+  "commitHash": "618c523fd7f420f89f6462cc7f93170b15a65736",
+  "commitMessage": "Merge branch 'main' of https://github.com/hobzcalvin/chromabay"
 }
