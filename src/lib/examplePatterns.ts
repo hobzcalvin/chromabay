@@ -1,45 +1,41 @@
 /**
- * Example patterns for the sensor features, offered from the device's Motion settings ("Add
- * motion example patterns"). They come from the online gallery: the button copies the gallery's
- * most upvoted patterns that react to motion into the library, the same as importing each one
- * from the gallery (attributed to its author, refreshed in place by a later import). Nothing is
- * made up here: if the gallery can't be reached, nothing is added.
+ * "Add motion example patterns" (the device's Motion settings). The examples are particular
+ * gallery patterns: the ones whose content matches MOTION_EXAMPLES (motionExamples.ts), published
+ * by scripts/publish-motion-examples.mjs. Each is added exactly like importing it from the
+ * gallery (attributed to its author, refreshed in place by a later import), except that a bulk
+ * add isn't counted as upvotes. Nothing is made up here: an example that isn't in the gallery,
+ * or a gallery that can't be reached, adds nothing.
  */
-import { browseGallery, importGalleryPattern, isGalleryAvailable, type GalleryPattern } from './gallery';
-import { patternUsesMotion } from './patternAudio';
+import { galleryPatternsByHash, importGalleryPattern, isGalleryAvailable, type GalleryPattern } from './gallery';
+import { MOTION_EXAMPLES } from './motionExamples';
+import { contentHash } from './patternHash';
 import { getStoredPatterns } from './stores/patternsStore';
-
-/** How many motion patterns one press adds at most. */
-const MAX_EXAMPLES = 12;
-/** How far down the gallery to look for them. */
-const MAX_SCAN = 1000;
-const PAGE = 200;
 
 export type AddExamplesResult =
   | { ok: true; added: string[]; found: number }
   | { ok: false; error: string };
 
 /**
- * Copy the gallery's top motion patterns into the library, skipping any already there (an
- * earlier import of the same gallery pattern, by content or by author + name). `found` is how
- * many motion patterns the gallery offered, so the caller can tell "none in the gallery" from
- * "you already have them all".
+ * Copy the motion examples from the gallery into the library, in MOTION_EXAMPLES order, skipping
+ * any already there (an earlier import, by content or by author + name). `found` is how many of
+ * the examples the gallery has, so the caller can tell "not published" from "you have them all".
  */
 export async function addGalleryMotionExamples(): Promise<AddExamplesResult> {
   if (!isGalleryAvailable()) return { ok: false, error: 'The pattern gallery isn’t available in this app.' };
   try {
-    const picks: GalleryPattern[] = [];
-    for (let offset = 0; offset < MAX_SCAN && picks.length < MAX_EXAMPLES; offset += PAGE) {
-      const { rows, more } = await browseGallery({ sort: 'top', limit: PAGE, offset });
-      for (const g of rows) if (patternUsesMotion(g.blob) && picks.length < MAX_EXAMPLES) picks.push(g);
-      if (!more) break;
-    }
+    const hashes = await Promise.all(MOTION_EXAMPLES.map((p) => contentHash(p)));
+    const rows = await galleryPatternsByHash(hashes);
+    // One gallery entry per example: the first (most upvoted) with its content.
+    const byHash = new Map<string, GalleryPattern>();
+    for (const g of rows) if (g.content_hash && !byHash.has(g.content_hash)) byHash.set(g.content_hash, g);
+    const picks = hashes.flatMap((h) => byHash.get(h) ?? []);
+
     const have = await getStoredPatterns();
-    const hashes = new Set(have.flatMap((p) => (p.meta?.sourceHash ? [p.meta.sourceHash] : [])));
+    const haveHashes = new Set(have.flatMap((p) => (p.meta?.sourceHash ? [p.meta.sourceHash] : [])));
     const owned = new Set(have.map((p) => `${p.meta?.author ?? ''}\u0000${p.meta?.name ?? ''}`));
     const added: string[] = [];
     for (const g of picks) {
-      if (g.content_hash && hashes.has(g.content_hash)) continue;
+      if (haveHashes.has(g.content_hash!)) continue;
       if (owned.has(`${g.author ?? ''}\u0000${g.name}`)) continue;
       const { name } = await importGalleryPattern(g, { upvote: false });
       added.push(name);

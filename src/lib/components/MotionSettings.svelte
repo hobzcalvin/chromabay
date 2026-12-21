@@ -10,7 +10,7 @@
   import { gpioChoices } from '$lib/gpio';
   import { addGalleryMotionExamples } from '$lib/examplePatterns';
 
-  // Copies motion patterns from the online gallery into the library (never makes new ones).
+  // Copies the motion example patterns from the online gallery into the library (never makes new ones).
   let examplesMsg = $state('');
   let addingExamples = $state(false);
   async function addMotionExamples() {
@@ -20,8 +20,8 @@
     addingExamples = false;
     examplesMsg = !r.ok ? r.error
       : r.added.length ? `Added from the gallery: ${r.added.join(', ')}.`
-      : r.found ? 'You already have the gallery’s motion patterns.'
-      : 'The gallery has no motion patterns yet.';
+      : r.found ? 'They’re already in your patterns.'
+      : 'The examples aren’t in the gallery yet.';
   }
 
   let { deviceId, chip }: { deviceId: string; chip?: string } = $props();
@@ -237,7 +237,7 @@
 
     <div class="field">
       <button type="button" class="btn small" disabled={addingExamples} onclick={addMotionExamples}>Add motion example patterns</button>
-      <p class="help" aria-live="polite">{examplesMsg || 'Copies the gallery’s top patterns that react to motion into your patterns (📳 marks them).'}</p>
+      <p class="help" aria-live="polite">{examplesMsg || 'Sand, water, a level horizon, a rolling marble and more, copied from the gallery into your patterns (📳 marks patterns that react to motion).'}</p>
     </div>
 
     <p class="note" class:err={noteErr} aria-live="polite">{note}&nbsp;</p>

@@ -9,12 +9,8 @@ import { authUser } from './stores/authStore';
 import { importLibraryPattern, updateImportedPattern } from './stores/patternsStore';
 import type { SerializedPattern } from './patternSerializer';
 
-/** Hash the pattern's *content* (nodes + output), independent of name/id/timestamps. */
-export async function contentHash(p: SerializedPattern): Promise<string> {
-  const norm = JSON.stringify({ nodes: p.nodes ?? [], output: p.meta?.output ?? 1 });
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(norm));
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
+export { contentHash } from './patternHash';
+import { contentHash } from './patternHash';
 
 export type GalleryPattern = {
   id: string;
@@ -82,6 +78,24 @@ export async function browseGallery(
       handle: r.profiles?.handle || r.profiles?.display_name || 'anon',
     }));
   return { rows, more: (data?.length ?? 0) > limit };
+}
+
+/**
+ * Gallery entries whose content hash is one of `hashes`, most upvoted (then oldest) first.
+ * Throws on a network/database error, like browseGallery.
+ */
+export async function galleryPatternsByHash(hashes: string[]): Promise<GalleryPattern[]> {
+  if (!supabase || hashes.length === 0) return [];
+  const { data, error } = await supabase
+    .from('patterns')
+    .select('id,author,name,blob,content_hash,upvote_count,created_at,profiles(handle,display_name)')
+    .in('content_hash', hashes)
+    .order('upvote_count', { ascending: false })
+    .order('created_at', { ascending: true });
+  if (error) throw new Error(error.message);
+  return (data || [])
+    .filter((r: any) => r?.blob && Array.isArray(r.blob.nodes))
+    .map((r: any) => ({ ...r, handle: r.profiles?.handle || r.profiles?.display_name || 'anon' }));
 }
 
 /** Names of the signed-in user's own gallery entries, however far down the gallery they sit. */
