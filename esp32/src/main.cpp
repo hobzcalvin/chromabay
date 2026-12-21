@@ -19,7 +19,7 @@
 #include <WiFi.h>       // WiFi transport (alternative to BLE, chosen per comm mode)
 #include <WiFiUdp.h>    // Art-Net / sACN realtime pixel streaming (UDP)
 #include <ESPmDNS.h>    // advertise the endpoint as _chromabay._tcp for app discovery
-#include <mdns.h>       // mdns_service_txt_item_remove: ESPmDNS can set a TXT item but not drop one
+#include <mdns.h>       // the service with its full TXT in one call, and dropping a TXT item (ESPmDNS can do neither)
 #include "play_together.h" // Play together: devices on the WiFi share one renderer
 #include "net_http.h"
 #include "net_find.h"   // Find: pixel receivers on the network (mDNS + ArtPoll), for the network-strip picker
@@ -4233,14 +4233,24 @@ static void setTxt(const char* key, const char* value) {
     else mdns_service_txt_item_remove("_chromabay", "_tcp", key); // not there yet: harmless error
 }
 
-static void groupTxt() {
-    const Group::State& g = Group::st();
-    const bool on = gSettings.ptEnable;
+struct GroupTxt {
     char lead[13] = "";
-    if (on && g.leaderId) Group::idText(g.leaderId, lead);
-    setTxt("grp", on ? gSettings.ptGroup.c_str() : "");
-    setTxt("role", on ? Group::roleName(g.role) : "off");
-    setTxt("lead", lead);
+    const char* grp;
+    const char* role;
+    GroupTxt() {
+        const Group::State& g = Group::st();
+        const bool on = gSettings.ptEnable;
+        if (on && g.leaderId) Group::idText(g.leaderId, lead);
+        grp = on ? gSettings.ptGroup.c_str() : "";
+        role = on ? Group::roleName(g.role) : "off";
+    }
+};
+
+static void groupTxt() {
+    GroupTxt t;
+    setTxt("grp", t.grp);
+    setTxt("role", t.role);
+    setTxt("lead", t.lead);
 }
 
 // WebSocket control transport (hand-rolled over WiFiServer — the browser can only speak
@@ -4482,14 +4492,24 @@ namespace WifiLink {
         while (host.length() && host[host.length()-1] == '-') host.remove(host.length()-1);
         if (host.length() == 0) host = "chromabay";
         if (MDNS.begin(host.c_str())) {
-            MDNS.addService("chromabay", "tcp", CHROMABAY_TCP_PORT);
-            setTxt("name", deviceName.c_str());
-            MDNS.addServiceTxt("chromabay", "tcp", "chip", chipModelName());
-            // For other devices' Find: how many LEDs this one drives (wired and network).
-            { uint32_t leds = 0; for (size_t i = 0; i < ledMgr.getNumStrips(); i++) { auto* st = ledMgr.getStrip(i); if (st) leds += st->getLength(); }
-              MDNS.addServiceTxt("chromabay", "tcp", "leds", String(leds).c_str()); }
-            MDNS.addServiceTxt("chromabay", "tcp", "id", deviceIdHex().c_str());
-            groupTxt(); // Play together: grp/role/lead, kept current as the group changes
+            // The service and its whole TXT record in one call, so the first announcement is
+            // complete. Adding the service bare (MDNS.addService) and its TXT items one by one
+            // announces an empty record first, and the App Store iOS app crashes on an empty
+            // record just as on a bare key (see setTxt). Empty values are left out here too.
+            // For other devices' Find, leds is how many LEDs this one drives (wired and network).
+            uint32_t leds = 0;
+            for (size_t i = 0; i < ledMgr.getNumStrips(); i++) { auto* st = ledMgr.getStrip(i); if (st) leds += st->getLength(); }
+            String ledsText(leds), idHex = deviceIdHex();
+            GroupTxt group; // Play together: grp/role/lead, kept current by groupTxt() as the group changes
+            const char* pairs[][2] = {
+                {"name", deviceName.c_str()}, {"chip", chipModelName()}, {"leds", ledsText.c_str()},
+                {"id", idHex.c_str()}, {"grp", group.grp}, {"role", group.role}, {"lead", group.lead},
+            };
+            mdns_txt_item_t txt[sizeof(pairs) / sizeof(pairs[0])];
+            size_t n = 0;
+            for (auto& p : pairs) if (p[1] && *p[1]) txt[n++] = mdns_txt_item_t{p[0], p[1]};
+            if (mdns_service_add(NULL, "_chromabay", "_tcp", CHROMABAY_TCP_PORT, txt, n) != ESP_OK)
+                Serial.println("[WiFi] mDNS: couldn't add the _chromabay._tcp service");
             Serial.printf("[WiFi] mDNS: %s.local  service _chromabay._tcp:%d\n", host.c_str(), CHROMABAY_TCP_PORT);
         }
     }
