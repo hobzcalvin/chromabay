@@ -9,7 +9,9 @@
 
 // Rainbow: a scrolling hue sweep, either Linear (straight bands across the display at an
 // angle) or Radial (concentric rings from a center point; was the separate Radial Rainbow
-// operator, see src/lib/legacyOperators.ts).
+// operator, see src/lib/legacyOperators.ts). Density is how many hue cycles fit across the
+// display (linear) or from the center to the farthest corner (radial); at 0 the whole display
+// is one color, cycling through the hues.
 class RainbowOperator : public BaseOperator {
 public:
     void render(
@@ -49,7 +51,7 @@ public:
             ParameterInfo("angle", "Angle (linear)", ParameterInfo::FLOAT, 0.0f, 0.0f, 360.0f),
             ParameterInfo("center_x", "Center X (radial)", ParameterInfo::FLOAT, 0.5f, 0.0f, 1.0f),
             ParameterInfo("center_y", "Center Y (radial)", ParameterInfo::FLOAT, 0.5f, 0.0f, 1.0f),
-            ParameterInfo("frequency", "Rings (radial)", ParameterInfo::FLOAT, 1.0f, 0.1f, 10.0f)
+            ParameterInfo("density", "Density", ParameterInfo::FLOAT, 1.0f, 0.0f, 10.0f)
         };
     }
 
@@ -57,6 +59,7 @@ private:
     void renderLinear(CRGB* outputBuffer, uint32_t width, uint32_t height, float saturation,
                       uint8_t hue_offset, const std::vector<ParameterValue>& parameters) {
         float angle = getFloat(parameters, 3, 0.0f);
+        float density = getFloat(parameters, 6, 1.0f);
         float angle_rad = angle * M_PI / 180.0f;
         float cos_angle = cos(angle_rad);
         float sin_angle = sin(angle_rad);
@@ -68,7 +71,8 @@ private:
                 float centered_x = (float)x / (float)width - 0.5f;
                 float centered_y = (float)y / (float)height - 0.5f;
                 float rotated_x = centered_x * cos_angle - centered_y * sin_angle;
-                uint8_t base_hue = (uint8_t)((rotated_x + 0.5f) * 255.0f);
+                float cycles = (rotated_x + 0.5f) * density;
+                uint8_t base_hue = (uint8_t)((cycles - floorf(cycles)) * 255.0f);
                 uint8_t final_hue = base_hue + hue_offset;
                 CHSV hsv_color(final_hue, (uint8_t)saturation, 255);
                 outputBuffer[index] = hsv_color;
@@ -80,7 +84,7 @@ private:
                       uint8_t hue_offset, const std::vector<ParameterValue>& parameters) {
         float center_x = getFloat(parameters, 4, 0.5f);
         float center_y = getFloat(parameters, 5, 0.5f);
-        float frequency = getFloat(parameters, 6, 1.0f);
+        float density = getFloat(parameters, 6, 1.0f);
 
         // Normalize distance by the farthest corner from the center.
         float corner_distances[4] = {
@@ -100,8 +104,8 @@ private:
                 float dx = (float)x / (float)width - center_x;
                 float dy = (float)y / (float)height - center_y;
                 float distance = sqrt(dx * dx + dy * dy);
-                // Repeating rings: the fractional part of distance x frequency sets the hue.
-                float scaled_distance = distance / max_distance * frequency;
+                // Repeating rings: the fractional part of distance x density sets the hue.
+                float scaled_distance = max_distance > 0.0f ? distance / max_distance * density : 0.0f;
                 float hue_float = (scaled_distance - floor(scaled_distance)) * 255.0f;
                 uint8_t final_hue = (uint8_t)hue_float + hue_offset;
                 CHSV hsv_color(final_hue, (uint8_t)saturation, 255);
