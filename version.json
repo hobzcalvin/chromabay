@@ -1,7 +1,7 @@
 {
-  "version": "1.2.468",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.468.zip",
-  "buildDate": "2026-12-21T06:47:30Z",
-  "commitHash": "5d5ef030125316f6be7c90402d6d1f714a9e006b",
-  "commitMessage": "Motion settings: example patterns come from the gallery"
+  "version": "1.2.469",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.469.zip",
+  "buildDate": "2026-12-21T06:51:25Z",
+  "commitHash": "8230ec9275801826c61b06a1f57b1b573aad2ba7",
+  "commitMessage": "Merge branch 'main' of https://github.com/hobzcalvin/chromabay"
 }
