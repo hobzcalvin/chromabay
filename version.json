@@ -1,7 +1,7 @@
 {
-  "version": "1.2.465",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.465.zip",
-  "buildDate": "2026-12-21T00:42:40Z",
-  "commitHash": "c4c8cbcdf1f96fbac16c85fd8382be8e37f44103",
-  "commitMessage": "Gallery: press and hold a pattern to preview it on connected devices"
+  "version": "1.2.466",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.466.zip",
+  "buildDate": "2026-12-21T06:31:29Z",
+  "commitHash": "9f3f408b61f2d7dc0508ef10f0ed8745af704266",
+  "commitMessage": "Firmware: announce the WiFi service with its whole TXT record at once"
 }
