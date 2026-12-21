@@ -1,7 +1,7 @@
 {
-  "version": "1.2.460",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.460.zip",
-  "buildDate": "2026-12-20T23:42:44Z",
-  "commitHash": "689d7d285d4c1d04bae36b1469336635c97e2dad",
-  "commitMessage": "iOS release workflow: build, sign, upload and submit from a GitHub macOS runner"
+  "version": "1.2.461",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.461.zip",
+  "buildDate": "2026-12-21T00:14:32Z",
+  "commitHash": "12709c5af847469b7ac91f21e0cf2bcc111d437d",
+  "commitMessage": "ios-release.yml: keep waiting while the build processes"
 }
