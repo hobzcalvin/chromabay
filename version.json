@@ -1,7 +1,7 @@
 {
-  "version": "1.2.467",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.467.zip",
-  "buildDate": "2026-12-21T06:41:35Z",
-  "commitHash": "eed6aab3e04f7ba62189a3953158d6ab1e57b835",
-  "commitMessage": "Moving Blobs: soft Gaussian blobs that drift and curve, slower by default"
+  "version": "1.2.468",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.468.zip",
+  "buildDate": "2026-12-21T06:47:30Z",
+  "commitHash": "5d5ef030125316f6be7c90402d6d1f714a9e006b",
+  "commitMessage": "Motion settings: example patterns come from the gallery"
 }
