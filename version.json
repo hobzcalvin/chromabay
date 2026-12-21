@@ -1,7 +1,7 @@
 {
-  "version": "1.2.464",
-  "downloadUrl": "https://chromabay.app/live-update-1.2.464.zip",
-  "buildDate": "2026-12-21T00:33:31Z",
-  "commitHash": "b6d04b65a80ab9c3969eed7c42f047aca9fec432",
-  "commitMessage": "Podfile: raise the plugins' pods to iOS 15, which Xcode 27 requires"
+  "version": "1.2.465",
+  "downloadUrl": "https://chromabay.app/live-update-1.2.465.zip",
+  "buildDate": "2026-12-21T00:42:40Z",
+  "commitHash": "c4c8cbcdf1f96fbac16c85fd8382be8e37f44103",
+  "commitMessage": "Gallery: press and hold a pattern to preview it on connected devices"
 }
