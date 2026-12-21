@@ -13,7 +13,8 @@
   import { connectedDevices, getConnectedDevicesList } from '$lib/stores/deviceStore';
   import { authUser } from '$lib/stores/authStore';
   import { cycleEnabled, cycleSeconds, cycleCrossfadeSeconds, applyCycle, exitCycle, normalizedCycleSettings } from '$lib/stores/cycleStore';
-  import { browseGallery, importGalleryPattern, myPublishedNames, publishPattern, unpublishPattern, type GalleryPattern, type GallerySort } from '$lib/gallery';
+  import { browseGallery, importGalleryPattern, myPublishedNames, publishPattern, unpublishPattern, reportPattern, isModerator, moderatePattern, hasAcceptedPublishTerms, acceptPublishTerms, type GalleryPattern, type GallerySort } from '$lib/gallery';
+  import PublishTermsDialog from '$lib/components/PublishTermsDialog.svelte';
   import { isSupabaseConfigured } from '$lib/supabase';
   import { get } from 'svelte/store';
   // Auto-subscriptions ($store) are released when the page unmounts; the manual
@@ -90,18 +91,37 @@
     if (!name || publishing[name]) return;
     if (!get(authUser)) { alert('Sign in on the Account tab to share patterns online.'); return; }
     const already = publishedNames.has(name);
-    const ok = confirm(already
-      ? `Update the shared version of “${name}”?`
-      : `Share “${name}” to the public gallery?`);
+    // Someone who hasn't accepted the publishing terms sees them instead of the plain confirm:
+    // agreeing to them is the go-ahead.
+    const ok = (await hasAcceptedPublishTerms())
+      ? confirm(already ? `Update the shared version of “${name}”?` : `Share “${name}” to the public gallery?`)
+      : await askPublishTerms();
     if (!ok) return;
     publishing = { ...publishing, [name]: true };
     try {
-      const res = await publishPattern(pattern);
+      let res = await publishPattern(pattern);
+      // The terms changed since we checked (or the check failed): ask, then try once more.
+      if (res.needsTerms && (await askPublishTerms())) res = await publishPattern(pattern);
       if (res.ok) await loadGallery(); // refresh so it shows ✅ shared
-      else alert('Share failed: ' + (res.error ?? 'unknown error'));
+      else if (!res.needsTerms) alert('Share failed: ' + (res.error ?? 'unknown error'));
     } finally {
       const p = { ...publishing }; delete p[name]; publishing = p;
     }
+  }
+
+  // Publishing terms dialog: askPublishTerms() shows it and resolves true once they're accepted.
+  let termsResolve: ((agreed: boolean) => void) | null = null;
+  function askPublishTerms(): Promise<boolean> {
+    return new Promise((resolve) => { termsResolve = resolve; });
+  }
+  function closeTerms(agreed: boolean) {
+    termsResolve?.(agreed);
+    termsResolve = null;
+  }
+  async function agreeToTerms() {
+    const res = await acceptPublishTerms();
+    if (res.ok) closeTerms(true);
+    else alert("Couldn't save that: " + (res.error ?? 'unknown error'));
   }
 
   // 📋 Copy an IMPORTED/foreign pattern to make it your own (fork: fresh id, no author), so
@@ -221,6 +241,46 @@
     gallerySort = s;
     loadGallery();
   }
+  // Moderators get a Review list of reported (hidden) patterns, with Approve / Remove.
+  let moderator = false;
+  let moderatorFor: string | null | undefined = undefined;
+  $: if (myUid !== moderatorFor) {
+    moderatorFor = myUid;
+    moderator = false;
+    if (myUid) isModerator().then((m) => { if (moderatorFor === myUid) moderator = m; });
+  }
+  $: if (!moderator && gallerySort === 'review') setGallerySort('top');
+
+  // ⚑ Report: the pattern is hidden from everyone else until a moderator reviews it.
+  async function handleReport(g: GalleryPattern) {
+    if (!get(authUser)) { alert('Sign in on the Account tab to report a pattern.'); return; }
+    const reason = prompt(`Report “${g.name}”${g.handle ? ` by ${g.handle}` : ''}?\n\nIt will be hidden until a moderator reviews it. What's wrong with it? (optional)`, '');
+    if (reason === null) return;
+    galleryBusy = { ...galleryBusy, [g.id]: true };
+    try {
+      const res = await reportPattern(g.id, reason);
+      if (!res.ok) { alert(`Couldn't report it: ${res.error}`); return; }
+      if (res.hidden) onlinePatterns = onlinePatterns.filter((x) => x.id !== g.id);
+      alert(res.hidden
+        ? 'Thanks. The pattern is hidden until a moderator reviews it.'
+        : 'Thanks. A moderator has already reviewed this pattern; your report was recorded.');
+    } finally {
+      const b = { ...galleryBusy }; delete b[g.id]; galleryBusy = b;
+    }
+  }
+
+  async function handleModerate(g: GalleryPattern, action: 'approve' | 'remove') {
+    if (action === 'remove' && !confirm(`Remove “${g.name}” from the gallery for good?`)) return;
+    galleryBusy = { ...galleryBusy, [g.id]: true };
+    try {
+      const res = await moderatePattern(g.id, action);
+      if (!res.ok) alert(`Couldn't ${action} it: ${res.error}`);
+      await loadGallery();
+    } finally {
+      const b = { ...galleryBusy }; delete b[g.id]; galleryBusy = b;
+    }
+  }
+
   async function handleUnpublish(g: GalleryPattern) {
     if (!confirm(`Remove “${g.name}” from the public gallery? Your local copy stays.`)) return;
     galleryBusy = { ...galleryBusy, [g.id]: true };
@@ -700,6 +760,9 @@
         <div class="gallery-sort" role="group" aria-label="Sort gallery">
           <button class:active={gallerySort === 'top'} onclick={() => setGallerySort('top')}>Top</button>
           <button class:active={gallerySort === 'new'} onclick={() => setGallerySort('new')}>New</button>
+          {#if moderator}
+            <button class:active={gallerySort === 'review'} onclick={() => setGallerySort('review')}>Review</button>
+          {/if}
         </div>
       </div>
       <input
@@ -715,7 +778,7 @@
       {:else if galleryLoading && onlinePatterns.length === 0}
         <p class="section-empty">Loading…</p>
       {:else if onlinePatterns.length === 0}
-        <p class="section-empty">{gallerySearch.trim() ? 'No patterns match that search.' : 'Nothing published yet. Share one of yours with 🔗 above.'}</p>
+        <p class="section-empty">{gallerySearch.trim() ? 'No patterns match that search.' : gallerySort === 'review' ? 'No reported patterns to review.' : 'Nothing published yet. Share one of yours with 🔗 above.'}</p>
       {/if}
       {#each onlinePatterns as g (g.id)}
         {@const st = galleryState(g)}
@@ -732,14 +795,26 @@
           oncontextmenu={(e) => e.preventDefault()}
         >
           <PatternPreview pattern={g.blob} size={44} />
-          <span class="simple-name">{withAudioMark(g.name, patternUsesAudio(g.blob), patternUsesMotion(g.blob))}<span class="by">{st === 'mine' ? ' · yours' : g.handle ? ` · by ${g.handle}` : ''}</span></span>
+          <span class="simple-name">{withAudioMark(g.name, patternUsesAudio(g.blob), patternUsesMotion(g.blob))}<span class="by">{st === 'mine' ? ' · yours' : g.handle ? ` · by ${g.handle}` : ''}</span>
+            {#if gallerySort === 'review'}
+              <span class="review-note">{g.reports ?? 0} report{g.reports === 1 ? '' : 's'}{g.reasons?.length ? `: ${g.reasons.join(' · ')}` : ''}</span>
+            {:else if g.hidden}
+              <span class="review-note" title="Someone reported this pattern. Only you can see it until a moderator reviews it.">Reported · hidden until reviewed</span>
+            {/if}
+          </span>
           <span class="upvotes" title="Upvotes (importing a pattern upvotes it)">▲ {g.upvote_count}</span>
-          {#if st === 'mine'}
+          {#if gallerySort === 'review'}
+            <button class="import-btn" disabled={galleryBusy[g.id]} onclick={() => handleModerate(g, 'approve')} title="Show it in the gallery again">Approve</button>
+            <button class="mini-btn" disabled={galleryBusy[g.id]} onclick={() => handleModerate(g, 'remove')} title="Delete it from the gallery" aria-label="Remove">🗑</button>
+          {:else if st === 'mine'}
             <button class="mini-btn" disabled={galleryBusy[g.id]} onclick={() => handleUnpublish(g)} title="Remove from the gallery" aria-label="Unpublish">🗑</button>
           {:else if st === 'have'}
             <span class="have-tag" title="This exact version is in My Patterns">✓ Have it</span>
           {:else}
             <button class="import-btn" disabled={galleryBusy[g.id]} onclick={() => handleImportGallery(g)}>{galleryBusy[g.id] ? '…' : st === 'update' ? 'Update' : 'Import'}</button>
+          {/if}
+          {#if st !== 'mine' && gallerySort !== 'review'}
+            <button class="report-btn" disabled={galleryBusy[g.id]} onclick={() => handleReport(g)} title="Report this pattern" aria-label="Report">⚑</button>
           {/if}
         </div>
       {/each}
@@ -750,6 +825,9 @@
         <p class="section-empty small">Sign in under Settings to publish your own patterns.</p>
       {/if}
     </section>
+  {/if}
+  {#if termsResolve}
+    <PublishTermsDialog onAgree={agreeToTerms} onCancel={() => closeTerms(false)} />
   {/if}
 </main>
 
@@ -797,6 +875,13 @@
   }
   .upvotes { color: #cbd5e1; font-size: 0.8rem; white-space: nowrap; }
   .simple-name .by { color: rgba(255, 255, 255, 0.65); }
+  .review-note { display: block; color: #fcd34d; font-size: 0.75rem; overflow: hidden; text-overflow: ellipsis; }
+  .report-btn {
+    background: none; border: none; color: rgba(255, 255, 255, 0.55); cursor: pointer;
+    font-size: 1rem; padding: 0.3rem 0.2rem; min-width: 28px;
+  }
+  .report-btn:hover { color: #fca5a5; }
+  .report-btn:disabled { opacity: 0.5; cursor: default; }
   .simple-row.dim { opacity: 0.6; }
   .have-tag { color: #bbf7d0; font-size: 0.8rem; font-weight: 600; white-space: nowrap; padding: 0 0.3rem; }
   .gallery-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
