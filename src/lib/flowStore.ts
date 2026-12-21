@@ -1173,6 +1173,27 @@ nodeParameters.subscribe(() => debounceCheckDirty());
 // Keep track of next available ID
 export const nextNodeId = writable(3);
 
+/**
+ * One more than the highest plain-number node id ("1", "2", ...), the ids the editor gives new
+ * nodes. A loaded pattern's nodes have ids like "deserialized_rainbow_1766300048000_0_123": those
+ * don't count (their digits run together made a number past 2^53, where +1 rounds back to the
+ * same number, so two nodes added in a row got the same id and the second took over the first).
+ */
+export function nextFreeNodeNumber(nodes: Node[]): number {
+  let max = 0;
+  for (const n of nodes) if (/^\d{1,9}$/.test(n.id)) max = Math.max(max, Number(n.id));
+  return max + 1;
+}
+
+/** A plain-number id no node has yet, for a new node; advances nextNodeId past it. */
+export function allocateNodeId(): string {
+  const used = new Set(get(flowNodes).map((n) => n.id));
+  let id = Math.max(get(nextNodeId), nextFreeNodeNumber(get(flowNodes)));
+  while (used.has(String(id))) id++;
+  nextNodeId.set(id + 1);
+  return String(id);
+}
+
 // Dirty state tracking
 export const isDirty = writable<boolean>(false);
 let originalPatternState: string | null = null;
@@ -1448,10 +1469,7 @@ export async function loadSerializedPattern(serializedPattern: SerializedPattern
     flowNodes.set(nodes);
     flowEdges.set(edges);
     
-    // Set next node ID to be higher than any existing node ID
-    const numericIds = nodes.map(n => parseInt(n.id.replace(/\D+/g, ''), 10)).filter(v => !isNaN(v));
-    const maxId = numericIds.length ? Math.max(...numericIds) : 0;
-    nextNodeId.set(maxId + 1);
+    nextNodeId.set(nextFreeNodeNumber(nodes));
     
     // Mark pattern as clean after loading
     markPatternClean();
@@ -1484,10 +1502,7 @@ export async function loadSerializedPattern(serializedPattern: SerializedPattern
       flowNodes.set(nodes);
       flowEdges.set(edges);
       
-      // Set next node ID to be higher than any existing node ID
-      const numericIds = nodes.map(n => parseInt(n.id.replace(/\D+/g, ''), 10)).filter(v => !isNaN(v));
-      const maxId = numericIds.length ? Math.max(...numericIds) : 0;
-      nextNodeId.set(maxId + 1);
+      nextNodeId.set(nextFreeNodeNumber(nodes));
       
       // Mark pattern as clean after loading
       markPatternClean();

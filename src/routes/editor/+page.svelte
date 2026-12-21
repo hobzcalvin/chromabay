@@ -6,7 +6,7 @@
   onDestroy(() => { void flushCodeSource(); });
   import { SvelteFlow, Controls, Background, BaseEdge, MarkerType, Position, type Node, type Edge, type Connection, useSvelteFlow, useViewport, getOutgoers } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/style.css';
-  import { flowNodes, flowEdges, nextNodeId, LANES, NODE_TYPES, createNodeFromType, getNodeDefinition, isValidConnectionWithBuffers, findFreeLaneY, applyScriptInteractive, initializeDefaultPattern, loadSerializedPattern, isDirty, forceSyncCurrentPattern, nodeParameters } from '$lib/flowStore';
+  import { flowNodes, flowEdges, allocateNodeId, LANES, NODE_TYPES, createNodeFromType, getNodeDefinition, isValidConnectionWithBuffers, findFreeLaneY, applyScriptInteractive, initializeDefaultPattern, loadSerializedPattern, isDirty, forceSyncCurrentPattern, nodeParameters } from '$lib/flowStore';
   import { liveNodeTypes } from '$lib/patternAudio';
   import PatternNode from '$lib/PatternNode.svelte';
   import LaneBackground from '$lib/components/LaneBackground.svelte';
@@ -352,34 +352,30 @@
   
   // Create a new node of specified type
   function createNode(nodeType: typeof NODE_TYPES[0]) {
-    nextNodeId.update(id => {
-      const newId = id.toString();
-      
-      // Calculate the center of the current viewport
-      const flowContainerWidth = 450; // From translateExtent
-      const flowContainerHeight = 600; // Estimated height
-      
-      // Get the center of the viewport in flow coordinates
-      const viewportCenterX = -viewport.current.x / viewport.current.zoom + (flowContainerWidth / 2) / viewport.current.zoom;
-      const viewportCenterY = -viewport.current.y / viewport.current.zoom + (flowContainerHeight / 2) / viewport.current.zoom;
-      
-      // Snap X coordinate to the nearest lane
-      const nodeX = snapToLane(viewportCenterX);
-      
-      // Nearest free spot in that lane: not on top of a node, nor on an edge (looks wired in)
-      const nodeY = findFreeLaneY($flowNodes, $flowEdges, nodeX, viewportCenterY - 25);
-      
-      // Create node using shared helper
-      // A new node starts from its preset where it has one (nodePresets.ts).
-      // (A node from My nodes brings its own: its saved program.)
-      const newNode = createNodeFromType(nodeType, newId, { x: nodeX, y: nodeY }, (nodeType as any).preset ?? NEW_NODE_PRESETS[nodeType.type]);
-      
-      // Add new node to the store
-      flowNodes.update(nodes => [...nodes, newNode]);
-      applyScriptInteractive(newId); // a Code node's params start on the Interact page
-      
-      return id + 1; // Increment for next node
-    });
+    const newId = allocateNodeId();
+
+    // Calculate the center of the current viewport
+    const flowContainerWidth = 450; // From translateExtent
+    const flowContainerHeight = 600; // Estimated height
+    
+    // Get the center of the viewport in flow coordinates
+    const viewportCenterX = -viewport.current.x / viewport.current.zoom + (flowContainerWidth / 2) / viewport.current.zoom;
+    const viewportCenterY = -viewport.current.y / viewport.current.zoom + (flowContainerHeight / 2) / viewport.current.zoom;
+    
+    // Snap X coordinate to the nearest lane
+    const nodeX = snapToLane(viewportCenterX);
+    
+    // Nearest free spot in that lane: not on top of a node, nor on an edge (looks wired in)
+    const nodeY = findFreeLaneY($flowNodes, $flowEdges, nodeX, viewportCenterY - 25);
+    
+    // Create node using shared helper
+    // A new node starts from its preset where it has one (nodePresets.ts).
+    // (A node from My nodes brings its own: its saved program.)
+    const newNode = createNodeFromType(nodeType, newId, { x: nodeX, y: nodeY }, (nodeType as any).preset ?? NEW_NODE_PRESETS[nodeType.type]);
+    
+    // Add new node to the store
+    flowNodes.update(nodes => [...nodes, newNode]);
+    applyScriptInteractive(newId); // a Code node's params start on the Interact page
   }
 
   // Handle add node from dropdown
