@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
   import { connectedDevices } from '$lib/stores/deviceStore';
-  import { cycleEnabled } from '$lib/stores/cycleStore';
+  import { cycleActive } from '$lib/stores/cycleStore';
   import { loadPatterns, currentPattern } from '$lib/stores/patternsStore';
   import { loadSerializedPattern, initializeDefaultPattern } from '$lib/flowStore';
   import { SvelteFlowProvider } from '@xyflow/svelte';
@@ -184,11 +184,11 @@
         <span class="emoji">🌈</span>
         <span class="label">Patterns</span>
       </a>
-      <a data-tour="interact" href="{base}/interact" class:active={$page.url.pathname.startsWith(`${base}/interact`)} class:cycle-dim={$cycleEnabled}>
+      <a data-tour="interact" href="{base}/interact" class:active={$page.url.pathname.startsWith(`${base}/interact`)} class:cycle-dim={$cycleActive}>
         <span class="emoji">🖐️</span>
         <span class="label">Interact</span>
       </a>
-      <a data-tour="editor" href="{base}/editor" class:active={$page.url.pathname.startsWith(`${base}/editor`)} class:cycle-dim={$cycleEnabled}>
+      <a data-tour="editor" href="{base}/editor" class:active={$page.url.pathname.startsWith(`${base}/editor`)} class:cycle-dim={$cycleActive}>
         <span class="emoji">✏️</span>
         <span class="label">Edit</span>
       </a>

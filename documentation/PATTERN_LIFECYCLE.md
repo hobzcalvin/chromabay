@@ -30,7 +30,8 @@ pollute a device's cycle — only an explicit sync does.
 
 ## 1. The Patterns page
 
-The **Cycle control lives at the top, always visible** (even with 0 devices connected). While
+The **Cycle control lives at the top, always visible**. With 0 devices connected it
+shows as off and is disabled; the on/off setting is still remembered, for when a device connects. While
 Cycle is ON, the pattern lists below are **dimmed** to signal "selecting/editing doesn't apply
 right now" — but they stay interactive; tapping/interacting/editing any pattern (or switching
 to the Edit/Interact nav tabs) simply **turns Cycle off** and does the thing.

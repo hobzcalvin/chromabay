@@ -12,7 +12,7 @@
   import { currentPattern } from '$lib/stores/patternsStore';
   import { connectedDevices, getConnectedDevicesList } from '$lib/stores/deviceStore';
   import { authUser } from '$lib/stores/authStore';
-  import { cycleEnabled, cycleSeconds, cycleCrossfadeSeconds, applyCycle, exitCycle, normalizedCycleSettings } from '$lib/stores/cycleStore';
+  import { cycleEnabled, cycleActive, cycleSeconds, cycleCrossfadeSeconds, applyCycle, exitCycle, normalizedCycleSettings } from '$lib/stores/cycleStore';
   import { browseGallery, importGalleryPattern, myPublishedNames, publishPattern, unpublishPattern, reportPattern, isModerator, moderatePattern, hasAcceptedPublishTerms, acceptPublishTerms, type GalleryPattern, type GallerySort } from '$lib/gallery';
   import PublishTermsDialog from '$lib/components/PublishTermsDialog.svelte';
   import { isSupabaseConfigured } from '$lib/supabase';
@@ -560,15 +560,16 @@
     <p class="page-subtitle">Import patterns from the “New From Devices” and “Online” sections below.</p>
   </div>
 
-  <!-- Cycle control: always shown. When ON, each connected device plays its own stored
+  <!-- Cycle control: always shown, but off and disabled with nothing connected. When ON, each connected device plays its own stored
        library autonomously; the pattern list below dims because selecting/editing a single
        pattern doesn't apply — but tapping one still works and just turns Cycle off. -->
-  <div class="cycle-bar" class:on={$cycleEnabled}>
+  <div class="cycle-bar" class:on={$cycleActive}>
     <label class="cycle-control">
-      <input type="checkbox" bind:checked={$cycleEnabled} onchange={applyCycle} />
+      <input type="checkbox" checked={$cycleActive} disabled={connectedList.length === 0}
+        onchange={(e) => { cycleEnabled.set(e.currentTarget.checked); applyCycle(); }} />
       <span class="cycle-text">Cycle synced patterns</span>
       <span class="cycle-sub">every</span>
-      <input class="cycle-secs" type="number" min="1" step="1" bind:value={$cycleSeconds} disabled={!$cycleEnabled} onchange={applyCycle} />
+      <input class="cycle-secs" type="number" min="1" step="1" bind:value={$cycleSeconds} disabled={!$cycleActive} onchange={applyCycle} />
       <span class="cycle-sub">seconds</span>
     </label>
     <!-- Separate label: inside the one above, clicking "crossfading" would toggle Cycle.
@@ -576,11 +577,13 @@
          longer than that would still be running when the next one starts. 0 = hard cut. -->
     <label class="cycle-control">
       <span class="cycle-sub">crossfading</span>
-      <input class="cycle-secs" type="number" min="0" max={$cycleSeconds / 2} step="0.5" bind:value={$cycleCrossfadeSeconds} disabled={!$cycleEnabled} onchange={applyCycle} />
+      <input class="cycle-secs" type="number" min="0" max={$cycleSeconds / 2} step="0.5" bind:value={$cycleCrossfadeSeconds} disabled={!$cycleActive} onchange={applyCycle} />
       <span class="cycle-sub">seconds</span>
     </label>
-    {#if $cycleEnabled}
-      <span class="cycle-hint">{connectedList.length > 0 ? `${connectedList.length} device${connectedList.length === 1 ? '' : 's'} playing` : 'no devices connected'}</span>
+    {#if connectedList.length === 0}
+      <span class="cycle-hint idle">connect a device to cycle</span>
+    {:else if $cycleActive}
+      <span class="cycle-hint">{connectedList.length} device{connectedList.length === 1 ? '' : 's'} playing</span>
     {/if}
   </div>
 
@@ -595,7 +598,7 @@
     {#if patternsList.length === 0}
       <p class="section-empty">No patterns yet — create one below, or import from your devices or online.</p>
     {/if}
-    <div class="patterns-grid" class:dimmed={$cycleEnabled} data-tour-target="pattern-list">
+    <div class="patterns-grid" class:dimmed={$cycleActive} data-tour-target="pattern-list">
       {#each patternsList as pattern, i (patternKeys[i])}
         {@const patternName = pattern.meta?.name || 'Unnamed'}
         {@const shownName = displayPatternName(pattern)}
@@ -965,6 +968,7 @@
   }
   .cycle-secs:disabled { opacity: 0.5; }
   .cycle-hint { font-size: 0.85rem; opacity: 0.85; color: #6ee7b7; }
+  .cycle-hint.idle { color: inherit; opacity: 0.7; }
   
   .pattern-item {
     position: relative;

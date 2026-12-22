@@ -34,7 +34,7 @@ vi.mock('$lib/flowStore', () => ({
 
 const { connectedDevices } = await import('../stores/deviceStore');
 const { patterns, currentPattern } = await import('../stores/patternsStore');
-const { cycleEnabled, cycleSeconds } = await import('../stores/cycleStore');
+const { cycleEnabled, cycleActive, cycleSeconds } = await import('../stores/cycleStore');
 const { deviceLibraries } = await import('../stores/deviceLibraryStore');
 const { onDeviceConnected } = await import('../deviceSession');
 
@@ -107,6 +107,16 @@ test('the only device, playing nothing, with the app cycling: it joins the cycle
   connect('a');
   await onDeviceConnected('a');
   expect(calls).toContain('cycle a on');
+});
+
+test('a remembered Cycle setting only shows as on while a device is connected', () => {
+  cycleEnabled.set(true);
+  expect(get(cycleActive)).toBe(false);
+  connect('a');
+  expect(get(cycleActive)).toBe(true);
+  connectedDevices.set(new Map());
+  expect(get(cycleActive)).toBe(false);
+  expect(get(cycleEnabled)).toBe(true);
 });
 
 test('older firmware gets the app\'s pattern and cycle state, as before', async () => {

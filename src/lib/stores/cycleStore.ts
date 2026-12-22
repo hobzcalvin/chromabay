@@ -6,9 +6,10 @@
 // single-pattern action — selecting/interacting/editing a pattern, or opening the Edit or
 // Interact tabs — calls exitCycle(), so what you see is what the devices show.
 //
-// The mode and its settings are remembered across launches. What a newly connected device does
+// The mode and its settings are remembered across launches, so cycling devices that reconnect are
+// joined, not stopped. With nothing connected nothing is cycling: the UI shows cycleActive. What a newly connected device does
 // (take on the app's cycle, or hand the app its own) is decided in deviceSession.ts.
-import { writable, get } from 'svelte/store';
+import { writable, derived, get } from 'svelte/store';
 import { connectedDevices, getConnectedDevicesList } from './deviceStore';
 import { deviceLibraries, refreshDeviceLibraries } from './deviceLibraryStore';
 import { setCycleOnDevice, sendCycleList, PLAYING_STATE_FEAT } from '$lib/ble';
@@ -24,6 +25,8 @@ function load(): { on: boolean; secs: number; fade: number } {
 const saved = typeof localStorage !== 'undefined' ? load() : { on: false, secs: 30, fade: 5 };
 
 export const cycleEnabled = writable(saved.on);
+/** Cycle is on and there's a device to do it. What the UI shows; cycleEnabled is the setting. */
+export const cycleActive = derived([cycleEnabled, connectedDevices], ([on, devices]) => on && devices.size > 0);
 export const cycleSeconds = writable(saved.secs);
 // Seconds to dissolve one pattern into the next. 0 = cut.
 export const cycleCrossfadeSeconds = writable(saved.fade);
