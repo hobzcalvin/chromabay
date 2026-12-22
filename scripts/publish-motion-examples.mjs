@@ -8,6 +8,8 @@
 //   node scripts/publish-motion-examples.mjs --dry-run                   (list what would be published)
 //
 // Publishing upserts by (author, name), like the app's Publish: rerunning updates the entries.
+// The account must have accepted the gallery's publishing terms (the app asks on its first
+// Publish). Behind an HTTPS proxy, run Node with NODE_USE_ENV_PROXY=1.
 import { MOTION_EXAMPLES } from '../src/lib/motionExamples.ts';
 import { contentHash } from '../src/lib/patternHash.ts';
 
@@ -47,5 +49,11 @@ const published = await call('/rest/v1/patterns?on_conflict=author,name', {
   method: 'POST',
   headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
   body: JSON.stringify(rows.map((r) => ({ author: user.id, ...r }))),
-}, token);
+}, token).catch((e) => {
+  if (String(e.message).includes('terms_not_accepted')) {
+    console.error('This account hasn’t accepted the gallery publishing terms: publish any pattern from the app once and agree, then run this again.');
+    process.exit(1);
+  }
+  throw e;
+});
 for (const r of published) console.log('published', r.content_hash.slice(0, 12), r.name);
