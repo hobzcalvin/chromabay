@@ -1,7 +1,7 @@
 {
-  "version": "1.3.474",
-  "downloadUrl": "https://chromabay.app/live-update-1.3.474.zip",
-  "buildDate": "2026-12-22T17:32:27Z",
-  "commitHash": "4728d9fc58981875d5d7a98375159a3bbaaebabf",
-  "commitMessage": "Publish script: explain unaccepted gallery terms; note the proxy setting"
+  "version": "1.3.475",
+  "downloadUrl": "https://chromabay.app/live-update-1.3.475.zip",
+  "buildDate": "2026-12-22T22:27:40Z",
+  "commitHash": "8b207208c491eadd5e1fe295d6877446e6286fe0",
+  "commitMessage": "Cycle shows as off when no device is connected"
 }
