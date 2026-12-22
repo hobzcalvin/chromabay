@@ -5,9 +5,10 @@
   import { base } from '$app/paths';
   import { onboardingStep, closeOnboarding } from '$lib/stores/onboardingStore';
   import { connectedDevices } from '$lib/stores/deviceStore';
-  import { currentPatternName, patterns, switchToPattern, ensureTourDemoPattern } from '$lib/stores/patternsStore';
-  import { flowNodes, nodeParameters, loadSerializedPattern, forceSyncCurrentPattern } from '$lib/flowStore';
-  import { interactiveParameters } from '$lib/stores/interactiveStore';
+  import { currentPatternName, patterns, ensureTourDemoPattern } from '$lib/stores/patternsStore';
+  import { flowNodes, nodeParameters, selectPattern } from '$lib/flowStore';
+  import { modulators } from '$lib/stores/modulatorStore';
+  import { exitCycle } from '$lib/stores/cycleStore';
   import { authUser } from '$lib/stores/authStore';
 
   // A guided task on a tab: point at the real control, let the user use it, and notice when
@@ -15,7 +16,8 @@
   type Task = {
     prepare?: () => Promise<void>;
     target: () => Element | null;
-    text: () => string;
+    doneTarget?: () => Element | null; // what to ring once done, if not the control itself
+    text: () => string; // re-read on every measure, so it can describe what the page shows now
     hint?: string; // shorter text for while something the task opened covers the control
     doneText: () => string;
     watch: (done: () => void) => () => void;
@@ -30,8 +32,11 @@
     const first = get(store);
     return store.subscribe((v) => { if (test(v, first)) done(); });
   }
-  const hasKnobs = () =>
-    [...get(interactiveParameters).values()].some((m) => [...m.values()].some(Boolean));
+  // The knobs actually on the Interact page: it leaves out ones on nodes not wired to Output,
+  // and adds ones for automation, so the stores alone don't say.
+  const firstKnob = () => q('[data-tour-target="knob"]');
+  const otherPatternItem = () => q('[data-tour-target="pattern-list"] .pattern-item:not(.current)');
+  const galleryImport = () => q('[data-tour-target="gallery"] .import-btn');
 
   let demoLoaded = $state(false);
   let otherPattern = $state(false);
@@ -41,13 +46,22 @@
       target: 'devices',
       route: '/devices',
       title: 'Connect your lights',
-      body: () => 'Find ChromaBay controllers over Bluetooth or WiFi, set up your LED strips and update firmware. No controller yet? Install ChromaBay on an ESP32 over USB, or convert a WLED device, further down this page.',
+      body: () => 'Find ChromaBay controllers over Bluetooth or WiFi and set up their LEDs: strips, panels, or any shape, mapped with your camera. No controller yet? Install ChromaBay on an ESP32 over USB, or convert a WLED device, further down this page.',
       task: {
-        target: () => q('[data-tour-target="connect"]'),
-        text: () => isNative()
-          ? 'Nearby controllers show up below as they are found. Tap one to connect. No hardware yet? Skip this one.'
-          : 'Tap Select ESP32 Device and choose your controller from the list. No hardware yet? Skip this one.',
-        doneText: () => 'Connected. Your lights now play the current pattern, and follow whatever you do next.',
+        target: () => q('[data-tour-target="connect"] .btn') ?? q('[data-tour-target="connect"]'),
+        text: () => {
+          // The page offers a button only where one helps: the picker (web), or whatever gets
+          // Bluetooth going (app).
+          const button = q('[data-tour-target="connect"] .btn')?.textContent?.trim();
+          if (isNative()) {
+            return (button ? `Tap ${button} so ChromaBay can find your controller.`
+              : 'Nearby controllers show up below as they are found. Tap Connect on yours.') + ' No hardware yet? Skip this one.';
+          }
+          return button
+            ? `Tap ${button} and choose your controller from the list. No hardware yet? Skip this one.`
+            : 'This browser can’t use Bluetooth. To connect lights, open ChromaBay in Chrome or Edge, or use the iPhone app. You can skip this for now.';
+        },
+        doneText: () => 'Connected. Your lights play the current pattern and follow whatever you do next. If they stay dark, open Settings on the device’s card and check the LED type, count and pin.',
         watch: (done) => {
           if (get(connectedDevices).size > 0) { done(); return () => {}; }
           return after(connectedDevices, (m, first) => m.size > first.size, done);
@@ -58,17 +72,22 @@
       target: 'patterns',
       route: '/patterns',
       title: 'Pick a pattern',
-      body: () => 'Your pattern library, with live previews. Tap one to play it on every connected device, share it as a link, or import from the online gallery. Turn on Cycle to let devices rotate through their saved patterns on their own.',
+      body: () => 'Your pattern library, with live previews. Tap one to play it on every connected device, publish your own with 🔗, or import from the online gallery. With a device connected, Cycle rotates through the patterns synced to it.',
       task: {
         prepare: async () => { otherPattern = get(patterns).length > 1; },
         target: () =>
-          (otherPattern ? q('[data-tour-target="pattern-list"] .pattern-item:not(.current)') : null) ??
-          q('[data-tour-target="gallery"] .import-btn') ??
+          (otherPattern ? otherPatternItem() : null) ??
+          galleryImport() ??
+          q('[data-tour-target="gallery"]') ??
           q('[data-tour-target="pattern-list"]'),
+        doneTarget: () => q('[data-tour-target="pattern-list"] .pattern-item.current'),
         text: () => otherPattern
           ? 'Tap another pattern to play it.'
-          : 'Tap Import on a pattern from the online gallery below to add it to your library and play it.',
-        doneText: () => `Now playing “${get(currentPatternName)}”, here and on any connected lights.`,
+          : galleryImport()
+            ? 'Tap Import on a pattern from the online gallery to add it to your library and play it.'
+            : 'Patterns to import show up here once the online gallery loads. If you’re offline, skip this one.',
+        doneText: () => `Now playing “${get(currentPatternName)}”, here and on any connected lights.` +
+          (q('[data-tour-target="gallery"]') ? ' Once lights are connected, press and hold a gallery pattern to preview it on them.' : ''),
         watch: (done) => after(currentPatternName, (n, first) => !!n && n !== first, done),
       },
     },
@@ -76,30 +95,32 @@
       target: 'interact',
       route: '/interact',
       title: 'Play with it live',
-      body: (knobs) => 'Big knobs and color wheels for the current pattern’s controls, made for tweaking in real time.' +
+      body: (knobs) => 'Big knobs and color wheels for the current pattern’s controls, made for tweaking in real time. The arrows at the top switch patterns.' +
         (knobs ? '' : ' This pattern has no knobs yet; Try it switches to a demo pattern that does.'),
       task: {
         prepare: async () => {
-          if (hasKnobs()) return;
-          const demo = await ensureTourDemoPattern();
-          await switchToPattern(demo.meta!.name!);
-          await loadSerializedPattern(demo);
-          forceSyncCurrentPattern();
+          demoLoaded = false;
+          // The page may still be loading the pattern; give its knobs a moment to appear.
+          for (let i = 0; i < 10 && !firstKnob(); i++) await new Promise((r) => setTimeout(r, 100));
+          if (firstKnob()) return;
+          await selectPattern(await ensureTourDemoPattern(), exitCycle);
           demoLoaded = true;
         },
-        target: () => q('[data-tour-target="knob"]'),
+        target: firstKnob,
         text: () => (demoLoaded ? 'This is the Tour Demo pattern, which has knobs. ' : '') + 'Turn this knob and watch the pattern change.',
-        doneText: () => 'Connected lights follow every turn. You choose which controls appear here: tap 🖐️ next to any parameter in the editor.',
+        doneText: () => 'Connected lights follow every turn. Once you’ve connected some, the preview can show your LED layout too. You choose which controls appear here: tap 🖐️ next to any parameter in the editor.',
         watch: (done) => {
           // The page settles its knobs (writing their starting values) as it mounts, so take
           // the baseline once that has happened rather than counting it as a turn.
-          const snap = () => JSON.stringify([...get(nodeParameters)].map(([id, m]) => [id, [...m]]));
-          let unsub = () => {};
+          // Knobs drive parameters or, for automated ones, the automation's own settings.
+          const snap = () => JSON.stringify([get(nodeParameters), get(modulators)].map((s) => [...s].map(([id, m]) => [id, [...m]])));
+          let unsubs: (() => void)[] = [];
           const t = setTimeout(() => {
             const first = snap();
-            unsub = nodeParameters.subscribe(() => { if (snap() !== first) done(); });
+            const check = () => { if (snap() !== first) done(); };
+            unsubs = [nodeParameters.subscribe(check), modulators.subscribe(check)];
           }, 1000);
-          return () => { clearTimeout(t); unsub(); };
+          return () => { clearTimeout(t); unsubs.forEach((u) => u()); };
         },
       },
     },
@@ -107,12 +128,12 @@
       target: 'editor',
       route: '/editor',
       title: 'Build your own',
-      body: () => 'Patterns are graphs of generators and effects. Add nodes, wire them together, and watch the preview update as you go. The preview runs the same engine as the device.',
+      body: () => 'Patterns are graphs of generators and effects. Add nodes, wire them together, and watch the preview update as you go. Special nodes react to sound or motion, or run code you write yourself.',
       task: {
         target: () => q('[data-tour-target="add-node"]'),
         text: () => 'Tap Add Node and pick a modifier, like Mirror or Blur.',
         hint: 'Scroll down to Modifiers and pick one, like Mirror or Blur.',
-        doneText: () => 'Added. Drag from one node’s dot to another’s to wire them together; tap a node to change its settings.',
+        doneText: () => 'Added. Drag from one node’s dot to another’s to wire it in. Tap a node to change its settings or delete it. To share a pattern, use Copy link under Actions.',
         watch: (done) => after(flowNodes, (ns, first) => ns.length > first.length, done),
       },
     },
@@ -120,10 +141,12 @@
       target: 'settings',
       route: '/settings',
       title: 'Sync (optional)',
-      body: () => 'Sign in to sync your library between phone and web and to publish to the gallery. Everything else works without an account. You can replay this tour from Help, further down this page.',
+      body: () => 'Sign in to sync your patterns and devices between phone and web, and to publish to the gallery. Everything else works without an account. Under Help, further down, you can replay this tour or report a problem.',
       task: {
         target: () => q('[data-tour-target="signin"]'),
-        text: () => 'Enter an email and password to sign in or create an account. It’s optional, so skip it if you like.',
+        text: () => q('[data-tour-target="signin"]')
+          ? 'Enter an email and password to sign in, or tap Create account. It’s optional, so skip it if you like.'
+          : 'Accounts aren’t available right now. Everything else works without one.',
         doneText: () => 'Signed in. Your library now syncs between your devices.',
         watch: (done) => {
           if (get(authUser)) { done(); return () => {}; }
@@ -134,7 +157,7 @@
   ];
 
   let step = $derived($onboardingStep);
-  let knobsPresent = $derived([...$interactiveParameters.values()].some((m) => [...m.values()].some(Boolean)));
+  let knobsPresent = $state(true); // measured on the Interact page
   let tourIndex = $derived(typeof step === 'number' ? step : -1);
   let current = $derived(tourIndex >= 0 ? steps[tourIndex] : null);
 
@@ -151,6 +174,8 @@
   // The control is under something the task itself opened (the Add Node picker, a menu): get
   // out of its way instead of ringing an element nobody can see.
   let covered = $state(false);
+  let taskText = $state('');
+  let scrolledTo: Element | null = null; // the control last brought into view
   let vw = $state(0);
   let vh = $state(0);
   let navTop = $state(0);
@@ -161,7 +186,16 @@
     vh = window.innerHeight;
     navTop = q('.bottom-nav')?.getBoundingClientRect().top ?? vh;
     tabRect = current ? q(`[data-tour="${current.target}"]`)?.getBoundingClientRect() ?? null : null;
-    const el = current && mode === 'task' ? current.task.target() : null;
+    knobsPresent = !!firstKnob() || !q('.no-knobs-message');
+    const task = current && mode === 'task' ? current.task : null;
+    if (task && !taskDone) taskText = task.text();
+    const el = task ? (taskDone && task.doneTarget ? task.doneTarget() : task.target()) : null;
+    // Bring each control into view once (it can appear late, as the gallery loads); after that
+    // the ring just follows it.
+    if (el && !taskDone && el !== scrolledTo) {
+      scrolledTo = el;
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
     taskRect = el?.getBoundingClientRect() ?? null;
     covered = false;
     if (el && taskRect && taskRect.width > 0) {
@@ -178,7 +212,7 @@
   });
   onDestroy(() => { if (timer) clearInterval(timer); stopWatch(); });
 
-  function endTask() { stopWatch(); stopWatch = () => {}; mode = 'intro'; taskDone = false; }
+  function endTask() { stopWatch(); stopWatch = () => {}; mode = 'intro'; taskDone = false; scrolledTo = null; }
 
   $effect(() => {
     // New step: show its tab (navigating there), back in intro mode.
@@ -202,10 +236,6 @@
     mode = 'task';
     taskDone = false;
     stopWatch = s.task.watch(() => { taskDone = true; });
-    await tick();
-    // Bring the control into view once; the timer keeps the ring on it after that.
-    for (let i = 0; i < 20 && !s.task.target(); i++) await new Promise((r) => setTimeout(r, 150));
-    s.task.target()?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     measure();
   }
 
@@ -218,11 +248,6 @@
   );
   let arrowLeft = $derived(tabRect ? tabRect.left + tabRect.width / 2 - cardLeft : cardW / 2);
   let cardBottom = $derived(tabRect ? vh - tabRect.top + 14 : 96);
-  // Task: centred, on whichever side of the control has more room, never over the tabs.
-  let taskAtTop = $derived(!!taskRect && taskRect.top + taskRect.height / 2 > (navTop || vh) / 2);
-  let taskLeft = $derived((vw - cardW) / 2);
-  let taskBottom = $derived(vh - (navTop || vh) + 12);
-
   const pad = (r: DOMRect, p: number) => ({
     left: Math.max(2, r.left - p),
     top: Math.max(2, r.top - p),
@@ -231,6 +256,26 @@
   });
   let spot = $derived(mode === 'intro' && tabRect ? pad(tabRect, 4) : null);
   let ring = $derived(mode === 'task' && !covered && taskRect && taskRect.height > 0 ? pad(taskRect, 6) : null);
+  // Task: centred above or below the control, whichever side has more room, never over the tabs.
+  // Where that would cover the control (a phone on its side), go beside it instead; if it can't
+  // be cleared at all, cover as little of it as possible.
+  let cardH = $state(0);
+  let taskPos = $derived.by(() => {
+    const h = cardH || 200;
+    const floor = navTop || vh;
+    const low = Math.max(GUTTER, floor - 12 - h);
+    const center = (vw - cardW) / 2;
+    const atTop = !!taskRect && taskRect.top + taskRect.height / 2 > floor / 2;
+    if (covered && !taskDone) return { left: center, top: 12 };
+    const ys = atTop ? [12, low] : [low, 12];
+    const spots = [center, vw - GUTTER - cardW, GUTTER].flatMap((left) => ys.map((top) => ({ left, top })));
+    const r = ring;
+    if (!r) return spots[0];
+    const overlap = (p: { left: number; top: number }) =>
+      Math.max(0, Math.min(p.left + cardW, r.right) - Math.max(p.left, r.left)) *
+      Math.max(0, Math.min(p.top + h, r.bottom) - Math.max(p.top, r.top));
+    return spots.reduce((best, p) => (overlap(p) < overlap(best) ? p : best));
+  });
 
   function startTour() { onboardingStep.set(0); }
   function next() {
@@ -247,6 +292,9 @@
     if (step === null) return;
     const el = e.target as HTMLElement | null;
     if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+    // During a task the keys belong to the page: arrows turn a focused knob, and Escape closes
+    // whatever the task opened (the Add Node picker) before it closes the tour.
+    if (mode === 'task' && (e.key !== 'Escape' || covered)) return;
     if (e.key === 'Escape') { e.preventDefault(); closeOnboarding(); }
     else if (tourIndex >= 0 && e.key === 'ArrowRight') next();
     else if (tourIndex >= 0 && e.key === 'ArrowLeft') back();
@@ -321,12 +369,13 @@
     role="dialog"
     aria-labelledby="ob-step-title"
     aria-live="polite"
-    style="left:{taskLeft}px; width:{cardW}px; {taskAtTop || covered ? 'top:max(12px, env(safe-area-inset-top, 0px))' : `bottom:${taskBottom}px`}"
+    bind:offsetHeight={cardH}
+    style="left:{taskPos.left}px; width:{cardW}px; top:max({taskPos.top}px, env(safe-area-inset-top, 0px))"
   >
     <button class="ob-close" aria-label="Close tour" onclick={closeOnboarding}>×</button>
     <p class="ob-count">{tourIndex + 1} of {steps.length} · Try it</p>
     <h2 id="ob-step-title">{taskDone ? 'Nice!' : current.title}</h2>
-    <p>{taskDone ? current.task.doneText() : covered ? (current.task.hint ?? current.task.text()) : current.task.text()}</p>
+    <p>{taskDone ? current.task.doneText() : covered ? (current.task.hint ?? taskText) : taskText}</p>
     <div class="ob-actions">
       <button class="ob-btn link" onclick={back}>Back</button>
       <span class="ob-spacer"></span>
@@ -398,6 +447,18 @@
   .ob-card.task.compact { padding: 0.55rem 0.9rem; pointer-events: none; opacity: 0.92; }
   .ob-card.task.compact :is(.ob-count, h2, .ob-actions, .ob-close) { display: none; }
   .ob-card.task.compact p { margin: 0; }
+
+  /* Typing (the sign-in form): the keyboard leaves no room for the card, so step aside. */
+  :global(html.keyboard-open) .ob-card.task { visibility: hidden; }
+  /* Little height: a tighter card, so the control beside it stays in view. */
+  @media (max-height: 600px) {
+    .ob-card { padding: 0.7rem 0.9rem 0.6rem; font-size: 0.85rem; line-height: 1.35; }
+    .ob-card.task { font-size: 0.85rem; }
+    .ob-card p { margin-bottom: 0.4rem; }
+    .ob-card h2 { font-size: 1.05rem; margin-bottom: 0.25rem; }
+    .ob-card .ob-actions { margin-top: 0.5rem; }
+    .ob-card .ob-btn { padding-top: 0.45rem; padding-bottom: 0.45rem; }
+  }
 
   .ob-spotlight {
     position: fixed;
