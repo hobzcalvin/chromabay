@@ -1,7 +1,7 @@
 {
-  "version": "1.3.476",
-  "downloadUrl": "https://chromabay.app/live-update-1.3.476.zip",
-  "buildDate": "2026-12-22T23:28:28Z",
-  "commitHash": "359e5bbe689960cdd172c562ae28b108fbc7d5a8",
-  "commitMessage": "Welcome tour: match the app as it is now, and keep the card off the control it points at"
+  "version": "1.3.477",
+  "downloadUrl": "https://chromabay.app/live-update-1.3.477.zip",
+  "buildDate": "2026-12-23T00:24:46Z",
+  "commitHash": "fbcf68c1443f5b87b74b2b305da762a7d68b7642",
+  "commitMessage": "WLED import: leave presets behind; the hardware carries over, what the light shows starts fresh"
 }
