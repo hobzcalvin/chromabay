@@ -3,11 +3,10 @@ import { test, expect, vi, afterEach } from 'vitest';
 import { fetchFromWled, wledHost, wledChip, isEsp8266 } from '../wledFetch';
 
 const files: Record<string, any> = {
-  '/json/info': { arch: 'ESP32-S3', ver: '0.15.0', name: 'Porch', cpalcount: 1 },
-  '/json/cfg': { hw: { led: { ins: [{ len: 4, pin: [2], type: 22 }], matrix: { panels: [{ w: 2, h: 2 }] } } } },
+  '/json/info': { arch: 'ESP32-S3', ver: '0.15.0', name: 'Porch' },
+  '/json/cfg': { hw: { led: { ins: [{ len: 4, pin: [2], type: 22 }], matrix: { panels: [{ w: 2, h: 2 }] } } }, timers: { ins: [{ en: 1, hour: 7, macro: 1 }] } },
   '/presets.json': { 0: {}, 1: { n: 'Red', seg: [{ col: [[255, 0, 0]] }] } },
   '/2d-gaps.json': [1, 1, 1, 1],
-  '/palette0.json': { palette: [0, 'ff0000', 255, '0000ff'] },
 };
 const serve = (f: Record<string, any>) => vi.stubGlobal('fetch', vi.fn(async (url: string) => {
   const j = f[new URL(url).pathname];
@@ -19,7 +18,7 @@ test('takes what WLED has and does without the rest', async () => {
   serve(files);
   const d = await fetchFromWled('http://wled-porch.local/');
   expect(d).toMatchObject({ arch: 'ESP32-S3', name: 'Porch', cfg: files['/json/cfg'] });
-  expect(d.files).toEqual({ gaps: [1, 1, 1, 1], presets: files['/presets.json'], palettes: [files['/palette0.json']] });
+  expect(d.files).toEqual({ gaps: [1, 1, 1, 1], presets: files['/presets.json'] });
 });
 
 test('says what went wrong', async () => {

@@ -30,10 +30,8 @@ All app dependencies are permissive (MIT / ISC / Apache-2.0).
 | (dev) vitest, @vitest/ui, jsdom, playwright, svelte-check, chokidar, gh-pages, husky, @types/* | various | MIT / ISC | © respective authors |
 
 **WLED** (<https://github.com/wled/WLED>, EUPL-1.2, © Christian Schwinne and the WLED contributors):
-`src/lib/wledTables.ts` holds WLED's effect names and color palettes, generated from its source, and
-`src/lib/wledImport.ts` follows its matrix mapping. The EUPL-1.2 lists the GPL-3.0 as a compatible
-license. Many of those palettes come from FastLED (MIT) and the cpt-city collection
-(<http://seaviewsensing.com/pub/cpt-city/>), as credited in WLED's `palettes.cpp`.
+the matrix mapping in `src/lib/wledImport.ts` follows WLED's. The EUPL-1.2 lists the GPL-3.0 as a
+compatible license.
 
 The MIT and ISC licenses require their notice be reproduced in distributions; the canonical
 texts are included below. Apache-2.0 components (TypeScript, esp-web-tools) are governed by the

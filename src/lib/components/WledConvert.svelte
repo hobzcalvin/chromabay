@@ -77,7 +77,7 @@
     if (!target) return fail('Firmware not ready. Connect to the internet and reopen this section.');
 
     busy = true; result = 'idle'; message = 'Reading its WLED settings…';
-    // Keep WLED's own settings and presets before they're overwritten, so the device can have
+    // Keep WLED's own settings before they're overwritten, so the device can have
     // them once it runs ChromaBay. Best effort: a failure here never blocks the conversion.
     let keptNote = '';
     let dump: WledDump | null = null;
@@ -91,7 +91,7 @@
     }
     // The wrong chip's image would only be refused, or worse. WLED says which chip it runs on;
     // one too old to say is a classic ESP32 (or an ESP8266, whose WLED refuses the image).
-    if (isEsp8266(dump?.arch)) return fail("That board has an ESP8266, which can't run ChromaBay; nothing was changed. You can move its settings and presets to an ESP32: connect that, then Show Settings → Firmware → Import from WLED.");
+    if (isEsp8266(dump?.arch)) return fail("That board has an ESP8266, which can't run ChromaBay; nothing was changed. You can move its settings to an ESP32: connect that, then Show Settings → Firmware → Import from WLED.");
     if (dump?.arch && !wledChip(dump.arch)) return fail(`There is no ChromaBay firmware for that board's chip (${dump.arch}); nothing was changed.`);
     if ((dump?.cfg as any)?.ota?.lock) return fail("WLED's wireless updates are locked. Unlock them in WLED (Config → Security & Updates), then try again.");
     const image = cachedFor(wledChip(dump?.arch) ?? 'esp32');
@@ -160,7 +160,7 @@
           <li>Download the ChromaBay <strong>firmware .bin</strong> for your board's chip (below).</li>
           <li>Open the device's WLED web UI (e.g. <code>http://4.3.2.1</code> on its AP, or its IP on your network).</li>
           <li>Go to <strong>Config → Security &amp; Updates</strong> and, under <strong>Manual OTA update</strong>, choose the ChromaBay file and upload. WLED reboots into ChromaBay.</li>
-          <li>Connect to it in this app. WLED's settings and presets are still on the board and are applied automatically. If they don't come across, import WLED's backups (<strong>Backup configuration</strong> and <strong>Backup presets</strong>, best saved before you start) under the device's <strong>Show Settings → Firmware → Import from WLED</strong>.</li>
+          <li>Connect to it in this app. WLED's settings are still on the board and are applied automatically. If they don't come across, import WLED's <strong>Backup configuration</strong> (best saved before you start) under the device's <strong>Show Settings → Firmware → Import from WLED</strong>.</li>
         </ol>
         <FirmwareDownloads kind="app" />
       </div>

@@ -59,7 +59,7 @@ test('maps several outputs, APA102 clock pin, RGBW, orders, and warns about the 
   expect([a[0], a[59], a[60]]).toEqual([59, 0, -1]);
   expect([b[59], b[60], b[203], b[204]]).toEqual([-1, 0, 143, -1]);
   expect([d[204], d[205], d[234]]).toEqual([-1, 1, 30]);
-  // "A segment for each output" and no presets: each plays by itself, which needs no layout.
+  // "A segment for each output": each plays by itself, which needs no layout.
   c.light.aseg = true;
   expect(wledConfigToChromaBay(c).layouts.map((l) => l.strip)).toEqual([2]); // the skipped LED
 });
@@ -188,10 +188,9 @@ test('timers that turn the light on and off become the schedule; streaming setti
   const c = { ...cfg, timers, if: { live, mqtt: { en: true } }, def: { ps: 1, bri: 96 } };
   const r = wledConfigToChromaBay(c, { presets });
   expect(r.settings).toEqual({ sen: true, son: 1110, sof: 1385, sdw: 0b11, tz: -new Date().getTimezoneOffset(), rtproto: 5, rtuni: 3, rtto: 3, rtlayout: true });
-  expect(r.bootPreset).toBe(1);
-  expect(r.config.globalBrightness).toBe(200); // the presets are relative to the brightest one
+  expect(r.config.globalBrightness).toBe(96);
   expect(r.warnings).toEqual(['Not carried over: MQTT.']);
-  expect(describeWledImport(r)).toMatch(/on at 18:30 and off at 23:05, 1 preset as patterns/);
+  expect(describeWledImport(r)).toMatch(/on at 18:30 and off at 23:05/);
   // Without presets.json there's no telling what a timer does.
   expect(wledConfigToChromaBay(c).settings?.sen).toBeUndefined();
   expect(wledConfigToChromaBay({ ...c, timers: { ins: [{ en: 1, hour: 255, min: 0, macro: 1 }] } }, { presets }).warnings.join(' ')).toMatch(/schedule wasn't set/);
@@ -209,9 +208,8 @@ test('sorts files by what is in them', async () => {
   const { sortWledFiles } = await import('../wledImport');
   const r = sortWledFiles([
     { name: 'wled_cfg_Porch.json', text: JSON.stringify(cfg) }, { name: 'a.json', text: '{"0":{},"1":{"n":"x","seg":[]}}' },
-    { name: 'b.json', text: '{"map":[0]}' }, { name: 'c.json', text: '[1,-1]' }, { name: 'palette1.json', text: '{"palette":[0,"ff0000",255,"0000ff"]}' }, { name: 'd.txt', text: 'hi' }]);
+    { name: 'b.json', text: '{"map":[0]}' }, { name: 'c.json', text: '[1,-1]' }, { name: 'd.txt', text: 'hi' }]);
   expect(r.cfg).toBeTruthy();
-  expect(Object.keys(r.files).sort()).toEqual(['gaps', 'ledmap', 'palettes', 'presets']);
-  expect(r.files.palettes?.[1]).toBeTruthy();
+  expect(Object.keys(r.files).sort()).toEqual(['gaps', 'ledmap', 'presets']);
   expect(r.unknown).toEqual(['d.txt']);
 });

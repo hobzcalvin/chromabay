@@ -2504,8 +2504,8 @@ export const WLED_FILES = { CFG: 0xf0, LEDMAP: 0xf1, LAST: 0xfa, RETIRE: 0xff } 
 export const WLED_IMPORT_FEAT = 8;
 /** Firmware that also serves WLED's other files (in parts) and can keep WLED's WiFi network. */
 export const WLED_FULL_IMPORT_FEAT = 15;
-/** File numbers for readWledFilePart's request; custom palettes count up from PALETTE0. */
-export const WLED_MORE_FILES = { PRESETS: 0, GAPS: 1, PALETTE0: 2 } as const;
+/** File numbers for readWledFileInParts. */
+export const WLED_MORE_FILES = { PRESETS: 0, GAPS: 1 } as const;
 const WLED_FILE_MORE = 0xfb, WLED_TAKE_WIFI = 0xfc, WLED_PART_SIZE = 8192;
 
 /** Firmware that has network strips, Find and Play together. */

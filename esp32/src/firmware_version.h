@@ -53,8 +53,8 @@
 //  14 "ptl", TXT "lead" and the JSON layout document's "id" are written like device info "id"
 //     (they had the bytes reversed); a networked strip there's no memory for says "nst":"nomem",
 //     and "ptstrips" entries say "nomem":1
-//  15 WLED migration, the rest of it: LAYOUT_GET [0xFB][file][part] serves presets.json (0),
-//     2d-gaps.json (1) and palette0..9.json (2..11) in 8 KB parts; 0xFC keeps WLED's WiFi
+//  15 WLED migration, the rest of it: LAYOUT_GET [0xFB][file][part] serves presets.json (0)
+//     and 2d-gaps.json (1) in 8 KB parts; 0xFC keeps WLED's WiFi
 //     network and password as the device's own, if it has none, and answers one byte (1 = kept)
 #define FIRMWARE_FEATURES 15
 

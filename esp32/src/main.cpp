@@ -247,12 +247,10 @@ static void wledFilePath(uint8_t code, char* out, size_t n) {
 // The other files, by number: [0xFB][file][part], WLED_PART_SIZE bytes a part (a short or empty
 // part is the last one), since a presets.json can outgrow both a frame's u16 total and the heap.
 static const uint8_t WLED_FILE_MORE = 0xFB, WLED_TAKE_WIFI = 0xFC;
-static const uint8_t WLED_MORE_COUNT = 12; // presets, 2D gaps, custom palettes 0..9
+static const uint8_t WLED_MORE_COUNT = 2; // presets (the app needs them to read the timers), 2D gaps
 static const size_t  WLED_PART_SIZE = 8192;
 static void wledMorePath(uint8_t file, char* out, size_t n) {
-    if (file == 0) snprintf(out, n, "/presets.json");
-    else if (file == 1) snprintf(out, n, "/2d-gaps.json");
-    else snprintf(out, n, "/palette%u.json", (unsigned)(file - 2));
+    snprintf(out, n, "%s", file == 0 ? "/presets.json" : "/2d-gaps.json");
 }
 static volatile uint8_t layoutGetFile = 0, layoutGetPart = 0; // arguments of WLED_FILE_MORE
 static volatile int layoutGetRequest = -1;                // strip index requested via LAYOUT_GET write, -1 = none

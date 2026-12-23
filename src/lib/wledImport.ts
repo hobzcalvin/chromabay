@@ -1,8 +1,8 @@
 // Read a WLED configuration (its cfg.json: "Config → Security & Updates → Backup configuration",
 // or GET http://<device>/json/cfg) and turn it into ChromaBay LED settings, so moving a light
 // from WLED to ChromaBay keeps its outputs (count, pins, chipset, color order), how they are
-// arranged (matrix panels, gaps, ledmap.json), gamma, brightness, current limit, on/off timers
-// and its presets (wledPresets.ts). Pure: no I/O here, the callers fetch or read the files.
+// arranged (matrix panels, gaps, ledmap.json), gamma, brightness, current limit and on/off
+// timers. Not its presets: what the light shows starts fresh. Pure: no I/O here, the callers fetch or read the files.
 //
 // How the outputs are arranged: WLED joins all outputs end to end into one strip, or one matrix,
 // and draws on that. ChromaBay draws each strip on a canvas of its own, but strips with the same
@@ -11,7 +11,6 @@
 import type { LedConfiguration, LedStripConfig, AudioSettings, DeviceSettingsPatch } from './ble';
 import { LedChipsets, ColorOrders } from './ble';
 import { xyToIndex } from './stripGrid';
-import { isWledPresets, wledPresetsToChromaBay, wledPresetWarnings, type WledPresets } from './wledPresets';
 
 export interface WledLayout { width: number; height: number; map: number[] }
 
@@ -20,9 +19,8 @@ export interface WledFiles {
   ledmap?: unknown;
   /** 2d-gaps.json: cells of the matrix with no LED (-1) or an unused one (0). */
   gaps?: unknown;
+  /** presets.json: only read to tell which timers turn the light on and which off. */
   presets?: unknown;
-  /** palette0.json, palette1.json... by number. */
-  palettes?: unknown[];
 }
 
 export interface WledImport {
@@ -41,10 +39,6 @@ export interface WledImport {
   power?: { maxma: number; ledma: number };
   /** Daily on/off schedule and network streaming, as device settings. */
   settings?: DeviceSettingsPatch;
-  /** presets.json as patterns, when it came with the config. */
-  presets?: WledPresets;
-  /** What WLED showed at power-on (def.ps): a preset or a playlist number. */
-  bootPreset?: number;
   /** The WiFi network WLED was on. (WLED never gives out the password.) */
   ssid?: string;
   /** WLED's AudioReactive usermod settings (mic type, pins, gain...), when it had them. */
@@ -239,8 +233,8 @@ export function wledConfigToChromaBay(input: unknown, files: WledFiles = {}): Wl
     else if (grid.map.some((v) => v >= end)) warnings.push(`WLED's ${grid.width}×${grid.height} matrix is bigger than its ${end} LEDs; the last cells are empty.`);
   }
   // "Make a segment for each output" (light.aseg): then WLED showed the effect once per output,
-  // like ChromaBay does by itself. Presets say which LEDs they cover, so they need the whole.
-  const apart = !!cfg?.light?.aseg && !files.presets;
+  // like ChromaBay does by itself.
+  const apart = !!cfg?.light?.aseg;
   if (!whole && strips.length > 1 && !apart) {
     whole = { width: end - first, height: 1, map: Array.from({ length: end - first }, (_, i) => first + i) };
   }
@@ -274,21 +268,11 @@ export function wledConfigToChromaBay(input: unknown, files: WledFiles = {}): Wl
   const name = typeof cfg?.id?.name === 'string' && cfg.id.name.trim() ? cfg.id.name.trim() : undefined;
   const audio = wledAudioToChromaBay(cfg, warnings);
 
-  let presets: WledPresets | undefined;
-  if (files.presets !== undefined && files.presets !== null) {
-    try {
-      presets = wledPresetsToChromaBay(files.presets, {
-        ...(canvas.height > 1 ? canvas : { total: canvas.width }), gamma, palettes: files.palettes?.map(parsed),
-      });
-      warnings.push(...wledPresetWarnings(presets));
-    } catch { warnings.push("WLED's presets.json couldn't be read, so its presets were left out."); }
-  }
-  const settings: DeviceSettingsPatch = { ...wledScheduleToChromaBay(cfg, parsed(files.presets), presets, warnings), ...wledRealtimeToChromaBay(cfg, strips.length === 1) };
+  const settings: DeviceSettingsPatch = { ...wledScheduleToChromaBay(cfg, parsed(files.presets), warnings), ...wledRealtimeToChromaBay(cfg, strips.length === 1) };
   const missing = wledFeaturesLeftBehind(cfg);
   if (missing.length) warnings.push(`Not carried over: ${missing.join(', ')}.`);
   const ssid = cfg?.nw?.ins?.[0]?.ssid;
-  const level = (b: number) => Math.max(1, Math.min(255, Math.round(b * scale)));
-  const globalBrightness = presets?.patterns.length && presets.brightness ? level(presets.brightness) : bri !== undefined ? level(bri) : 128;
+  const globalBrightness = bri !== undefined ? Math.max(1, Math.min(255, Math.round(bri * scale))) : 128;
   return {
     name,
     audio,
@@ -299,8 +283,6 @@ export function wledConfigToChromaBay(input: unknown, files: WledFiles = {}): Wl
     canvas,
     power: wledPowerLimit(led),
     settings: Object.keys(settings).length ? settings : undefined,
-    presets,
-    bootPreset: num(cfg?.def?.ps) || undefined,
     ssid: typeof ssid === 'string' && ssid && ssid !== 'Your_Network' ? ssid : undefined,
     warnings,
   };
@@ -354,20 +336,37 @@ function wledRealtimeToChromaBay(cfg: any, oneStrip: boolean): DeviceSettingsPat
 const minuteOfDay = (t: any) => (num(t.hour) ?? 0) * 60 + (num(t.min) ?? 0);
 const allYear = (t: any) => (num(t.start?.mon) ?? 1) === 1 && (num(t.start?.day) ?? 1) === 1 && (num(t.end?.mon) ?? 12) === 12 && (num(t.end?.day) ?? 31) === 31;
 
+const activeTimers = (cfg: any): any[] => (Array.isArray(cfg?.timers?.ins) ? cfg.timers.ins : [])
+  .filter((t: any) => t && (t.en === 1 || t.en === true) && num(t.macro) && (num(t.dow) ?? 127) & 127);
+
+/** Does this configuration have timers, so that its presets.json is worth reading? */
+export const hasWledTimers = (cfg: unknown): boolean => activeTimers(parsed(cfg)).length > 0;
+
+/** Is this WLED's presets.json? (An object keyed by preset number; "0" is always there and empty.) */
+export function isWledPresets(j: any): boolean {
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return false;
+  const keys = Object.keys(j);
+  return keys.length > 0 && keys.every((k) => /^\d+$/.test(k) && +k <= 255 && j[k] && typeof j[k] === 'object' && !Array.isArray(j[k]));
+}
+
+/** Whether running a preset leaves the light on or off; undefined when it doesn't say. */
+function presetTurns(p: any): 'on' | 'off' | undefined {
+  if (!p) return undefined;
+  if (p.playlist) return 'on';
+  if (p.on === false || p.bri === 0 || (typeof p.win === 'string' && /(^|&)T=0(&|$)/.test(p.win))) return 'off';
+  const segs: any[] = Array.isArray(p.seg) ? p.seg : [p.seg];
+  return p.on === true || segs.some((s) => s && s.on !== false && (typeof s.fx === 'number' || s.col)) ? 'on' : undefined;
+}
+
 /**
  * WLED's timers each run a preset at a time of day; ChromaBay turns on once and off once. So one
  * timer whose preset turns the light on and one whose preset turns it off become the schedule.
  */
-function wledScheduleToChromaBay(cfg: any, presetsFile: any, presets: WledPresets | undefined, warnings: string[]): DeviceSettingsPatch {
-  const timers: any[] = (Array.isArray(cfg?.timers?.ins) ? cfg.timers.ins : [])
-    .filter((t: any) => t && (t.en === 1 || t.en === true) && num(t.macro) && (num(t.dow) ?? 127) & 127);
+function wledScheduleToChromaBay(cfg: any, presets: any, warnings: string[]): DeviceSettingsPatch {
+  const timers = activeTimers(cfg);
   if (!timers.length) return {};
-  if (!presets) { warnings.push('WLED had timers; set the on/off times under Schedule (without its presets.json there is no telling which is which).'); return {}; }
-  const turns = (id: number): 'on' | 'off' | undefined => {
-    if (presets.off.includes(id)) return 'off';
-    if (presets.patterns.some((p) => p.id === id) || presets.playlists.some((p) => p.id === id) || presetsFile?.[id]?.on === true) return 'on';
-    return undefined;
-  };
+  if (!isWledPresets(presets)) { warnings.push('WLED had timers; set the on/off times under Schedule (without its presets.json there is no telling which is which).'); return {}; }
+  const turns = (id: number) => presetTurns(presets[id]);
   const daily = timers.filter((t) => (num(t.hour) ?? 0) < 24 && allYear(t));
   const on = daily.filter((t) => turns(t.macro) === 'on'), off = daily.filter((t) => turns(t.macro) === 'off');
   if (!on.length || !off.length) {
@@ -441,14 +440,12 @@ export function describeWledImport(w: WledImport): string {
   const leds = height > 1 && w.layouts.length
     ? `${width}×${height} ${w.config.strips.map(where).join(' + ').replace(/ \+ on /g, ' + ')}`
     : w.config.strips.map((s) => `${shape(s)} ${where(s)}`).join(', ');
-  const n = w.presets?.patterns.length ?? 0;
   return `${w.name ? `“${w.name}”: ` : ''}${[
     leds, `brightness ${w.config.globalBrightness}`,
     w.layouts.length ? 'custom layout' : '',
     w.audio?.en ? `${w.audio.type === 5 ? 'PDM' : 'I2S'} mic on GPIO ${w.audio.sd}` : '',
     w.power ? `limited to ${w.power.maxma} mA` : '',
     w.settings?.sen ? `on at ${clock(w.settings.son!)} and off at ${clock(w.settings.sof!)}` : '',
-    n ? `${n} preset${n > 1 ? 's' : ''} as patterns` : '',
   ].filter(Boolean).join(', ')}`;
 }
 const clock = (m: number) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
@@ -470,10 +467,8 @@ export function sortWledFiles(texts: { name: string; text: string }[]): { cfg?: 
   let cfg: string | undefined;
   for (const { name, text } of texts) {
     const j = parsed(text);
-    const pal = /palette(\d+)/i.exec(name);
     if (j?.hw?.led) cfg = text;
     else if (Array.isArray(j?.map)) files.ledmap = text;
-    else if (Array.isArray(j?.palette) && pal) (files.palettes ??= [])[+pal[1]] = j;
     else if (Array.isArray(j) && j.every((v) => typeof v === 'number')) files.gaps = text;
     else if (isWledPresets(j)) files.presets = text;
     else unknown.push(name);

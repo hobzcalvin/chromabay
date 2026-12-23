@@ -1,11 +1,10 @@
 // Read everything ChromaBay can use from a WLED that is still running WLED, over the network:
-// its configuration, matrix gaps, ledmap, presets and custom palettes. WLED answers any page
+// its configuration, matrix gaps and ledmap (and presets.json, for what its timers do). WLED answers any page
 // (Access-Control-Allow-Origin: *), so all it takes is a connection to it: the app has one, and
 // so has a Chromium browser once the person allows local network access.
 import { Capacitor } from '@capacitor/core';
 import { canUseWebWifi } from './localNetworkAccess';
-import { isWledPresets } from './wledPresets';
-import type { WledFiles } from './wledImport';
+import { hasWledTimers, isWledPresets, type WledFiles } from './wledImport';
 
 export interface WledDump {
   cfg: unknown;
@@ -79,13 +78,9 @@ export async function fetchFromWled(address: string, onProgress?: (what: string)
     const gaps = await optional('/2d-gaps.json');
     if (Array.isArray(gaps)) files.gaps = gaps;
   }
-  onProgress?.('presets');
-  const presets = await optional('/presets.json');
-  if (isWledPresets(presets)) files.presets = presets;
-  const palettes = Math.min(10, Number(info.json?.cpalcount) || 0);
-  for (let k = 0; k < palettes; k++) {
-    const p = await optional(`/palette${k}.json`);
-    if (p) (files.palettes ??= [])[k] = p;
+  if (hasWledTimers(cfg.json)) {
+    const presets = await optional('/presets.json');
+    if (isWledPresets(presets)) files.presets = presets;
   }
   const text = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
   return { cfg: cfg.json, files, arch: text(info.json?.arch), version: text(info.json?.ver), name: text(info.json?.name) };

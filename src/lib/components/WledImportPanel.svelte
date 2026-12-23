@@ -1,10 +1,10 @@
 <script lang="ts">
-  // Import from WLED by hand: from its backup files (cfg.json, presets.json, ledmap.json... pick
+  // Import from WLED by hand: from its backup files (cfg.json, ledmap.json... pick
   // any of them at once), from a WLED still running on the network, or what the converter saved
   // before flashing. Most conversions don't need this: the app applies WLED's settings by itself
   // on first connect (wledMigration.ts). Picking files is an explicit request, so it's written to
   // the device right away; a WLED on the network may be another board with other pins, so there
-  // you choose what to take.
+  // you see what was found first.
   //
   // Lives under Firmware in the Hardware tab. It writes the same `settings.ledConfig` the LEDs
   // tab edits; that tab isn't mounted meanwhile, and re-reads the config and layouts when you
@@ -15,8 +15,7 @@
     wledConfigToChromaBay, wledLedmapToLayout, describeWledImport, loadSavedWledImport, clearSavedWledImport, sortWledFiles,
     withoutNetworkStrips, type WledImport,
   } from '$lib/wledImport';
-  import { applyWledImport, saveWledPatterns, wledPresetsForStrip } from '$lib/wledMigration';
-  import { wledPresetWarnings, type WledPresets } from '$lib/wledPresets';
+  import { applyWledImport } from '$lib/wledMigration';
   import { canFetchFromWled, fetchFromWled, isEsp8266 } from '$lib/wledFetch';
   import { NETWORK_OUTPUT_FEAT } from '$lib/ble';
 
@@ -66,23 +65,7 @@
       rename: false, info, configDone: true, clearLayouts: true, onLayout: (i, l) => recordStripLayout(deviceId, i, l),
     });
     wledWarnings = [...r.warnings, ...failed];
-    if (r.presets) await installPresets(r.presets, r.bootPreset);
     wledMsg = `Imported from ${from} and saved to the device: ${describeWledImport(r)}.`;
-  }
-
-  async function installPresets(presets: WledPresets, boot?: number) {
-    const install = await saveWledPatterns(presets, boot);
-    if (!install) return 0;
-    wledMsg = `Putting ${presets.patterns.length} preset${presets.patterns.length > 1 ? 's' : ''} on the device…`;
-    wledWarnings = [...wledWarnings, ...await install(deviceId)];
-    return presets.patterns.length;
-  }
-
-  async function onlyPresets(presets: WledPresets | undefined, from: string) {
-    if (!presets) throw new Error(`No presets in ${from}.`);
-    wledWarnings = wledPresetWarnings(presets);
-    const n = await installPresets(presets);
-    wledMsg = n ? `${n} preset${n > 1 ? 's' : ''} from ${from} ${n > 1 ? 'are' : 'is'} now in My Patterns.` : `No preset in ${from} is a look ChromaBay can show.`;
   }
 
   async function onWledFile(e: Event) {
@@ -95,21 +78,13 @@
       const { cfg, files } = sortWledFiles(texts);
       const names = picked.map((f) => f.name).join(' + ');
       if (cfg) return applyWled(wledConfigToChromaBay(cfg, files), names);
-      if (!files.ledmap && !files.presets) throw new Error("Those files aren't WLED's cfg.json, presets.json or ledmap.json.");
+      if (!files.ledmap) throw new Error("Those files aren't WLED's cfg.json or ledmap.json.");
       const s0 = settings.ledConfig?.strips?.[0];
-      const done: string[] = [];
-      if (files.ledmap) {
-        const lay = wledLedmapToLayout(files.ledmap, s0?.width && s0?.height ? { width: s0.width, height: s0.height } : undefined);
-        if (!lay) throw new Error("That ledmap.json couldn't be read.");
-        await uploadStripLayout(deviceId, 0, lay);
-        recordStripLayout(deviceId, 0, lay);
-        done.push(`Layout ${lay.width}×${lay.height} from ${names} saved on strip 1.`);
-      }
-      if (files.presets) {
-        await onlyPresets(wledPresetsForStrip(files.presets, s0, files), names);
-        done.push(wledMsg);
-      }
-      wledMsg = done.join(' ');
+      const lay = wledLedmapToLayout(files.ledmap, s0?.width && s0?.height ? { width: s0.width, height: s0.height } : undefined);
+      if (!lay) throw new Error("That ledmap.json couldn't be read.");
+      await uploadStripLayout(deviceId, 0, lay);
+      recordStripLayout(deviceId, 0, lay);
+      wledMsg = `Layout ${lay.width}×${lay.height} from ${names} saved on strip 1.`;
     });
   }
 
@@ -128,10 +103,9 @@
     wledMsg = '';
     if (isEsp8266(d.arch)) wledWarnings = ['That WLED runs on an ESP8266, whose GPIO numbers differ from this board\'s: check the pins on the LEDs tab afterwards.'];
   });
-  const useFound = (presetsOnly: boolean) => run(async () => {
+  const useFound = () => run(async () => {
     if (!found) return;
-    const { imp, from } = found;
-    await (presetsOnly ? onlyPresets(imp.presets, from) : applyWled(imp, from));
+    await applyWled(found.imp, found.from);
     found = null;
   });
 </script>
@@ -145,7 +119,7 @@
       <button class="btn" onclick={() => { clearSavedWledImport(); wledSaved = null; }} disabled={busy}>Discard</button>
     </div>
   {/if}
-  <p class="note">A board converted from WLED brings its settings and presets over by itself when you first connect. To import by hand, pick WLED's backups (Config → Security &amp; Updates → Backup configuration and Backup presets), and its <code>ledmap.json</code> or <code>2d-gaps.json</code> if you made one. They are saved to this device straight away; presets become patterns.</p>
+  <p class="note">A board converted from WLED brings its settings over by itself when you first connect. To import by hand, pick WLED's backup (Config → Security &amp; Updates → Backup configuration), and its <code>ledmap.json</code> or <code>2d-gaps.json</code> if you made one. They are saved to this device straight away. If WLED had timers, add its presets backup too: it says which ones turn the light on and off.</p>
   <label class="btn file-btn" class:off={busy}>
     Choose WLED files…
     <input type="file" accept=".json,application/json" multiple onchange={onWledFile} disabled={busy} hidden />
@@ -163,8 +137,8 @@
   {#if found}
     <p class="note">Found {describeWledImport(found.imp)}.</p>
     <div class="actions">
-      <button class="btn primary" onclick={() => useFound(false)} disabled={busy}>Use all of it</button>
-      {#if found.imp.presets?.patterns.length}<button class="btn" onclick={() => useFound(true)} disabled={busy}>Only the presets</button>{/if}
+      <button class="btn primary" onclick={useFound} disabled={busy}>Use these settings</button>
+      <button class="btn" onclick={() => (found = null)} disabled={busy}>Discard</button>
     </div>
   {/if}
   <div aria-live="polite">
