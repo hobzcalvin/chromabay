@@ -53,7 +53,10 @@
 //  14 "ptl", TXT "lead" and the JSON layout document's "id" are written like device info "id"
 //     (they had the bytes reversed); a networked strip there's no memory for says "nst":"nomem",
 //     and "ptstrips" entries say "nomem":1
-#define FIRMWARE_FEATURES 14
+//  15 WLED migration, the rest of it: LAYOUT_GET [0xFB][file][part] serves presets.json (0),
+//     2d-gaps.json (1) and palette0..9.json (2..11) in 8 KB parts; 0xFC keeps WLED's WiFi
+//     network and password as the device's own, if it has none, and answers one byte (1 = kept)
+#define FIRMWARE_FEATURES 15
 
 // --- Firmware Signature Verification ---
 // ECDSA P-256 Public Key (Raw 64-byte format: 32-byte X + 32-byte Y coordinates)

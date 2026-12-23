@@ -14,12 +14,15 @@
   import FirmwareDownloads from './FirmwareDownloads.svelte';
   import { firmwareRegistryUrl } from '$lib/channel';
   import { wledConfigToChromaBay, describeWledImport, saveWledImport } from '$lib/wledImport';
+  import { fetchFromWled, wledHost, wledChip, isEsp8266, type WledDump } from '$lib/wledFetch';
 
   const isNative = Capacitor.getPlatform() !== 'web';
   // Main's firmware, or the experimental channel picked on the Devices page ($lib/channel.ts).
   const REGISTRY_URL = firmwareRegistryUrl();
 
   let open = $state(false);
+  // Where the WLED is: its own access point, or its address on the network we're both on.
+  let address = $state(WLED_AP_HOST);
   let cached = $state<{ key: string; version: string; date: string; cachedAt: number }[]>([]);
   let preparing = $state(false);
   // Cache key of the image resolved for a WLED board (set once the registry is reachable).
@@ -42,6 +45,10 @@
     if (open && isNative) prepare();
   }
 
+  /** The image for a chip other than the classic ESP32: the newest cached no-WiFi build for it. */
+  const cachedFor = (chip: string) =>
+    chip === 'esp32' ? target : cached.find((c) => c.key.endsWith(`/${chip}/firmware-nowifi.bin`)) ?? null;
+
   // Fetch the ChromaBay firmware and stash it locally so the conversion works once we're
   // joined to the WLED device's WiFi (which has no internet). Needs internet, so we do it
   // the moment this section opens. WLED boards are classic ESP32 with ≥1.4MB app slots, so
@@ -62,37 +69,42 @@
     finally { preparing = false; }
   }
 
-  async function convert() {
-    if (!target) { message = 'Firmware not ready. Connect to the internet and reopen this section.'; result = 'error'; return; }
-    const fw = await getFirmware(target.version, target.key);
-    if (!fw) { message = 'Firmware could not be read. Connect to the internet and reopen this section.'; result = 'error'; return; }
+  function fail(text: string) { message = text; result = 'error'; busy = false; }
 
-    busy = true; result = 'idle'; message = '';
-    // Keep WLED's own settings (LED count, pins, chipset, name…) before they're overwritten, so
-    // the device's LED settings can offer them once it runs ChromaBay. Best effort: a failure
-    // here never blocks the conversion (a cfg.json can still be imported by hand later).
+  async function convert() {
+    const host = wledHost(address);
+    if (!host) return fail("That isn't an address. Use the one that opens WLED in a browser, like 192.168.1.20.");
+    if (!target) return fail('Firmware not ready. Connect to the internet and reopen this section.');
+
+    busy = true; result = 'idle'; message = 'Reading its WLED settings…';
+    // Keep WLED's own settings and presets before they're overwritten, so the device can have
+    // them once it runs ChromaBay. Best effort: a failure here never blocks the conversion.
     let keptNote = '';
+    let dump: WledDump | null = null;
     try {
-      const ctl = new AbortController();
-      const t = setTimeout(() => ctl.abort(), 4000);
-      const resp = await fetch(`http://${WLED_AP_HOST}/json/cfg`, { signal: ctl.signal });
-      clearTimeout(t);
-      const cfg = await resp.json();
-      let ledmap: unknown;
-      try { const r = await fetch(`http://${WLED_AP_HOST}/ledmap.json`, { signal: AbortSignal.timeout(3000) }); if (r.ok) ledmap = await r.json(); } catch { /* no ledmap */ }
-      const parsed = wledConfigToChromaBay(cfg, ledmap);
-      saveWledImport(cfg, ledmap);
+      dump = await fetchFromWled(host);
+      const parsed = wledConfigToChromaBay(dump.cfg, dump.files);
+      saveWledImport(dump.cfg, dump.files);
       keptNote = ` Its WLED settings (${describeWledImport(parsed)}) will be applied automatically when you connect to it.`;
     } catch (e) {
       console.warn('[WLED convert] could not read WLED config (continuing):', e);
     }
+    // The wrong chip's image would only be refused, or worse. WLED says which chip it runs on;
+    // one too old to say is a classic ESP32 (or an ESP8266, whose WLED refuses the image).
+    if (isEsp8266(dump?.arch)) return fail("That board has an ESP8266, which can't run ChromaBay; nothing was changed. You can move its settings and presets to an ESP32: connect that, then Show Settings → Firmware → Import from WLED.");
+    if (dump?.arch && !wledChip(dump.arch)) return fail(`There is no ChromaBay firmware for that board's chip (${dump.arch}); nothing was changed.`);
+    if ((dump?.cfg as any)?.ota?.lock) return fail("WLED's wireless updates are locked. Unlock them in WLED (Config → Security & Updates), then try again.");
+    const image = cachedFor(wledChip(dump?.arch) ?? 'esp32');
+    if (!image) return fail(`The firmware for that board's chip (${dump?.arch}) isn't on this phone yet. Connect to the internet and reopen this section.`);
+    const fw = await getFirmware(image.version, image.key);
+    if (!fw) return fail('Firmware could not be read. Connect to the internet and reopen this section.');
     try {
-      const r = await flashFirmwareViaWledHttp(fw.bin, undefined, (m) => (message = m));
+      const r = await flashFirmwareViaWledHttp(fw.bin, host, (m) => (message = m));
       result = r.confirmed ? 'confirmed' : 'sent';
       message += keptNote;
     } catch (e: any) {
       result = 'error';
-      message = `Couldn't reach the device. Make sure you're joined to its "${WLED_AP_SSID}" WiFi. (${e?.message ?? e})`;
+      message = `Couldn't reach the device. Make sure you're joined to its "${WLED_AP_SSID}" WiFi, or on the same network as it. (${e?.message ?? e})`;
     } finally {
       busy = false;
     }
@@ -114,8 +126,9 @@
           <h5>Let the app do it</h5>
           <p class="lead">Flash ChromaBay onto a WLED board over its WiFi — no cable.</p>
           <ol>
-            <li>In <strong>Settings → WiFi</strong>, join the WLED device's network
-              <code>{WLED_AP_SSID}</code> (password <code>{WLED_AP_PASS}</code>), then come back here.</li>
+            <li>If the WLED device is on your WiFi, enter its address below. Otherwise, in
+              <strong>Settings → WiFi</strong>, join its own network <code>{WLED_AP_SSID}</code>
+              (password <code>{WLED_AP_PASS}</code>), then come back here and leave the address as it is.</li>
             <li>Tap <strong>Convert</strong>. The device reboots into ChromaBay when it's done.</li>
           </ol>
           {#if preparing}
@@ -125,13 +138,16 @@
           {:else}
             <p class="cached">✓ Firmware ready.</p>
           {/if}
+          <label class="address">Address
+            <input type="text" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" bind:value={address} disabled={busy} />
+          </label>
           <button class="btn primary" onclick={convert} disabled={busy || !ready}>
             {busy ? 'Uploading…' : 'Convert this device'}
           </button>
           {#if message}
             <p class="msg" class:ok={result === 'confirmed'} class:sent={result === 'sent'} class:err={result === 'error'}>{message}</p>
           {/if}
-          <p class="fineprint">Best for classic ESP32 boards; for ESP32-S3/C3 use the manual method below.
+          <p class="fineprint">For ESP32, ESP32-S3 and ESP32-C3 boards. ESP8266 boards can't run ChromaBay.
             Confirmation is best-effort — WLED reboots mid-reply, so if the board restarts and its
             LEDs change, it worked. (New; unverified on hardware.)</p>
         </div>
@@ -144,7 +160,7 @@
           <li>Download the ChromaBay <strong>firmware .bin</strong> for your board's chip (below).</li>
           <li>Open the device's WLED web UI (e.g. <code>http://4.3.2.1</code> on its AP, or its IP on your network).</li>
           <li>Go to <strong>Config → Security &amp; Updates</strong> and, under <strong>Manual OTA update</strong>, choose the ChromaBay file and upload. WLED reboots into ChromaBay.</li>
-          <li>Connect to it in this app. WLED's settings (LED outputs, brightness, name, button, and its <code>ledmap.json</code> layout) are still on the board and are applied automatically. If they don't come across, import WLED's <code>cfg.json</code> (from <strong>Backup configuration</strong>) under the device's <strong>Show Settings → LED Configuration → Import from WLED</strong>.</li>
+          <li>Connect to it in this app. WLED's settings and presets are still on the board and are applied automatically. If they don't come across, import WLED's backups (<strong>Backup configuration</strong> and <strong>Backup presets</strong>, best saved before you start) under the device's <strong>Show Settings → Firmware → Import from WLED</strong>.</li>
         </ol>
         <FirmwareDownloads kind="app" />
       </div>
@@ -196,6 +212,9 @@
   .dl { color: #93c5fd; font-weight: 600; }
   .warn { color: #fbbf24; }
   .cached { opacity: 0.85; }
+  .address { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.75rem; }
+  .address input { flex: 1; min-width: 0; max-width: 16rem; padding: 0.45rem 0.6rem; border-radius: 8px; font: inherit;
+    font-size: 1rem; color: inherit; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.2); }
   .msg { margin-top: 0.6rem; }
   .msg.ok { color: #4ade80; }
   .msg.sent { color: #93c5fd; }

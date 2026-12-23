@@ -231,7 +231,8 @@ static uint16_t currentConnHandle = 0xFFFF;
 // LED Configuration Characteristics
 // A board converted from WLED over the air keeps WLED's partition table and its LittleFS, so
 // WLED's own /cfg.json and /ledmap*.json are still here on ChromaBay's first boot. The app
-// reads them (LAYOUT_GET 0xF0..0xFA) and applies the settings, then retires them (0xFF).
+// reads them (LAYOUT_GET 0xF0..0xFA, and 0xFB for the rest) and applies the settings, then
+// retires them (0xFF).
 // Parsing lives in the app (src/lib/wledImport.ts) to keep JSON out of the firmware.
 static volatile bool gHasWledFiles = false;
 static const uint8_t WLED_FILE_CFG = 0xF0, WLED_FILE_LEDMAP = 0xF1, WLED_FILE_LAST = 0xFA, WLED_RETIRE = 0xFF;
@@ -243,6 +244,17 @@ static void wledFilePath(uint8_t code, char* out, size_t n) {
     else if (code == WLED_FILE_LEDMAP) snprintf(out, n, "/ledmap.json");
     else snprintf(out, n, "/ledmap%u.json", (unsigned)(code - WLED_FILE_LEDMAP));
 }
+// The other files, by number: [0xFB][file][part], WLED_PART_SIZE bytes a part (a short or empty
+// part is the last one), since a presets.json can outgrow both a frame's u16 total and the heap.
+static const uint8_t WLED_FILE_MORE = 0xFB, WLED_TAKE_WIFI = 0xFC;
+static const uint8_t WLED_MORE_COUNT = 12; // presets, 2D gaps, custom palettes 0..9
+static const size_t  WLED_PART_SIZE = 8192;
+static void wledMorePath(uint8_t file, char* out, size_t n) {
+    if (file == 0) snprintf(out, n, "/presets.json");
+    else if (file == 1) snprintf(out, n, "/2d-gaps.json");
+    else snprintf(out, n, "/palette%u.json", (unsigned)(file - 2));
+}
+static volatile uint8_t layoutGetFile = 0, layoutGetPart = 0; // arguments of WLED_FILE_MORE
 static volatile int layoutGetRequest = -1;                // strip index requested via LAYOUT_GET write, -1 = none
 static volatile uint8_t libraryDumpRequest = 0;     // 1 = whole library, 2 = current pattern only           // set by LIBRARY_DUMP write, served from loop()
 
@@ -1520,6 +1532,8 @@ static void onLayoutSetWrite(const uint8_t* data, size_t len, Endpoints::Link& l
 static void onLayoutGetWrite(const uint8_t* data, size_t len, Endpoints::Link& link) {
     (void)data; (void)len; (void)link;
         std::string value((const char*)data, len);
+        layoutGetFile = value.length() >= 2 ? (uint8_t)value[1] : 0;
+        layoutGetPart = value.length() >= 3 ? (uint8_t)value[2] : 0;
         if (value.length() >= 1) layoutGetRequest = (uint8_t)value[0];
     }
 
@@ -2943,6 +2957,48 @@ void processReceivedLayout() {
     layoutRxStripIndex = 0xFF;
 }
 
+// The first string value of `"key":"..."` in a WLED JSON file, after `section` ("" = anywhere).
+// WLED writes both files itself, compact and in a fixed order; this isn't a JSON parser.
+static String wledJsonString(const char* path, const char* section, const char* key) {
+    if (!LittleFS.exists(path)) return "";
+    File f = LittleFS.open(path, FILE_READ);
+    if (!f) return "";
+    String out;
+    if (!*section || f.find(section)) {
+        String k = String("\"") + key + "\"";
+        if (f.find(k.c_str()) && f.find(":") && f.find("\"")) {
+            while (f.available() && out.length() < 64) {
+                char c = (char)f.read();
+                if (c == '"') { f.close(); return out; }
+                if (c == '\\') {
+                    c = (char)f.read();
+                    // WLED's writer escapes only control characters this way; none belong here.
+                    if (c != '"' && c != '\\' && c != '/') break;
+                }
+                out += c;
+            }
+        }
+    }
+    f.close();
+    return ""; // not there, cut short, or longer than WiFi allows
+}
+
+// Keep WLED's WiFi network as ChromaBay's, so switching to WiFi later needs no typing. The
+// device reads the password itself (/wsec.json); it is never sent to the app. Bluetooth stays
+// the active mode, and a network that is already set stays.
+static bool takeWledWifi() {
+    if (gSettings.wifiSsid.length()) return false;
+    String ssid = wledJsonString("/cfg.json", "\"nw\"", "ssid");
+    if (!ssid.length() || ssid.length() > 32 || ssid == "Your_Network") return false;
+    String pass = wledJsonString("/wsec.json", "\"nw\"", "psk");
+    if (pass.length() && pass.length() < 8) return false;
+    gSettings.wifiSsid = ssid;
+    gSettings.wifiPass = pass;
+    DeviceSettings::save(gSettings);
+    Serial.println("[WLED] Kept WLED's WiFi network");
+    return true;
+}
+
 // Respond to a LAYOUT_GET request: NOTIFY the requested strip's /layout_<i>.bin back to the
 // app, chunked as [u16 totalLen][u16 offset][bytes] (same framing as upload). totalLen==0
 // means "no layout" (grid mapping). Runs from loop() so file IO doesn't block the BLE task.
@@ -2957,8 +3013,10 @@ void processLayoutGetRequest() {
         // Keep WLED's files (renamed) rather than delete them: going back to WLED later can
         // restore them by hand, and the import isn't offered again.
         char from[24], to[32];
-        for (uint8_t c = WLED_FILE_CFG; c <= WLED_FILE_LAST; c++) {
-            wledFilePath(c, from, sizeof(from));
+        const int n = WLED_FILE_LAST - WLED_FILE_CFG + 1;
+        for (int k = 0; k < n + WLED_MORE_COUNT; k++) {
+            if (k < n) wledFilePath((uint8_t)(WLED_FILE_CFG + k), from, sizeof(from));
+            else wledMorePath((uint8_t)(k - n), from, sizeof(from));
             if (!LittleFS.exists(from)) continue;
             snprintf(to, sizeof(to), "/wled%s", from + 1); // /cfg.json -> /wledcfg.json
             LittleFS.remove(to);
@@ -2970,6 +3028,13 @@ void processLayoutGetRequest() {
         Endpoints::notify(CHARACTERISTIC_UUID_LAYOUT_GET, hdr, 4);
         Serial.println("[WLED] Imported files retired");
         return;
+    } else if (idx == WLED_TAKE_WIFI) {
+        uint8_t reply[5] = {1, 0, 0, 0, (uint8_t)(takeWledWifi() ? 1 : 0)};
+        Endpoints::notify(CHARACTERISTIC_UUID_LAYOUT_GET, reply, 5);
+        return;
+    } else if (idx == WLED_FILE_MORE) {
+        if (layoutGetFile < WLED_MORE_COUNT) wledMorePath(layoutGetFile, path, sizeof(path));
+        else path[0] = 0;
     } else if (idx >= WLED_FILE_CFG && idx <= WLED_FILE_LAST) {
         wledFilePath((uint8_t)idx, path, sizeof(path));
         maxLen = 60000; // a large ledmap; totalLen is a u16
@@ -2986,10 +3051,14 @@ void processLayoutGetRequest() {
             memcpy(data, doc.data(), doc.size());
             len = doc.size();
         }
-    } else if (LittleFS.exists(path)) {
+    } else if (path[0] && LittleFS.exists(path)) {
         File f = LittleFS.open(path, FILE_READ);
         if (f) {
             size_t sz = f.size();
+            if (idx == WLED_FILE_MORE) { // one part of it
+                const size_t from = (size_t)layoutGetPart * WLED_PART_SIZE;
+                sz = from < sz && f.seek(from) ? min(sz - from, WLED_PART_SIZE) : 0;
+            }
             if (sz > 0 && sz <= maxLen) {
                 data = (uint8_t*)malloc(sz);
                 if (data && f.readBytes((char*)data, sz) == sz) len = sz;
@@ -3397,7 +3466,7 @@ static String groupStatusJson(); // Play together's state for the app (defined w
 static String commSettingsJson() {
     String j = "{";
     j += "\"mode\":\"" + String(gSettings.commMode == DeviceSettings::COMM_WIFI ? "wifi" : "ble") + "\",";
-    j += "\"ssid\":\"" + gSettings.wifiSsid + "\",";
+    j += "\"ssid\":\"" + jsonEscape(gSettings.wifiSsid.c_str()) + "\",";
     j += "\"hasPass\":" + String(gSettings.wifiPass.length() > 0 ? 1 : 0) + ",";
     j += "\"fallback\":" + String(gSettings.wifiFallback) + ",";
     j += "\"sleep\":" + String(gSettings.sleepMinutes) + ",";

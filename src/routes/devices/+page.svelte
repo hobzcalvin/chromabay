@@ -618,6 +618,9 @@
     if (wled) {
       notice = `Kept your WLED settings: ${wled.summary}.${wled.warnings.length ? ' ' + wled.warnings.join(' ') : ''}`;
       try { await loadCore(deviceId, true); } catch (e) { console.error('reload after WLED import failed', e); }
+      // The presets take a while over Bluetooth: the card shows meanwhile.
+      wled.installPresets?.().then((problems) => { if (problems.length) notice = problems.join(' '); })
+        .catch((e) => { console.error('WLED presets failed', e); notice = "WLED's presets are in My Patterns, but couldn't be put on the device."; });
     }
 
     // Core loaded → reveal the full card. Remaining loads refine it in place (best-effort).

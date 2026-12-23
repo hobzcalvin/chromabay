@@ -210,18 +210,23 @@ export const scenarios = [
 
   {
     name: 'wled-migration',
-    what: 'a board converted from WLED over the air still has WLED\'s LittleFS: ChromaBay mounts it without formatting, reports "wled":1 (feat 8), serves cfg.json and ledmap.json byte for byte over LAYOUT_GET, and retires them on request so a reboot no longer offers them',
+    what: 'a board converted from WLED over the air still has WLED\'s LittleFS: ChromaBay mounts it without formatting, reports "wled":1 (feat 8), serves cfg.json and ledmap.json byte for byte over LAYOUT_GET, a long presets.json in parts, takes on WLED\'s WiFi without ever sending the password (feat 15), and retires the files on request so a reboot no longer offers them',
     async run() {
       // WLED's filesystem as an OTA conversion leaves it: WLED's files, nothing of ChromaBay's.
-      const cfg = JSON.stringify({ rev: [1, 0], id: { name: 'Porch Lights' },
+      const cfg = JSON.stringify({ rev: [1, 0], id: { name: 'Porch Lights' }, nw: { ins: [{ ssid: 'Home "2"', pskl: 11 }] }, ap: { ssid: 'WLED-AP' },
         hw: { led: { total: 64, ins: [{ start: 0, len: 64, pin: [8], order: 0, type: 22 }], matrix: { panels: [{ w: 8, h: 8, s: true }] } }, btn: { ins: [{ type: 2, pin: [0] }] } },
         light: { gc: { col: 2.8 } }, def: { bri: 77 }, pad: 'x'.repeat(1500) }); // > 8 BLE chunks
+      // Longer than one 8 KB part.
+      const presets = JSON.stringify({ 0: {}, 1: { n: 'Evening', on: true, bri: 128, seg: [{ start: 0, stop: 64, fx: 9 }], pad: 'y'.repeat(9000) } });
+      const wsec = JSON.stringify({ nw: { ins: [{ psk: 'p"ss\\word1' }] }, ap: { psk: 'wled1234' } });
       const ledmap = JSON.stringify({ n: 'snake', width: 8, height: 8, map: Array.from({ length: 64 }, (_, i) => 63 - i) });
       const fsDir = path.join(OUT_DIR, `${this.name}.fs`);
       fs.rmSync(fsDir, { recursive: true, force: true });
       fs.mkdirSync(fsDir, { recursive: true });
       fs.writeFileSync(path.join(fsDir, 'cfg.json'), cfg);
       fs.writeFileSync(path.join(fsDir, 'ledmap.json'), ledmap);
+      fs.writeFileSync(path.join(fsDir, 'presets.json'), presets);
+      fs.writeFileSync(path.join(fsDir, 'wsec.json'), wsec);
       const part = fs.readFileSync(path.join(ROOT, 'esp32/partitions-8mb.csv'), 'utf8').split('\n')
         .map((l) => l.split(',').map((x) => x.trim())).find((r) => r[0] === 'spiffs');
       const fsOff = parseInt(part[3], 16), fsSize = parseInt(part[4], 16);
@@ -242,12 +247,15 @@ export const scenarios = [
       fs.writeFileSync(converted, flash);
 
       const h = await handles(S3);
-      const I = need(h, 'DEVICE_INFO').handle, L = need(h, 'LAYOUT_GET');
+      const I = need(h, 'DEVICE_INFO').handle, L = need(h, 'LAYOUT_GET'), C = need(h, 'COMM_CONFIG').handle;
       const sc = new Script().connect(CONNECT).mtu(3.05, 517).subscribe(3.1, L.ccc)
         .readLong(3.5, I)
-        .write(3.6, L.handle, [0xf0]).write(5.0, L.handle, [0xf1]).write(6.0, L.handle, [0xff])
-        .readLong(6.5, I).reboot(7.0).connect(10.5).mtu(10.55, 517).readLong(11.0, I);
-      const run = await runEmu({ name: this.name, images: { flashImage: converted, app: s3.app, elf: s3.elf }, ble: true, board: 'atech14', script: sc, seconds: 11.5 });
+        .write(3.6, L.handle, [0xf0]).write(4.6, L.handle, [0xf1])
+        .write(5.2, L.handle, [0xfb, 0, 0]).write(6.6, L.handle, [0xfb, 0, 1]).write(6.9, L.handle, [0xfb, 1, 0])
+        .write(7.1, L.handle, [0xfc]).write(7.4, L.handle, [0xfc]).readLong(7.6, C)
+        .write(7.8, L.handle, [0xff])
+        .readLong(8.2, I).reboot(8.6).connect(12.1).mtu(12.15, 517).readLong(12.6, I);
+      const run = await runEmu({ name: this.name, images: { flashImage: converted, app: s3.app, elf: s3.elf }, ble: true, board: 'atech14', script: sc, seconds: 13.1 });
       checkHealthy(run, { expectedResets: 1 });
       check(run.has('LittleFS mounted', 0) && !run.has('formatting', 0),
         () => `WLED's filesystem was not mounted as is:\n${run.console(0).filter((l) => /LittleFS|WLED/.test(l)).join('\n')}`, run);
@@ -267,15 +275,21 @@ export const scenarios = [
         f.value.copy(cur.buf, off, 4); cur.got += f.value.length - 4;
       }
       const text = (a) => (a && a.buf ? a.buf.toString('utf8') : '');
-      check(answers.length === 3, `expected three answers (cfg.json, ledmap.json, retire ack), got ${answers.length}`, run);
+      check(answers.length === 8, `expected eight answers (cfg, ledmap, presets in two parts, no gaps file, WiFi twice, retire ack), got ${answers.length}`, run);
       check(answers[0].got === cfg.length && text(answers[0]) === cfg, () => `cfg.json came back as ${answers[0].got} bytes, differing from the ${cfg.length} on flash`, run);
       check(text(answers[1]) === ledmap, 'ledmap.json came back different', run);
-      check(answers[2].length === 0, 'the retire request was not acknowledged with an empty answer', run);
+      check(answers[2].got === 8192 && text(answers[2]) + text(answers[3]) === presets, () => `presets.json came back as ${answers[2].got} + ${answers[3].got} bytes, differing from the ${presets.length} on flash`, run);
+      check(answers[4].length === 0, 'a file WLED never made was not answered with nothing', run);
+      check(answers[5].buf?.[0] === 1 && answers[6].buf?.[0] === 0, 'WiFi: expected "kept", then "already set"', run);
+      const comm = json(run, oneRead(run, C, 7.6, 'settings'), 'settings');
+      check(comm.ssid === 'Home "2"' && !!comm.hasPass && comm.mode === 'ble', () => `settings after taking WLED's WiFi: ${JSON.stringify(comm)}`, run);
+      check(!run.bleOf('notify').some((n) => n.value.includes('ss\\word1')) && !run.console(0).some((l) => l.includes('word1')), 'the WiFi password left the device', run);
+      check(answers[7].length === 0, 'the retire request was not acknowledged with an empty answer', run);
       check(run.has('[WLED] Imported files retired', 0), 'the device did not log retiring the files', run);
 
-      const after = json(run, oneRead(run, I, 6.5, 'device info after retiring'), 'device info');
+      const after = json(run, oneRead(run, I, 8.2, 'device info after retiring'), 'device info');
       check(after.wled === undefined, `device info still offers WLED's files after retiring: ${JSON.stringify(after)}`, run);
-      const rebooted = json(run, oneRead(run, I, 11.0, 'device info after reboot'), 'device info');
+      const rebooted = json(run, oneRead(run, I, 12.6, 'device info after reboot'), 'device info');
       check(rebooted.wled === undefined && !run.has("[WLED] Found WLED's cfg.json", 1), 'after a reboot WLED\'s files are offered again', run);
     },
   },

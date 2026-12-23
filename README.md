@@ -59,7 +59,8 @@ Any common ESP32 dev board plus an addressable LED strip works. The simplest way
    **Show Settings**, and pick a pattern.
 
 Already running [WLED](https://kno.wled.ge/)? Use **Convert a WLED device** instead. No cable
-needed.
+needed, and its settings and presets come along
+([what does and doesn't](documentation/WLED_MIGRATION.md)).
 
 > **Browser support:** Bluetooth uses Web Bluetooth, which works in Chrome and Edge on desktop and
 > in Chrome on Android. The native Android app isn't in Google Play yet; Chrome on Android runs the full web app,

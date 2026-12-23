@@ -6,6 +6,7 @@
 // (WLED ledmap) at the layout's W×H with only its mapped cells lit. A StripShape carries just
 // enough to draw that: the size, which cells hold an LED, and the wiring for matrices whose LED
 // count doesn't fill the grid.
+import { xyToIndex } from '$lib/stripGrid';
 import { writable, get } from 'svelte/store';
 import type { LedStripConfig } from '$lib/ble';
 import { connectedDevices } from '$lib/stores/deviceStore';
@@ -166,20 +167,8 @@ if (typeof window !== 'undefined') {
 
 // --- Which cells of a strip hold an LED -------------------------------------------------
 
-// Port of the firmware's LedConfig::xyToIndex (led_manager.h) — needed to tell which cells of a
-// matrix whose LED count doesn't fill the grid actually have an LED.
-export function xyToIndex(x: number, y: number, width: number, height: number, orientation: number, numLeds: number): number {
-  if (x >= width || y >= height) return numLeds;
-  let rx = x, ry = y;
-  const rot = orientation & 0x03;
-  if (rot === 1) { rx = y; ry = width - 1 - x; }
-  else if (rot === 2) { rx = width - 1 - x; ry = height - 1 - y; }
-  else if (rot === 3) { rx = height - 1 - y; ry = x; }
-  const rowLen = rot === 1 || rot === 3 ? height : width;
-  if (orientation & 0x04) rx = rowLen - 1 - rx;
-  const index = (orientation & 0x08) && ry % 2 === 1 ? ry * rowLen + (rowLen - 1 - rx) : ry * rowLen + rx;
-  return index < numLeds ? index : numLeds;
-}
+// Used to tell which cells of a matrix whose LED count doesn't fill the grid have an LED.
+export { xyToIndex };
 
 /** For each cell of shapeSize(s) (row-major): does an LED show it? */
 export function litCells(s: StripShape): Uint8Array {

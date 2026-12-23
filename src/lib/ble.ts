@@ -2502,6 +2502,11 @@ export async function getStripLayout(
 // so with device info "wled":1). Served over LAYOUT_GET under these request codes.
 export const WLED_FILES = { CFG: 0xf0, LEDMAP: 0xf1, LAST: 0xfa, RETIRE: 0xff } as const;
 export const WLED_IMPORT_FEAT = 8;
+/** Firmware that also serves WLED's other files (in parts) and can keep WLED's WiFi network. */
+export const WLED_FULL_IMPORT_FEAT = 15;
+/** File numbers for readWledFilePart's request; custom palettes count up from PALETTE0. */
+export const WLED_MORE_FILES = { PRESETS: 0, GAPS: 1, PALETTE0: 2 } as const;
+const WLED_FILE_MORE = 0xfb, WLED_TAKE_WIFI = 0xfc, WLED_PART_SIZE = 8192;
 
 /** Firmware that has network strips, Find and Play together. */
 export const NETWORK_OUTPUT_FEAT = 12;
@@ -2558,12 +2563,36 @@ export async function readWledFile(deviceId: string, code: number): Promise<stri
   return bytes ? new TextDecoder().decode(bytes) : null;
 }
 
+/** Read one of WLED's other files (WLED_MORE_FILES), which come in parts. null if absent or unreadable. */
+export async function readWledFileInParts(deviceId: string, file: number): Promise<string | null> {
+  const parts: Uint8Array[] = [];
+  for (let part = 0; part < 256; part++) {
+    const r = await readLayoutChannelResult(deviceId, [WLED_FILE_MORE, file, part], 15000);
+    if (!r.answered) return null; // half a file is no use
+    if (r.bytes) parts.push(r.bytes);
+    if (!r.bytes || r.bytes.length < WLED_PART_SIZE) break;
+  }
+  if (!parts.length) return null;
+  const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { all.set(p, at); at += p.length; }
+  return new TextDecoder().decode(all);
+}
+
+/**
+ * Have the device keep the WiFi network WLED was on, if it has none of its own. It reads the
+ * password from its own flash and never sends it. Bluetooth stays the active mode.
+ */
+export async function keepWledWifi(deviceId: string): Promise<boolean> {
+  return (await readLayoutChannel(deviceId, [WLED_TAKE_WIFI], 5000))?.[0] === 1;
+}
+
 /** Tell the device its WLED files have been imported: it renames them so it asks only once. */
 export async function retireWledFiles(deviceId: string): Promise<void> {
   await readLayoutChannel(deviceId, WLED_FILES.RETIRE, 5000);
 }
 
-async function readLayoutChannel(deviceId: string, code: number, idleMs: number): Promise<Uint8Array | null> {
+async function readLayoutChannel(deviceId: string, code: number | number[], idleMs: number): Promise<Uint8Array | null> {
   return (await readLayoutChannelResult(deviceId, code, idleMs)).bytes;
 }
 
@@ -2573,7 +2602,7 @@ async function readLayoutChannel(deviceId: string, code: number, idleMs: number)
 const layoutChannelLocks = new Map<string, Promise<unknown>>();
 
 /**
- * One request on the LAYOUT_GET channel: write the 1-byte code, then reassemble the NOTIFY
+ * One request on the LAYOUT_GET channel: write the code (and its arguments), then reassemble the NOTIFY
  * frames [u16 totalLen][u16 offset][bytes]. `answered` is true when the device replied in full
  * — with the bytes, or with totalLen 0 = nothing there (bytes null). A timeout or failure is
  * answered:false. The timeout is IDLE time: it restarts on every frame, so a big layout that's
@@ -2582,7 +2611,7 @@ const layoutChannelLocks = new Map<string, Promise<unknown>>();
  * notifications can arrive out of order or drop, and completing early would leave zero-filled
  * holes (a corrupt layout); a missing chunk keeps us waiting, then times out.
  */
-function readLayoutChannelResult(deviceId: string, code: number, idleMs: number): Promise<{ bytes: Uint8Array | null; answered: boolean }> {
+function readLayoutChannelResult(deviceId: string, code: number | number[], idleMs: number): Promise<{ bytes: Uint8Array | null; answered: boolean }> {
   const prev = layoutChannelLocks.get(deviceId) ?? Promise.resolve();
   const run = prev.catch(() => {}).then(() => readLayoutChannelOnce(deviceId, code, idleMs));
   layoutChannelLocks.set(deviceId, run);
@@ -2600,7 +2629,7 @@ const LAYOUT_STALL_MS = 800;
 const LAYOUT_FRUITLESS_ROUNDS = 5;
 const LAYOUT_MAX_ROUNDS = 30;
 
-async function readLayoutChannelOnce(deviceId: string, code: number, idleMs: number): Promise<{ bytes: Uint8Array | null; answered: boolean }> {
+async function readLayoutChannelOnce(deviceId: string, code: number | number[], idleMs: number): Promise<{ bytes: Uint8Array | null; answered: boolean }> {
   // BLE notifications get DROPPED: the firmware sends chunks 8 ms apart without checking that
   // the BLE stack accepted them, so on a busy classic ESP32 (Portal: a 5.6 KB, 32-chunk layout)
   // the transmit buffer overflows and the tail of every read is lost. The device has no way to
@@ -2619,7 +2648,7 @@ async function readLayoutChannelOnce(deviceId: string, code: number, idleMs: num
   const request = async () => {
     rounds++;
     await writeCharacteristicBinary(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_LAYOUT_GET,
-      new DataView(new Uint8Array([code & 0xff]).buffer));
+      new DataView(Uint8Array.from(Array.isArray(code) ? code : [code & 0xff]).buffer));
   };
   // Before the first frame: wait the caller's idle time for the device to start answering.
   // Mid-transfer: a short stall means chunks were dropped — ask again, up to a few rounds.
