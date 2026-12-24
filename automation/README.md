@@ -96,7 +96,18 @@ node automation/wifi-ota.mjs 192.168.x.x esp32/.pio/build/esp32-s3/firmware.bin 
 Firmware from feat 16 on takes an unsigned (or older) image only while its override is open: switch
 the board on three times in a row first ([SECURITY.md](../documentation/SECURITY.md)).
 
-Neither script discovers or picks a network device. The host must come from the USB target's
+`security-check.mjs` tries the owner and access levels on a real device, over either link: it claims
+the device with a key made for the run, checks what each level allows, and removes the owner again.
+
+```bash
+node automation/security-check.mjs --name=ChromaBay_ED30 --id=<12 hex> --host=192.168.x.x
+automation/cft-launch.sh https://chromabay.app/privacy/     # for --ble; close other tabs using the device
+node automation/security-check.mjs --name=ChromaBay_ED30 --id=<12 hex> --ble
+```
+
+If a run is cut short, `--release-only` removes the owner it left.
+
+None of these scripts discovers or picks a network device. The host must come from the USB target's
 serial banner; `wifi-ota.mjs` additionally refuses to write unless `DEVICE_INFO.name` is the
 exact expected name.
 

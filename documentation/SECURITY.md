@@ -101,6 +101,9 @@ app, `CHARACTERISTIC_UUID_SECURITY` in between (the format is in security.h).
 - **The link isn't encrypted.** Someone listening nearby can see what's sent, including a WiFi
   password sent to the device over Bluetooth. Ownership is proved once per connection, not per
   message, so someone able to relay or take over a live connection could use it.
+- **Apps on one computer share its Bluetooth link.** While the owner's app is connected, another tab
+  or app there that connects to the same device joins that link, and has the owner's access until it
+  closes (seen with two Chrome tabs on macOS). The device can't tell them apart.
 - **A device without an owner can be taken by whoever gets there first.** The override undoes it.
 - **An open override is open to anyone in range**, for its 10 minutes: they can remove the owner, or
   install firmware on a device without one. The blinking says so.
