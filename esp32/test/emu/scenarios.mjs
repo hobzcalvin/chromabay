@@ -200,12 +200,14 @@ export const scenarios = [
       // A cold start of the same flash in a NEW emulator process, from the image the first run
       // left behind (--flash-out): what a power cycle, or a USB flash of the same firmware, sees.
       const s3 = build(S3);
-      const cold = await runEmu({ name: `${this.name}-cold`, images: { flashImage: dump, app: s3.app, elf: s3.elf }, ble: true, board: 'atech14', seconds: 4 });
+      const cold = await runEmu({ name: `${this.name}-cold`, images: { flashImage: dump, app: s3.app, elf: s3.elf }, ble: true, board: 'atech14', seconds: 4.2 });
       checkHealthy(cold);
       check(cold.has('LittleFS mounted', 0) && !cold.has('formatting', 0) && !cold.has('No config file found', 0),
         () => `cold boot of the dumped flash reformatted or lost the config:\n${cold.console(0).filter((l) => /LittleFS|ConfigManager/.test(l)).join('\n')}`, cold);
       check(cold.has(/\[PatternState @ boot\] libraryPatterns=1 /, 0), 'cold boot of the dumped flash: the stored pattern is gone', cold);
-      checkRing(cold, ringMean(cold, 3.0, 3.6, 'cold boot'), want, 1.5, 'cold boot of the dumped flash plays the stored pattern', 3.0, 3.6);
+      // The first run ended within 10 s of its start, so this is a second quick power-on: two flashes first.
+      check(whiteFlashes(cold, 2.5, 3.3).length === 2, () => `the second quick power-on should flash twice:\n${describeTimeline(timeline(cold, 2.5, 3.3))}`, cold);
+      checkRing(cold, ringMean(cold, 3.4, 4.1, 'cold boot'), want, 1.5, 'cold boot of the dumped flash plays the stored pattern', 3.4, 4.1);
     },
   },
 

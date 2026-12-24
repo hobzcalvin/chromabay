@@ -102,8 +102,8 @@ app, `CHARACTERISTIC_UUID_SECURITY` in between (the format is in security.h).
   password sent to the device over Bluetooth. Ownership is proved once per connection, not per
   message, so someone able to relay or take over a live connection could use it.
 - **A device without an owner can be taken by whoever gets there first.** The override undoes it.
-- **An open override is open to everyone in range** who may update the firmware, for its 10 minutes,
-  and to anyone for removing the owner. The blinking says so.
+- **An open override is open to anyone in range**, for its 10 minutes: they can remove the owner, or
+  install firmware on a device without one. The blinking says so.
 - **Streaming and Play together have no login.** Art-Net, sACN, DDP and Play together take pictures
   from anyone on the same WiFi while they're on, and Play together devices serve their LED layout
   there. They can't change settings or firmware.
