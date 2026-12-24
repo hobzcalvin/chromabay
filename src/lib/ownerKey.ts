@@ -74,7 +74,9 @@ export async function localOwnerKey(): Promise<OwnerKey | null> {
     return get(ownerKey);
   })();
   await loaded;
-  return get(ownerKey);
+  // Signed in to another account since: that one's key isn't here yet, and this isn't it.
+  const k = get(ownerKey), user = get(authUser);
+  return k && user && !user.is_anonymous && user.id !== k.uid ? null : k;
 }
 
 async function readCloud(uid: string): Promise<OwnerKey | null> {

@@ -4,6 +4,7 @@
 // Everything the emulator and the firmware print goes to ONE file descriptor, so the console,
 // the [ble] events and the [leds] frames stay in the order they happened.
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -121,6 +122,12 @@ export async function runEmu({ name, chip = 's3', images, ble = false, board, sc
   if (flashOut) args.push('--flash-out', flashOut);
   if (ble) args.push('--ble');
   if (board) args.push('--board', board);
+  // Real boards hold their buttons (GPIO42 and BOOT on the S3) up; esp32sim has no pull-ups, so
+  // it reads an untouched one as pressed. A script that moves one itself is left to it.
+  if (chip === 's3') {
+    script ??= new Script();
+    for (const pin of [42, 0]) if (!script.lines.some(([t, l]) => t <= 0.5 && l.startsWith(`gpio ${pin} `))) script.at(0.1, `gpio ${pin} 1`);
+  }
   if (script && script.lines.length) {
     const sp = path.join(OUT_DIR, `${name}.script.txt`);
     fs.writeFileSync(sp, script.text());
@@ -264,6 +271,53 @@ function parseBle(t, rest) {
   if (rest.startsWith('discovery complete')) return { t, kind: 'discovered' };
   if (rest.startsWith('ATT error')) return { t, kind: 'att-error', text: rest };
   return { t, kind: 'other', text: rest };
+}
+
+// ---- RAM and images ------------------------------------------------------------------------
+
+/** Address of a global in an ELF32 file, by its (mangled) symbol name: for a script's `poke`. */
+export function symbolAddress(elfPath, name) {
+  const b = fs.readFileSync(elfPath);
+  const shoff = b.readUInt32LE(32), shentsize = b.readUInt16LE(46), shnum = b.readUInt16LE(48);
+  const sec = (i) => { const o = shoff + i * shentsize; return { type: b.readUInt32LE(o + 4), off: b.readUInt32LE(o + 16), size: b.readUInt32LE(o + 20), link: b.readUInt32LE(o + 24) }; };
+  for (let i = 0; i < shnum; i++) {
+    const t = sec(i);
+    if (t.type !== 2) continue; // SHT_SYMTAB
+    const str = sec(t.link);
+    for (let o = t.off; o < t.off + t.size; o += 16) {
+      const at = str.off + b.readUInt32LE(o);
+      if (b.toString('latin1', at, b.indexOf(0, at)) === name) return b.readUInt32LE(o + 4);
+    }
+  }
+  throw new TestFailure(`no symbol ${name} in ${elfPath}`);
+}
+
+/**
+ * The app image with another version in its tag (FW_VERSION_TAG, firmware_version.h), or with no
+ * tag at all for null, and its checksum and SHA-256 put right: what another release would be.
+ */
+export function imageWithVersion(image, version) {
+  const out = Buffer.from(image);
+  const tag = Buffer.from('\x01CBFW=fwv', 'latin1');
+  const at = out.indexOf(tag);
+  if (at < 0) throw new TestFailure('the image has no version tag');
+  if (version === null) for (let i = at; (i = out.indexOf('\x01CBFW=', i, 'latin1')) >= 0;) out[i] = 2;
+  else {
+    const from = at + 6, room = out.indexOf(0, from) - from;
+    if (version.length > room) throw new TestFailure(`"${version}" is longer than the version in the image`);
+    out.fill(0, from, from + room);
+    out.write(version, from, 'latin1');
+  }
+  let o = 24, sum = 0xef;
+  for (let i = 0; i < out[1]; i++) {
+    const len = out.readUInt32LE(o + 4);
+    for (let k = o + 8; k < o + 8 + len; k++) sum ^= out[k];
+    o += 8 + len;
+  }
+  o |= 15;
+  out[o++] = sum;
+  if (out[23] === 1) createHash('sha256').update(out.subarray(0, o)).digest().copy(out, o);
+  return out;
 }
 
 /** Undo Rust's {:?} string escaping (the emulator prints names that way). */

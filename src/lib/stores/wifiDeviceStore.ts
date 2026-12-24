@@ -78,7 +78,7 @@ export async function startWifiDiscovery(
 }
 
 /** Per-host connect progress. The connected device itself lives in `connectedDevices`. */
-export type WifiConnState = { state: 'idle' | 'connecting' | 'error'; error?: string; secured?: boolean }; // secured: not with a key of ours; `error` says it all
+export type WifiConnState = { state: 'idle' | 'connecting' | 'error'; error?: string; secured?: DeviceSecuredError }; // secured: its owner lets nobody else in; `error` says it all
 export const wifiStatus = writable<Record<string, WifiConnState>>({});
 
 // Mirror the firmware's mDNS hostname sanitization (lowercase, [a-z0-9-], collapse others).
@@ -148,7 +148,7 @@ export async function connectWifi(name: string, host: string): Promise<void> {
   } catch (e: any) {
     await transport.disconnect();
     unregisterTransport(id);
-    setStatus(host, { state: 'error', error: e?.message ?? String(e), secured: e instanceof DeviceSecuredError });
+    setStatus(host, { state: 'error', error: e?.message ?? String(e), secured: e instanceof DeviceSecuredError ? e : undefined });
     throw e;
   }
 }

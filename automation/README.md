@@ -93,6 +93,9 @@ node automation/wifi-ota.mjs 192.168.x.x esp32/.pio/build/esp32-s3/firmware.bin 
   --expect-name=ChromaBay_ED30 --unsigned
 ```
 
+Firmware from feat 16 on takes an unsigned (or older) image only while its override is open: switch
+the board on three times in a row first ([SECURITY.md](../documentation/SECURITY.md)).
+
 Neither script discovers or picks a network device. The host must come from the USB target's
 serial banner; `wifi-ota.mjs` additionally refuses to write unless `DEVICE_INFO.name` is the
 exact expected name.

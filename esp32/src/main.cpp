@@ -36,7 +36,8 @@
 #include "device_settings.h" // NVS-backed comm mode / WiFi creds / sleep timer / rgb-test
 #include "diag_log.h"
 #include "endpoints.h"      // one endpoint table, carried by BLE or Wi-Fi alike
-#include "security.h"       // owner lock: only the owner's apps may use a secured device
+#include "security.h"       // who may do what: the owner, everyone else, someone at the device
+#include "fw_version_check.h" // signed updates only go up
 #include "sensor_publish.h" // what the app may see of the mic and the motion sensor
 #include "esp_sntp.h"       // SNTP (UTC) when on WiFi
 #include <time.h>           // wall-clock: time()/localtime for the on/off schedule
@@ -178,9 +179,8 @@ PatternRendererBase* patternRenderer = nullptr;
 // answer at once with "link":false (there is no WiFi to look on). See net_find.h.
 #define CHARACTERISTIC_UUID_NET_FIND "a0be83e0-8dc9-47f0-ab40-b19721d20ed1"
 
-// Owner lock: read the state and this connection's challenge, write a signed request. The one
-// endpoint (with a short DEVICE_INFO) a secured device answers before the app has proved itself.
-// Format in security.h.
+// Who may do what: read the state and this connection's challenge, write a request. With a short
+// DEVICE_INFO, all that's open to a connection that may do nothing. Format in security.h.
 #define CHARACTERISTIC_UUID_SECURITY "a0be83df-8dc9-47f0-ab40-b19721d20ed1"
 
 // TCP transport: port the device listens on in WiFi mode, and the framed-message protocol
@@ -520,6 +520,11 @@ unsigned long ota_finalize_start_ms = 0;
 // e.g. reverting to WLED); registry/OTA updates use signed END_OTA and never touch this.
 // Reset at the start of every OTA and after each finalize so it can't leak between updates.
 volatile bool ota_skip_signature = false;
+
+// The override (security.h) was open when this update started: it may be unsigned, or older.
+static bool ota_override = false;
+// The version inside the image being received.
+static FwVersion::Scanner ota_version;
 
 // Structure to pass data to signature verification task
 struct SignatureVerificationData {
@@ -877,7 +882,7 @@ String buildDeviceInfoJson() {
     j += "\"fw_ver\":\"" + String(FIRMWARE_VERSION) + "\",";
     j += "\"hw_ver\":\"" + String(HARDWARE_VERSION) + "\",";
     j += "\"feat\":" + String(FIRMWARE_FEATURES) + ",";
-    if (Security::secured()) j += "\"sec\":1,"; // only its owner's apps can use it (security.h)
+    if (Security::secured()) j += "\"sec\":1,\"acc\":" + String(Security::access()) + ","; // it has an owner (security.h)
     if (gHasWledFiles) j += "\"wled\":1,"; // WLED's settings are still on flash (see gHasWledFiles)
     j += "\"audio\":1,"; // AUDIO_CONFIG endpoint + audio automation shapes + Audio node
     j += "\"motion\":1,\"power\":1,"; // MOTION_CONFIG + POWER_CONFIG endpoints, motion shapes + nodes
@@ -930,7 +935,7 @@ String buildDeviceInfoJson() {
     return j;
 }
 
-// What a secured device says to an app that hasn't proved it's the owner's: enough to name it, and
+// What a device says to a connection that may do nothing: enough to name it, and
 // to know which update it would need, and nothing about what it's doing.
 static String buildLockedInfoJson() {
     String j = "{\"fw_ver\":\"" + String(FIRMWARE_VERSION) + "\",\"hw_ver\":\"" + String(HARDWARE_VERSION) + "\",";
@@ -940,8 +945,12 @@ static String buildLockedInfoJson() {
     return j;
 }
 
+static String deviceInfoForThem() {
+    return Security::access() ? buildDeviceInfoJson() : buildLockedInfoJson();
+}
+
 static void onDeviceInfoRead(Endpoints::Link& link) {
-    link.send(Security::open() ? buildDeviceInfoJson() : buildLockedInfoJson());
+    link.send(deviceInfoForThem());
 }
 
 // What the device is doing and has just done, for a problem report (diag_log.h). Read on demand:
@@ -995,7 +1004,7 @@ void updateDeviceInfoCharacteristic() {
     // Seeds the value a BLE read answers from, and pushes the change to whichever link is
     // attached. (Always an explicit length: NimBLE's setValue(const char*) has proven
     // unreliable for strings.)
-    Endpoints::notify(CHARACTERISTIC_UUID_DEVICE_INFO, buildDeviceInfoJson());
+    Endpoints::notify(CHARACTERISTIC_UUID_DEVICE_INFO, deviceInfoForThem());
 }
 
 // --- Shared staging/serialization helpers (used by BOTH the BLE callbacks and the WiFi
@@ -1131,12 +1140,10 @@ class ServerCallbacks: public NimBLEServerCallbacks {
         deviceConnected = true;
         currentConnHandle = desc ? desc->conn_handle : 0xFFFF;
         Security::sessionStart(currentConnHandle);
-        if (Security::open()) {
-            noteActivity();
-            SentryReporting::setBleConnected(true);  // a route for any buffered crash report
-        } else {
-            Endpoints::clearValues(); // see securityOpened() for the rest, once it has proved itself
-        }
+        if (Security::secured()) Endpoints::clearValues();
+        if (Security::access()) noteActivity();
+        // A route for any buffered crash report. The rest comes in securityOpened().
+        if (Security::access() >= Security::SETTINGS) SentryReporting::setBleConnected(true);
         Serial.println("BLE Client Connected");
         DiagLog::note("ble connect");
         logPatternState("connect");
@@ -1208,6 +1215,19 @@ static void onOtaSignatureWrite(const uint8_t* data, size_t len, Endpoints::Link
     }
 
 
+// Give up on the update being received, and tell the app why.
+static void dropOta(const char* status) {
+    if (ota_handle != 0) esp_ota_abort(ota_handle);
+    otaVerifyTaskRelease(true);
+    SentryReporting::otaFinish(false);
+    ota_in_progress = false;
+    ota_handle = 0;
+    ota_received_size = 0;
+    signature_received = false;
+    ota_skip_signature = false;
+    Endpoints::notify(CHARACTERISTIC_UUID_OTA_STATUS, status);
+}
+
 // Callback for OTA Control Characteristic (Write)
 static void onOtaControlWrite(const uint8_t* data, size_t len, Endpoints::Link& link) {
     (void)data; (void)len; (void)link;
@@ -1228,14 +1248,13 @@ static void onOtaControlWrite(const uint8_t* data, size_t len, Endpoints::Link& 
 
                 if (!signature_received) {
                     Serial.println("OTA Error: END_OTA received but no signature was provided.");
-                        Endpoints::notify(CHARACTERISTIC_UUID_OTA_STATUS, "OTA_ERR_NO_SIGNATURE");
-                    esp_ota_abort(ota_handle);
-                    otaVerifyTaskRelease(true);
-                    SentryReporting::otaFinish(false);
-                    ota_in_progress = false;
-                    ota_handle = 0;
-                    ota_received_size = 0;
-                    signature_received = false;
+                    dropOta("OTA_ERR_NO_SIGNATURE");
+                    return;
+                }
+
+                if (!ota_override && FwVersion::isDowngrade(FW_VERSION_TAGGED + sizeof(FW_VERSION_TAG) - 1, ota_version.version())) {
+                    Serial.printf("OTA refused: '%s' is older than this\n", ota_version.version());
+                    dropOta("OTA_ERR_DOWNGRADE");
                     return;
                 }
 
@@ -1297,6 +1316,12 @@ static void onOtaControlWrite(const uint8_t* data, size_t len, Endpoints::Link& 
                     return;
                 }
 
+                if (!ota_override) { // it takes someone at the device: security.h
+                    Serial.println("OTA refused: unsigned, and the override wasn't open");
+                    dropOta("OTA_ERR_UNSIGNED_BLOCKED");
+                    return;
+                }
+
                 Serial.println("OTA: END_OTA_UNSIGNED received — finalizing without signature verification.");
                     Endpoints::notify(CHARACTERISTIC_UUID_OTA_STATUS, "OTA_UNSIGNED_ACCEPTED");
                 // Nothing to verify — let the parked task exit so esp_ota_end() runs with
@@ -1313,17 +1338,7 @@ static void onOtaControlWrite(const uint8_t* data, size_t len, Endpoints::Link& 
             } else if (strcmp(value, "ABORT_OTA") == 0) {
                 if (ota_in_progress) {
                     Serial.println("OTA Abort command received. Cleaning up.");
-                    if (ota_handle != 0) {
-                        esp_ota_abort(ota_handle); 
-                    }
-                    otaVerifyTaskRelease(true);
-                    SentryReporting::otaFinish(false);
-                    ota_in_progress = false;
-                    ota_handle = 0;
-                    ota_received_size = 0;
-                    signature_received = false;
-                    ota_skip_signature = false;
-                        Endpoints::notify(CHARACTERISTIC_UUID_OTA_STATUS, "OTA_ABORTED_CMD");
+                    dropOta("OTA_ABORTED_CMD");
                 } else {
                     Serial.println("Abort command received, but no OTA in progress.");
                         Endpoints::notify(CHARACTERISTIC_UUID_OTA_STATUS, "OTA_WARN_NO_OTA_TO_ABORT");
@@ -1352,6 +1367,8 @@ static void onOtaDataWrite(const uint8_t* data, size_t len, Endpoints::Link& lin
             signature_received = false; // Reset signature status for new OTA
             ota_skip_signature = false; // Default to signed; only END_OTA_UNSIGNED opts out
             ota_received_size = 0;      // Reset received size
+            ota_override = Security::overrideOpen();
+            ota_version.reset();
 
             update_partition = esp_ota_get_next_update_partition(NULL);
             if (update_partition == NULL) {
@@ -1474,6 +1491,7 @@ static void onOtaDataWrite(const uint8_t* data, size_t len, Endpoints::Link& lin
         }
 
         ota_received_size += length;
+        ota_version.feed(FW_VERSION_TAG, data, length);
 
         // Print progress every 50KB
         static int lastReportedKB = 0;
@@ -1562,6 +1580,8 @@ static void onLayoutSetWrite(const uint8_t* data, size_t len, Endpoints::Link& l
 static void onLayoutGetWrite(const uint8_t* data, size_t len, Endpoints::Link& link) {
     (void)data; (void)len; (void)link;
         std::string value((const char*)data, len);
+        // WLED's files say more than a layout does (its WiFi network, for one), and 0xFC and 0xFF act.
+        if (len && data[0] >= WLED_FILE_CFG && data[0] != LAYOUT_DOC_REQUEST && Security::access() < Security::SETTINGS) return;
         layoutGetFile = value.length() >= 2 ? (uint8_t)value[1] : 0;
         layoutGetPart = value.length() >= 3 ? (uint8_t)value[2] : 0;
         if (value.length() >= 1) layoutGetRequest = (uint8_t)value[0];
@@ -1607,7 +1627,7 @@ static void onCycleListChunk(const uint8_t* d, size_t len) {
 static void onLibraryCmdWrite(const uint8_t* data, size_t len, Endpoints::Link& link) {
     (void)data; (void)len; (void)link;
         if (len >= 1 && data[0] == 0x02) { onCycleListChunk(data + 1, len - 1); return; }
-        if (len == 0) return;
+        if (len == 0 || Security::access() < Security::PATTERNS) return; // the rest delete
         size_t n = len > LIB_CMD_MAX ? LIB_CMD_MAX : len;
         bool queued = false;
         portENTER_CRITICAL(&libCmdMux);
@@ -1674,6 +1694,10 @@ static void onEndpointWrite(const char* uuid) {
     blinkCancel = true;
 }
 
+static bool readPatternLibFlag(const uint8_t* buf, size_t size, bool dflt);
+static String readPatternName(const uint8_t* buf, size_t size);
+static void ackLibraryPush(const String& name, bool stored);
+
 // Pattern Sync Callbacks - for receiving messagepack-encoded patterns
 static void onPatternSyncWrite(const uint8_t* data, size_t len, Endpoints::Link& link) {
     (void)data; (void)len; (void)link;
@@ -1702,6 +1726,14 @@ static void onPatternSyncWrite(const uint8_t* data, size_t len, Endpoints::Link&
         uint8_t* full = patternRxBuf;
         size_t fullLen = patternRxSize;
         patternRxBuf = nullptr; patternRxSize = 0; patternRxAccum = 0;
+        // Someone who may only play may show a pattern (that's how the app picks and tweaks one),
+        // not keep it.
+        if (Security::access() < Security::PATTERNS && readPatternLibFlag(full, fullLen, true)) {
+            Serial.println("Pattern Sync: not allowed to store it");
+            ackLibraryPush(readPatternName(full, fullLen), false);
+            free(full);
+            return;
+        }
         stageCompletePattern(full, fullLen);
     }
 
@@ -2143,6 +2175,13 @@ static void onButtonLongPress() {
     Endpoints::notify(CHARACTERISTIC_UUID_BUTTON_EVENT, (const uint8_t*)ev, 5);
 }
 
+static bool buttonLongWaiting = false; // a long press that may still turn into the override's hold
+static void longPressed() {
+    DiagLog::note("button long");
+    Power::event(Power::EV_BUTTON, 3);
+    onButtonLongPress();
+}
+
 // Poll + debounce the button on the loop task, then classify: a second press within
 // BUTTON_DOUBLE_GAP_MS of the first is a double click (fires on that press); a press held
 // BUTTON_LONG_PRESS_MS is a long press (fires while held); otherwise a single click resolves once
@@ -2177,10 +2216,9 @@ static void processButton() {
         && (now - buttonLastPressMs) >= BUTTON_LONG_PRESS_MS) {
         buttonLongFired = true;
         buttonClickCount = 0;
-        if (Security::holdPending()) return; // held at power-on: the owner reset, not a gesture
-        DiagLog::note("button long");
-        Power::event(Power::EV_BUTTON, 3);
-        onButtonLongPress();
+        // Just after power-on it may become the override's hold: wait and see (processSecurity).
+        if (Security::holdPending()) buttonLongWaiting = true;
+        else longPressed();
     }
     // A single click: released, and no second press within the window.
     if (buttonClickCount == 1 && buttonStableState == HIGH && (now - buttonLastReleaseMs) > BUTTON_DOUBLE_GAP_MS
@@ -2671,6 +2709,9 @@ static void storeLibraryPush(const uint8_t* buf, size_t size) {
             holdCycleUntilNextBoundary();
         }
     }
+    ackLibraryPush(name, stored);
+}
+static void ackLibraryPush(const String& name, bool stored) {
     size_t n = name.length() > 180 ? 180 : name.length();
     uint8_t ack[1 + 180];
     ack[0] = stored ? 0 : 1;
@@ -4414,7 +4455,7 @@ namespace WifiLink {
     }
 
     static void dispatch(uint8_t ch, uint8_t op, const uint8_t* p, uint32_t len) {
-        if (Security::open()) noteActivity();
+        if (Security::access()) noteActivity();
         Endpoints::dispatchWifi(ch, op, p, len);
     }
 
@@ -4444,8 +4485,9 @@ namespace WifiLink {
         msg.clear(); wsReady = true; deviceConnected = true;
         // The app is reachable: a crash queued from a previous boot can go out now. (It still
         // has to send HELLO before anything is relayed — this only says the pipe exists.) On a
-        // secured device, not until it has proved itself: securityOpened().
-        if (Security::open()) { noteActivity(); SentryReporting::setWifiConnected(true); }
+        // device with an owner, not until it has proved itself: securityOpened().
+        if (Security::access()) noteActivity();
+        if (Security::access() >= Security::SETTINGS) SentryReporting::setWifiConnected(true);
         Serial.printf("[WS] handshake OK: %s\n", client.remoteIP().toString().c_str());
     }
 
@@ -5568,21 +5610,29 @@ static void netFindService() {
 #endif
 }
 
-// ── Owner lock ── (security.h; the design is in documentation/SECURITY.md)
-static void onSecurityRead(Endpoints::Link& link) { link.send(Security::json(buttonPin)); }
+// ── Who may do what ── (security.h; the design is in documentation/SECURITY.md)
+#if CONFIG_IDF_TARGET_ESP32C3
+static const int BOOT_PIN = 9;
+#else
+static const int BOOT_PIN = 0;
+#endif
+// The board's BOOT button, if nothing else is on its pin. (Whether there is one can't be told.)
+static int bootButtonPin() {
+    return pinTakenByOutputs(BOOT_PIN) || AudioInput::usesPin(BOOT_PIN) || MotionInput::usesPin(BOOT_PIN)
+        || Power::usesPin(BOOT_PIN) ? -1 : BOOT_PIN;
+}
+
+static void onSecurityRead(Endpoints::Link& link) { link.send(Security::json(buttonPin, bootButtonPin())); }
 static void onSecurityWrite(const uint8_t* data, size_t len, Endpoints::Link& link) {
     (void)link;
     Security::stage(data, len); // carried out by processSecurity(): checking a signature is slow
 }
 
-static bool isSecurityEndpoint(const char* uuid) { return strcasecmp(uuid, CHARACTERISTIC_UUID_SECURITY) == 0; }
-static bool securityGate(const char* uuid, uint16_t conn) {
-    return Security::openFor(conn) || isSecurityEndpoint(uuid)
-        || strcasecmp(uuid, CHARACTERISTIC_UUID_DEVICE_INFO) == 0; // the short one: onDeviceInfoRead()
+static bool securityGate(uint8_t need, uint16_t conn) {
+    return (conn == Endpoints::ANY_CONN ? Security::access() : Security::accessFor(conn)) >= (need ? need : Security::FULL);
 }
-static bool securityPushGate(const char* uuid) { return Security::open() || isSecurityEndpoint(uuid); }
 
-// Everything a connection to a device that isn't secured gets at once.
+// What a connection to a device with no owner gets at once.
 static void securityOpened() {
     noteActivity();
     if (gWifiMode) SentryReporting::setWifiConnected(true);
@@ -5590,46 +5640,77 @@ static void securityOpened() {
     updateDeviceInfoCharacteristic();
 }
 
-// Three flashes on every strip, whatever is playing. Blocks for ~0.8 s; only for the owner reset.
-static void securityFlash() {
-    for (int n = 0; n < 6; n++) {
+// The device's own answers to someone standing at it, on every strip and over whatever is playing
+// (bright enough to see even when turned down): white flashes, onMs each. Blocks, so keep it short.
+static void signalLeds(int times, uint32_t onMs, CRGB color = CRGB(80, 80, 80)) {
+    const uint8_t brightness = ledMgr.getGlobalBrightness();
+    if (brightness < 128) ledMgr.setGlobalBrightness(128);
+    for (int n = 0; n < times * 2; n++) {
+        const bool on = n % 2 == 0;
         for (size_t s = 0; s < ledMgr.getNumStrips(); s++) {
             const LedConfig::LedBus* strip = ledMgr.getStrip(s);
-            if (!strip) continue;
-            const int len = strip->getLength();
-            for (int i = 0; i < len; i++) ledMgr.setPixelColor(s, i, n % 2 ? CRGB(CRGB::Black) : CRGB(60, 60, 60));
+            const int len = strip ? strip->getLength() : 0;
+            for (int i = 0; i < len; i++) ledMgr.setPixelColor(s, i, on ? color : CRGB(CRGB::Black));
         }
+        // A dithering strip skips a show() while the last frame is still going out.
+        for (int w = 0; w < 50 && !ledMgr.canShow(); w++) delay(1);
         ledMgr.show();
-        delay(130);
+        delay(on ? onMs : 150);
     }
+    if (brightness < 128) ledMgr.setGlobalBrightness(brightness);
+}
+static void signalOverrideOpen(const char* how) {
+    Serial.printf("[Security] override open (%s)\n", how);
+    DiagLog::note("override: %s", how);
 }
 
-static void securityWasReset(const char* how) {
-    Serial.printf("[Security] owner cleared (%s)\n", how);
-    DiagLog::note("owner cleared: %s", how);
-    securityFlash();
-    if (deviceConnected) securityOpened(); // whoever is waiting on the link may use it now
-}
-
-// Loop task: requests, the button held at power-on, and connections that never prove themselves.
+// Loop task: the override's gestures and signals, requests, and connections that may do nothing.
 static void processSecurity() {
-    Security::tickPowerCycles();
-    if (buttonPin >= 0) {
-        switch (Security::tickHold(digitalRead(buttonPin) == LOW)) {
-            case Security::HOLD_READY:    securityFlash(); break;
-            case Security::HOLD_RELEASED: securityWasReset("button"); break;
-            default: break;
-        }
+    static uint32_t lastBlinkMs = 0;
+    static bool first = true, bootSeenUp = false;
+    if (first) {
+        first = false;
+        if (bootButtonPin() >= 0) pinMode(BOOT_PIN, INPUT_PULLUP);
+        // Counting along: 2 flashes for the second quick power-on, 3 for the third.
+        if (Security::gCycles > 1) signalLeds(Security::gCycles, 150);
+        if (Security::overrideOpen()) signalOverrideOpen("power");
     }
+    Security::tickPowerCycles();
+
+    if (millis() < Security::HOLD_WINDOW_MS || Security::holdPending()) {
+        bool pressed = buttonPin >= 0 && digitalRead(buttonPin) == LOW;
+        if (BOOT_PIN != buttonPin && bootButtonPin() >= 0) {
+            // It was up when the chip started (or this wouldn't be running), so a pin that has
+            // never been up isn't a button.
+            const bool down = digitalRead(BOOT_PIN) == LOW;
+            if (!down) bootSeenUp = true;
+            pressed |= down && bootSeenUp;
+        }
+        const Security::HoldEvent e = Security::tickHold(pressed);
+        if (e == Security::HOLD_READY) signalLeds(3, 150);
+        if (e == Security::HOLD_RELEASED) signalOverrideOpen("button");
+        // Let go too soon for the override: the long press it was, after all.
+        if (e == Security::HOLD_SHORT && buttonLongWaiting) longPressed();
+        if (!Security::holdPending()) buttonLongWaiting = false;
+    }
+    // While it's open: a blink every few seconds, so that it never is without anyone knowing.
+    if (Security::overrideOpen() && !ota_in_progress && millis() - lastBlinkMs > 4000) {
+        lastBlinkMs = millis();
+        signalLeds(1, 80);
+    }
+
     const Security::Outcome out = Security::process(deviceIdHex().c_str());
     if (out != Security::NOTHING) {
         Serial.printf("[Security] request: %s (loop stack never below %u B free)\n",
                       (const char*)Security::gResult, (unsigned)uxTaskGetStackHighWaterMark(nullptr));
-        if (out == Security::CLAIMED) DiagLog::note("secured");
-        if (out == Security::RELEASED) DiagLog::note("no longer secured");
-        if (out == Security::OPENED || out == Security::CLAIMED) securityOpened();
-        else if (out == Security::RELEASED) updateDeviceInfoCharacteristic();
-        Endpoints::notify(CHARACTERISTIC_UUID_SECURITY, Security::json(buttonPin));
+        if (out != Security::ANSWERED && out != Security::OPENED) DiagLog::note("security: %u", (unsigned)out);
+        if (out == Security::RESET) {
+            Security::closeOverride();
+            signalLeds(1, 1000, CRGB(0, 80, 0));
+        }
+        if (out == Security::LEVEL_SET) updateDeviceInfoCharacteristic();
+        else if (out != Security::ANSWERED) securityOpened();
+        Endpoints::notify(CHARACTERISTIC_UUID_SECURITY, Security::json(buttonPin, bootButtonPin()));
     }
     if (Security::overstayed()) {
         Serial.println("[Security] dropping a connection that didn't prove itself");
@@ -5649,42 +5730,42 @@ static void processSecurity() {
 // Order does not matter. props are the BLE properties; they also tell the Wi-Fi side whether
 // a read means anything.
 static const Endpoints::Endpoint ENDPOINTS[] = {
-    // uuid,                              props,                                                          onWrite,               onRead
-    { CHARACTERISTIC_UUID_RX,             NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR,              onRxWrite,             nullptr },
-    { CHARACTERISTIC_UUID_TX,             NIMBLE_PROPERTY::NOTIFY,                                        nullptr,               nullptr },
-    { CHARACTERISTIC_UUID_DEVICE_INFO,    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY,                 nullptr,               onDeviceInfoRead },
-    { CHARACTERISTIC_UUID_OTA_CONTROL,    NIMBLE_PROPERTY::WRITE,                                         onOtaControlWrite,     nullptr },
-    { CHARACTERISTIC_UUID_OTA_DATA,       NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::NOTIFY,             onOtaDataWrite,        nullptr },
-    { CHARACTERISTIC_UUID_OTA_STATUS,     NIMBLE_PROPERTY::NOTIFY,                                        nullptr,               nullptr },
-    { CHARACTERISTIC_UUID_OTA_SIGNATURE,  NIMBLE_PROPERTY::WRITE,                                         onOtaSignatureWrite,   nullptr },
-    { CHARACTERISTIC_UUID_PATTERN_SYNC,   NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY,                onPatternSyncWrite,    nullptr },
-    { CHARACTERISTIC_UUID_LED_CONFIG_GET, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY,                 nullptr,               onLedConfigGetRead },
-    { CHARACTERISTIC_UUID_LED_CONFIG_SET, NIMBLE_PROPERTY::WRITE,                                         onLedConfigSetWrite,   nullptr },
-    { CHARACTERISTIC_UUID_TIMESTAMP_SYNC, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY,                onTimestampSyncWrite,  nullptr },
-    { CHARACTERISTIC_UUID_PLAYLIST_SYNC,  NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY,                onPlaylistSyncWrite,   nullptr },
+    // uuid,                              props,                                                          onWrite,               onRead,  access to read / be notified, to write
+    { CHARACTERISTIC_UUID_RX,             NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR,              onRxWrite,             nullptr, Security::PLAY, Security::PLAY },
+    { CHARACTERISTIC_UUID_TX,             NIMBLE_PROPERTY::NOTIFY,                                        nullptr,               nullptr, Security::PLAY, Security::PLAY },
+    { CHARACTERISTIC_UUID_DEVICE_INFO,    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY,                 nullptr,               onDeviceInfoRead, Endpoints::PUBLIC, Endpoints::PUBLIC },
+    { CHARACTERISTIC_UUID_OTA_CONTROL,    NIMBLE_PROPERTY::WRITE,                                         onOtaControlWrite,     nullptr, Security::FULL, Security::FULL },
+    { CHARACTERISTIC_UUID_OTA_DATA,       NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::NOTIFY,             onOtaDataWrite,        nullptr, Security::FULL, Security::FULL },
+    { CHARACTERISTIC_UUID_OTA_STATUS,     NIMBLE_PROPERTY::NOTIFY,                                        nullptr,               nullptr, Security::FULL, Security::FULL },
+    { CHARACTERISTIC_UUID_OTA_SIGNATURE,  NIMBLE_PROPERTY::WRITE,                                         onOtaSignatureWrite,   nullptr, Security::FULL, Security::FULL },
+    { CHARACTERISTIC_UUID_PATTERN_SYNC,   NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY,                onPatternSyncWrite,    nullptr, Security::PLAY, Security::PLAY },
+    { CHARACTERISTIC_UUID_LED_CONFIG_GET, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY,                 nullptr,               onLedConfigGetRead, Security::PLAY, Security::PLAY },
+    { CHARACTERISTIC_UUID_LED_CONFIG_SET, NIMBLE_PROPERTY::WRITE,                                         onLedConfigSetWrite,   nullptr, Security::SETTINGS, Security::SETTINGS },
+    { CHARACTERISTIC_UUID_TIMESTAMP_SYNC, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY,                onTimestampSyncWrite,  nullptr, Security::PLAY, Security::PLAY },
+    { CHARACTERISTIC_UUID_PLAYLIST_SYNC,  NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY,                onPlaylistSyncWrite,   nullptr, Security::PLAY, Security::PLAY },
     { CHARACTERISTIC_UUID_BRIGHTNESS,     NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR |
-                                          NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY,                 onBrightnessWrite,     onBrightnessRead },
-    { CHARACTERISTIC_UUID_DEVICE_NAME,    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onDeviceNameWrite,     onDeviceNameRead },
-    { CHARACTERISTIC_UUID_BUTTON_PIN,     NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onButtonPinWrite,      onButtonPinRead },
-    { CHARACTERISTIC_UUID_BUTTON_EVENT,   NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY,                 nullptr,               nullptr },
-    { CHARACTERISTIC_UUID_LAYOUT_SET,     NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY,              onLayoutSetWrite,      nullptr },
-    { CHARACTERISTIC_UUID_LAYOUT_GET,     NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY,                onLayoutGetWrite,      nullptr },
-    { CHARACTERISTIC_UUID_CALIBRATION,    NIMBLE_PROPERTY::WRITE,                                         onCalibrationWrite,    nullptr },
-    { CHARACTERISTIC_UUID_BLINK_PINS,     NIMBLE_PROPERTY::WRITE,                                         onBlinkPinsWrite,      nullptr },
-    { CHARACTERISTIC_UUID_DIAGNOSTICS,    NIMBLE_PROPERTY::READ,                                          nullptr,               onDiagnosticsRead },
-    { CHARACTERISTIC_UUID_LIBRARY_CMD,    NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR,              onLibraryCmdWrite,     nullptr },
-    { CHARACTERISTIC_UUID_LIBRARY_DUMP,   NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY,                onLibraryDumpWrite,    nullptr },
-    { CHARACTERISTIC_UUID_COMM_CONFIG,    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onCommConfigWrite,     onCommConfigRead },
-    { CHARACTERISTIC_UUID_AUDIO_CONFIG,   NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onAudioConfigWrite,    onAudioConfigRead },
-    { CHARACTERISTIC_UUID_MOTION_CONFIG,  NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onMotionConfigWrite,   onMotionConfigRead },
-    { CHARACTERISTIC_UUID_POWER_CONFIG,   NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onPowerConfigWrite,    onPowerConfigRead },
-    { CHARACTERISTIC_UUID_NET_FIND,       NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY, onNetFindWrite, onNetFindRead },
-    { CHARACTERISTIC_UUID_SECURITY,       NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY, onSecurityWrite, onSecurityRead },
+                                          NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY,                 onBrightnessWrite,     onBrightnessRead, Security::PLAY, Security::PLAY },
+    { CHARACTERISTIC_UUID_DEVICE_NAME,    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onDeviceNameWrite,     onDeviceNameRead, Security::PLAY, Security::SETTINGS },
+    { CHARACTERISTIC_UUID_BUTTON_PIN,     NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onButtonPinWrite,      onButtonPinRead, Security::PLAY, Security::SETTINGS },
+    { CHARACTERISTIC_UUID_BUTTON_EVENT,   NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY,                 nullptr,               nullptr, Security::PLAY, Security::PLAY },
+    { CHARACTERISTIC_UUID_LAYOUT_SET,     NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY,              onLayoutSetWrite,      nullptr, Security::SETTINGS, Security::SETTINGS },
+    { CHARACTERISTIC_UUID_LAYOUT_GET,     NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY,                onLayoutGetWrite,      nullptr, Security::PLAY, Security::PLAY },
+    { CHARACTERISTIC_UUID_CALIBRATION,    NIMBLE_PROPERTY::WRITE,                                         onCalibrationWrite,    nullptr, Security::SETTINGS, Security::SETTINGS },
+    { CHARACTERISTIC_UUID_BLINK_PINS,     NIMBLE_PROPERTY::WRITE,                                         onBlinkPinsWrite,      nullptr, Security::SETTINGS, Security::SETTINGS },
+    { CHARACTERISTIC_UUID_DIAGNOSTICS,    NIMBLE_PROPERTY::READ,                                          nullptr,               onDiagnosticsRead, Security::SETTINGS, Security::SETTINGS },
+    { CHARACTERISTIC_UUID_LIBRARY_CMD,    NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR,              onLibraryCmdWrite,     nullptr, Security::PLAY, Security::PLAY },
+    { CHARACTERISTIC_UUID_LIBRARY_DUMP,   NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY,                onLibraryDumpWrite,    nullptr, Security::PLAY, Security::PLAY },
+    { CHARACTERISTIC_UUID_COMM_CONFIG,    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onCommConfigWrite,     onCommConfigRead, Security::SETTINGS, Security::SETTINGS },
+    { CHARACTERISTIC_UUID_AUDIO_CONFIG,   NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onAudioConfigWrite,    onAudioConfigRead, Security::SETTINGS, Security::SETTINGS },
+    { CHARACTERISTIC_UUID_MOTION_CONFIG,  NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onMotionConfigWrite,   onMotionConfigRead, Security::SETTINGS, Security::SETTINGS },
+    { CHARACTERISTIC_UUID_POWER_CONFIG,   NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onPowerConfigWrite,    onPowerConfigRead, Security::SETTINGS, Security::SETTINGS },
+    { CHARACTERISTIC_UUID_NET_FIND,       NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY, onNetFindWrite, onNetFindRead, Security::SETTINGS, Security::SETTINGS },
+    { CHARACTERISTIC_UUID_SECURITY,       NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY, onSecurityWrite, onSecurityRead, Endpoints::PUBLIC, Endpoints::PUBLIC },
     // Crash relay. These are the rows the old hand-mirrored Wi-Fi table had to grow by hand
     // (commit b6743a0); here they are ordinary endpoints like any other.
-    { CHARACTERISTIC_UUID_SENTRY_TX,      NIMBLE_PROPERTY::NOTIFY,                                        nullptr,               nullptr },
-    { CHARACTERISTIC_UUID_SENTRY_RX,      NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR,              onSentryRxWrite,       nullptr },
-    { CHARACTERISTIC_UUID_SENTRY_CONFIG,  NIMBLE_PROPERTY::WRITE,                                         onSentryConfigWrite,   nullptr },
+    { CHARACTERISTIC_UUID_SENTRY_TX,      NIMBLE_PROPERTY::NOTIFY,                                        nullptr,               nullptr, Security::SETTINGS, Security::SETTINGS },
+    { CHARACTERISTIC_UUID_SENTRY_RX,      NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR,              onSentryRxWrite,       nullptr, Security::SETTINGS, Security::SETTINGS },
+    { CHARACTERISTIC_UUID_SENTRY_CONFIG,  NIMBLE_PROPERTY::WRITE,                                         onSentryConfigWrite,   nullptr, Security::SETTINGS, Security::SETTINGS },
 };
 
 
@@ -5836,12 +5917,11 @@ static void earlyBatteryCheck() {
 
 void setup() {
     Serial.begin(115200);
+    Security::begin(); // counts this power-on, so before anything slow: it may be a very short one
     earlyBatteryCheck();
     delay(1000);
     Serial.printf("ChromaBay %s starting (hardware %s)\n", FIRMWARE_VERSION, HARDWARE_VERSION);
     HeapLedger::mark("start");
-
-    const bool ownerCleared = Security::begin(); // counts this power-on, so as early as possible
 
     // Load device settings (comm mode / WiFi creds / sleep timer / rgb-test) from NVS.
     gSettings = DeviceSettings::load();
@@ -6074,7 +6154,7 @@ void setup() {
     // not inside the BLE branch, which on a Wi-Fi boot would leave the dispatcher empty.
     Endpoints::install(ENDPOINTS, sizeof(ENDPOINTS) / sizeof(ENDPOINTS[0]));
     Endpoints::setWriteHook(onEndpointWrite);
-    Endpoints::setGate(securityGate, securityPushGate, Security::CONN_WIFI);
+    Endpoints::setGate(securityGate, Security::CONN_WIFI);
 #if CHROMABAY_WIFI
     Endpoints::setWifiSender(&WifiLink::sendEndpointFrame);
 #endif
@@ -6104,7 +6184,6 @@ void setup() {
     gBootSystemsOK = criticalSystemsOK;
     if (!wifiJoinPending()) finishBootValidation(criticalSystemsOK);
 
-    if (ownerCleared) securityWasReset("power cycles");
 
     Serial.printf("Cores: %d (%s). ", ESP.getChipCores(),
                   SINGLE_CORE ? "single — WS2812 flicker mitigations ON: dithering off, slower frame cadence; prefer APA102"

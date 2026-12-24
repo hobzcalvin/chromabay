@@ -67,18 +67,23 @@ using WriteFn = void (*)(const uint8_t *data, size_t len, Link &link);
 using WriteHookFn = void (*)(const char *uuid);
 using ReadFn  = void (*)(Link &link);
 
-// Is this endpoint open to this connection? conn is the Bluetooth connection handle, or the value
-// given to setGate() for the Wi-Fi client. Asked before any handler runs, on either link, so a
-// new endpoint is behind the owner lock (security.h) without having to know about it.
-using GateFn = bool (*)(const char *uuid, uint16_t conn);
-// May this endpoint push to (or keep a readable value for) whoever is connected now?
-using PushGateFn = bool (*)(const char *uuid);
+// May this connection do something that takes this much access (Endpoint::rd / wr)? conn is the
+// Bluetooth connection handle, or the value given to setGate() for the Wi-Fi client; ANY_CONN is
+// whoever is connected now. Asked before any handler runs, on either link, and before any push.
+static const uint16_t ANY_CONN = 0xFFFD;
+using GateFn = bool (*)(uint8_t need, uint16_t conn);
+
+static const uint8_t PUBLIC = 0xFF;
 
 struct Endpoint {
     const char *uuid;
     uint32_t    props;    // NIMBLE_PROPERTY::* — also tells Wi-Fi whether a read is meaningful
     WriteFn     onWrite;  // nullptr if the endpoint is not writable
     ReadFn      onRead;   // nullptr if the endpoint has no readable value
+    // The access it takes (Security::Access) to read it or get its notifications, and to write it.
+    // Left out (0), it's the owner's alone; PUBLIC is anyone's.
+    uint8_t     rd;
+    uint8_t     wr;
 };
 
 // ---- Wiring --------------------------------------------------------------------------
@@ -93,10 +98,8 @@ inline size_t gCount = 0;
 inline WifiSendFn gWifiSend = nullptr;
 inline WriteHookFn gWriteHook = nullptr;
 inline GateFn gGate = nullptr;
-inline PushGateFn gPushGate = nullptr;
 inline uint16_t gWifiConn = 0xFFFE;
-inline bool allows(const char *uuid, uint16_t conn) { return !gGate || gGate(uuid, conn); }
-inline bool mayPush(const char *uuid) { return !gPushGate || gPushGate(uuid); }
+inline bool allows(uint8_t need, uint16_t conn) { return !gGate || need == PUBLIC || gGate(need, conn); }
 // UUID → characteristic, for notify(). Small and fixed; a linear scan is cheaper than a map.
 inline NimBLECharacteristic *gChars[40] = {nullptr};
 
@@ -123,10 +126,15 @@ inline void install(const Endpoint *table, size_t count) {
 }
 inline void setWifiSender(WifiSendFn fn) { detail::gWifiSend = fn; }
 inline void setWriteHook(WriteHookFn fn) { detail::gWriteHook = fn; }
-inline void setGate(GateFn gate, PushGateFn push, uint16_t wifiConn) {
+inline void setGate(GateFn gate, uint16_t wifiConn) {
     detail::gGate = gate;
-    detail::gPushGate = push;
     detail::gWifiConn = wifiConn;
+}
+
+/** May whoever is connected now see this endpoint's value? */
+inline bool mayPush(const char *uuid) {
+    const Endpoint *e = detail::find(uuid);
+    return e && detail::allows(e->rd, ANY_CONN);
 }
 
 // Answers over BLE. During a read the value must simply be set (NimBLE returns it); at any
@@ -162,7 +170,7 @@ struct WsLink : Link {
  * now reaches whichever link is up.
  */
 inline void notify(const char *uuid, const uint8_t *data, size_t len) {
-    if (!detail::mayPush(uuid)) return;
+    if (!mayPush(uuid)) return;
     int i = detail::indexOf(uuid);
     if (i >= 0 && detail::gChars[i]) {
         detail::gChars[i]->setValue((uint8_t *)data, len);
@@ -209,13 +217,13 @@ inline NimBLECharacteristic *characteristicFor(const char *uuid) {
 /** Send only over Wi-Fi. For pushes whose BLE half is handled elsewhere (the crash relay,
  *  which paces its own notifications). Returns false when no Wi-Fi client is attached. */
 inline bool sendWifi(const char *uuid, const uint8_t *data, size_t len) {
-    if (!detail::gWifiSend || !detail::mayPush(uuid)) return false;
+    if (!detail::gWifiSend || !mayPush(uuid)) return false;
     return detail::gWifiSend(channelForUuid(uuid), OP_VALUE, data, len);
 }
 
 /** Set a characteristic's stored value without notifying (BLE reads answer from it). */
 inline void setValue(const char *uuid, const uint8_t *data, size_t len) {
-    if (!detail::mayPush(uuid)) return;
+    if (!mayPush(uuid)) return;
     int i = detail::indexOf(uuid);
     if (i >= 0 && detail::gChars[i]) detail::gChars[i]->setValue((uint8_t *)data, len);
 }
@@ -240,7 +248,7 @@ class TableCallbacks : public NimBLECharacteristicCallbacks {
     void onWrite(NimBLECharacteristic *c, ble_gap_conn_desc *desc) override {
         const Endpoint *e = detail::find(c->getUUID().toString().c_str());
         if (!e || !e->onWrite) return;
-        if (!detail::allows(e->uuid, desc->conn_handle)) { c->setValue((uint8_t *)"", 0); return; }
+        if (!detail::allows(e->wr, desc->conn_handle)) { c->setValue((uint8_t *)"", 0); return; }
         std::string v = c->getValue();
         if (detail::gWriteHook) detail::gWriteHook(e->uuid);
         BleLink link(c, /*inRead=*/false);
@@ -249,7 +257,7 @@ class TableCallbacks : public NimBLECharacteristicCallbacks {
     void onRead(NimBLECharacteristic *c, ble_gap_conn_desc *desc) override {
         const Endpoint *e = detail::find(c->getUUID().toString().c_str());
         if (!e || !e->onRead) return;
-        if (!detail::allows(e->uuid, desc->conn_handle)) { c->setValue((uint8_t *)"", 0); return; }
+        if (!detail::allows(e->rd, desc->conn_handle)) { c->setValue((uint8_t *)"", 0); return; }
         BleLink link(c, /*inRead=*/true);
         e->onRead(link);
     }
@@ -279,7 +287,7 @@ inline void dispatchWifi(uint8_t channel, uint8_t op, const uint8_t *data, uint3
     const Endpoint *e = detail::findByChannel(channel);
     if (!e) { Serial.printf("[Endpoints] unknown channel %u\n", channel); return; }
     WsLink link(channel);
-    if (!detail::allows(e->uuid, detail::gWifiConn)) {
+    if (!detail::allows(op == OP_READ ? e->rd : e->wr, detail::gWifiConn)) {
         if (op == OP_READ) link.sendEmpty(); // an answer, so the app isn't left waiting
         return;
     }

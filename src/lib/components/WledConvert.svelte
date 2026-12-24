@@ -183,11 +183,12 @@
             for any chip and can always recover a device.</li>
           <li><strong>Or flash in-app, no cable.</strong> On a connected device open
             <strong>Show Settings → Firmware Update → Install from a file</strong>, pick the WLED
-            <code>.bin</code>, leave the signature empty, and flash the <em>unsigned</em> image.</li>
+            <code>.bin</code>, leave the signature empty, and flash the <em>unsigned</em> image. The
+            app shows how to tell the device you're there: switching it on three times, or a button.</li>
         </ol>
         <p class="fineprint">The image must be built for this device's chip (ESP32) — a mismatched
           image is rejected, and a bad flash may need USB recovery. WLED is unsigned, so the in-app
-          update will warn that it's skipping the signature check; that's expected here.</p>
+          update will warn that nothing checks the file; that's expected here.</p>
       </div>
     </div>
   {/if}

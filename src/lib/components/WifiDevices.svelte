@@ -19,6 +19,7 @@
     startWifiDiscovery
   } from '$lib/stores/wifiDeviceStore';
   import { connectedDevices } from '$lib/stores/deviceStore';
+  import { ownerReset } from '$lib/stores/ownerResetStore';
   import { wifiIdFor } from '$lib/transport';
   import { canUseWebWifi } from '$lib/localNetworkAccess';
 
@@ -149,6 +150,7 @@
       <p class="err">
         {#if st.secured}
           {st.error}
+          <button class="link" onclick={() => ownerReset.set({ deviceId: wifiIdFor(d.host), name: d.name, buttons: st.secured?.buttons, connect: () => connectWifi(d.name, d.host) })}>Remove its owner…</button>
         {:else}
           Couldn’t connect: {st.error}. Is the device on WiFi and on this network?
           {#if usesBrowserPermission} Also check that Local Network Access is allowed in Chrome’s site settings.{/if}
@@ -168,6 +170,7 @@
 {/if}
 
 <style>
+  .link { background: none; border: none; padding: 0; color: #8ab4ff; font: inherit; text-decoration: underline; cursor: pointer; }
   .wifi-section { margin-top: 1.5rem; }
   .wifi-title { font-size: 1.2rem; font-weight: 700; margin: 0 0 0.5rem; cursor: pointer; }
   .wifi-intro { font-size: 0.82rem; opacity: 0.7; margin: 0 0 0.75rem; }

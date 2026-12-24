@@ -26,7 +26,7 @@ export function endpointTable() {
   if (start < 0) throw new Error('ENDPOINTS table not found in esp32/src/main.cpp');
   const body = main.slice(start, main.indexOf('\n};', start)).replace(/\/\/.*$/gm, '');
   const rows = [];
-  for (const m of body.matchAll(/\{\s*(CHARACTERISTIC_UUID_\w+)\s*,\s*([^,{}]+?)\s*,\s*\w+\s*,\s*\w+\s*\}/g)) {
+  for (const m of body.matchAll(/\{\s*(CHARACTERISTIC_UUID_\w+)\s*,\s*([^,{}]+?)\s*,\s*\w+\s*,\s*\w+\s*(?:,\s*\w+::\w+\s*){2}\}/g)) {
     const uuid = defines[m[1]];
     if (!uuid) throw new Error(`${m[1]} is in ENDPOINTS but has no #define in esp32/src`);
     let props = 0;

@@ -14,7 +14,8 @@
 //
 // The current pattern always joins every connected device's library (and so its cycle and its
 // button's next-pattern list): when it's picked, a few seconds after an edit settles, and when a
-// device connects. A rename removes the old name from the devices.
+// device connects. A rename removes the old name from the devices. Except on devices whose owner
+// doesn't let this app change what's stored there (deviceAccess.ts).
 import { get } from 'svelte/store';
 import {
   getDeviceInfo, setCycleOnDevice, syncPatternToAllDevices, sendSinglePatternToDevice,
@@ -22,6 +23,7 @@ import {
   PLAYING_STATE_FEAT, type DeviceInfo,
 } from './ble';
 import { syncCore } from './deviceSync';
+import { takingPatterns } from './deviceAccess';
 import { connectedDevices, getConnectedDevicesList } from './stores/deviceStore';
 import { deviceLibraries, markSyncedLocally, markUnsyncedLocallyOn } from './stores/deviceLibraryStore';
 import { patterns, currentPattern, importLibraryPattern, loadPatterns } from './stores/patternsStore';
@@ -133,7 +135,7 @@ async function saveCurrentToLibraries() {
   try {
     const fp = fingerprint(p);
     const libs = get(deviceLibraries);
-    for (const id of connectedIds()) {
+    for (const id of takingPatterns(connectedIds())) {
       if (lastSaved.get(id) === fp) continue;
       const theirs = (libs[id] ?? []).find((x) => x.meta?.name === name);
       if (theirs && fingerprint(theirs) === fp) { lastSaved.set(id, fp); continue; }
@@ -159,7 +161,7 @@ currentPattern.subscribe((p) => {
   const id = p?.meta?.id, name = p?.meta?.name;
   if (id && id === lastId && lastName && name && name !== lastName) {
     const old = lastName;
-    for (const dev of connectedIds()) {
+    for (const dev of takingPatterns(connectedIds())) {
       deletePatternOnDevice(dev, old)
         .then(() => markUnsyncedLocallyOn(dev, old))
         .catch((e) => console.warn('[session] removing renamed pattern failed', dev, e));

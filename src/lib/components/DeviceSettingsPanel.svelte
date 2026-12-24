@@ -25,11 +25,12 @@
 
   // A device id is all this needs — the characteristic operations below go out over whatever
   // link that device is on, so there is nothing transport-shaped in this component.
-  let { deviceId, deviceInfo, leds, nameField, buttonPinField, firmware, showFirmware = 0 }: {
+  let { deviceId, deviceInfo, leds, nameField, buttonPinField, firmware, showFirmware = 0, onRemoveOwner }: {
     deviceId: string; deviceInfo: DeviceInfo | null;
     leds: Snippet; nameField: Snippet; buttonPinField: Snippet; firmware: Snippet;
     /** Increment to jump to the Firmware section (Hardware tab). */
     showFirmware?: number;
+    onRemoveOwner?: (buttons?: { btn: number; boot: number }) => void;
   } = $props();
 
   const readSettingsFn = (): Promise<DeviceSettings | null> => readDeviceSettings(deviceId);
@@ -446,7 +447,7 @@
         {/if}
         {#if msg}<span class="msg {msgKind} sentry-mask">{msg}</span>{/if}
 
-        <DeviceSecurity {deviceId} {deviceInfo} />
+        <DeviceSecurity {deviceId} {deviceInfo} {onRemoveOwner} />
 
         <h5 class="sub">Realtime streaming</h5>
         {#if activeMode === 'ble'}

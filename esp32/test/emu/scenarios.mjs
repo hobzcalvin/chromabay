@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { ROOT, OUT_DIR, SERVICE_UUID, Script, build, check, checkHealthy, runEmu, TestFailure } from './lib/emu.mjs';
+import { ROOT, OUT_DIR, SERVICE_UUID, Script, build, check, checkHealthy, imageWithVersion, runEmu, symbolAddress, TestFailure } from './lib/emu.mjs';
 import { p256 } from '@noble/curves/nist.js';
 import { decode as msgpackDecode, encode as msgpackEncode } from '@msgpack/msgpack';
 import { endpointTable, discovered, handlesByName, propsText, patternChunks, patternBytes, timestampSync, playlistSync, onePattern } from './lib/protocol.mjs';
@@ -1044,126 +1044,181 @@ export const scenarios = [
 
   {
     name: 'security',
-    what: 'the owner lock: claimed with a signed request; another connection gets only the short device info and no write gets through (OTA included) until it signs the challenge; survives power loss; a silent connection is dropped; cleared by the owner, by six quick power cycles, or by the button held at power-on',
+    what: 'the owner: taken with a signed request, kept over a power loss; another connection gets only the short device info and nothing it writes gets through (OTA included) until it signs the challenge; another account\'s key is refused; a silent connection is dropped; the owner gives it up',
     async run() {
-      const h = await handles(S3);
-      const X = need(h, 'SECURITY').handle, I = need(h, 'DEVICE_INFO').handle, B = need(h, 'BRIGHTNESS').handle;
-      const D = need(h, 'DIAGNOSTICS').handle, C = need(h, 'COMM_CONFIG').handle, O = need(h, 'OTA_CONTROL').handle;
-      const N = need(h, 'DEVICE_NAME').handle;
-      const images = build(S3);
-      const flash = (n) => path.join(OUT_DIR, `security-${n}.flash`);
-      const onFlash = (n) => ({ flashImage: flash(n), app: images.app, elf: images.elf });
-      const mine = new Uint8Array(32).fill(7), other = new Uint8Array(32).fill(9);
-      const pubOf = (k) => p256.getPublicKey(k, false).slice(1);
-      let id = '';
-      const request = (op, key, nonce, badSig = false) => {
-        const pub = pubOf(op === 1 ? key : mine);
-        const m = Buffer.concat([Buffer.from('ChromaBay-sec-v1'), Buffer.from([op]), Buffer.from(id), Buffer.from(nonce, 'hex'), Buffer.from(pub)]);
-        const sig = p256.sign(m, key, { prehash: true, format: 'compact' });
-        if (badSig) sig[40] ^= 1;
-        return Buffer.concat([Buffer.from([op]), op === 1 ? Buffer.from(pub) : Buffer.alloc(0), Buffer.from(sig)]);
-      };
-      // A script is fixed before the emulator starts, but a signature needs the challenge. The
-      // emulated chip's random numbers are the same every run, so: run up to each signature,
-      // learn that challenge, and run again with it signed.
-      const signedRun = async (opts, requests, start) => {
-        const nonces = [];
-        for (;;) {
-          const sc = new Script();
-          start(sc);
-          let last = 0;
-          for (let i = 0; i <= nonces.length && i < requests.length; i++) {
-            const r = requests[i];
-            sc.readLong(r.t, X);
-            last = r.t;
-            if (i < nonces.length) { sc.write(r.t + 0.1, X, request(r.op, r.key, nonces[i], r.bad)); last = r.t + 1.4; r.after?.(sc); }
-          }
-          const done = nonces.length === requests.length;
-          const run = await runEmu({ ...opts, script: sc, ble: true, board: 'atech14', seconds: done ? opts.seconds : last + 0.4 });
-          if (done) return run;
-          const r = requests[nonces.length];
-          nonces.push(json(run, oneRead(run, X, r.t, 'the challenge'), 'security status').nonce);
-        }
-      };
-
-      // --- Claim, then everything a second connection may and may not do ---
-      id = json(h.run, await (async () => {
-        const run = await runEmu({ name: 'security-id', images, ble: true, board: 'atech14', script: new Script().connect(CONNECT).mtu(3.05, 517).readLong(3.1, I), seconds: 3.6 });
-        const buf = oneRead(run, I, 3.1, 'device info');
-        const info = json(run, buf, 'device info');
-        check(info.feat >= 16 && info.sec === undefined && info.lock === undefined, `a fresh device should not be secured: ${buf}`, run);
-        return buf;
-      })(), 'device info').id;
-      // The emulator's central can't hang up, so the "other" connection comes after a power loss.
-      const own = await signedRun({ name: 'security-claim', images, seconds: 8.5, flashOut: flash('claimed') }, [
-        { t: 3.2, op: 1, key: mine, bad: true },
-        { t: 5.0, op: 1, key: mine, after: (sc) => sc.readLong(6.4, X).readLong(6.5, D).readLong(6.6, C) },
-      ], (sc) => sc.connect(CONNECT).mtu(3.05, 517).write(3.1, B, [77]));
+      const s = await sec();
+      const { X, I, B, D, C, O, N } = s;
+      const own = await s.signedRun({ name: 'security-claim', seconds: 8.5, flashOut: s.flash('claimed') }, [
+        { t: 3.2, op: 1, key: OWNER, bad: true },
+        { t: 5.0, op: 1, key: OWNER, after: (sc) => sc.readLong(6.4, X).readLong(6.5, D).readLong(6.6, C) },
+      ], (sc) => sc.connect(CONNECT).mtu(3.05, 517).write(3.1, B, [77]).readLong(3.15, I));
       checkHealthy(own);
-      const a = await signedRun({ name: 'security-locked', images: onFlash('claimed'), seconds: 8.2 }, [
-        { t: 3.6, op: 2, key: other, after: (sc) => sc.read(4.9, B) },
-        { t: 5.6, op: 2, key: mine, after: (sc) => sc.readLong(7.0, X).read(7.1, B).read(7.2, N).readLong(7.3, C).write(7.4, B, [50]).read(7.9, B) },
+      const fresh = json(own, oneRead(own, I, 3.15, 'device info'), 'device info');
+      check(fresh.feat >= 16 && fresh.sec === undefined && fresh.acc === undefined && fresh.lock === undefined, () => `a fresh device: ${JSON.stringify(fresh)}`, own);
+      check(s.status(own, 5.0).res === 'badsig' && s.status(own, 5.0).sec === 0 && s.status(own, 5.0).lvl === 4, 'a claim with a bad signature was accepted', own);
+      const claimed = s.status(own, 6.4);
+      check(claimed.sec === 1 && claimed.acc === 4 && claimed.lvl === 0 && claimed.own === hex(pubOf(OWNER)).slice(0, 16)
+        && claimed.btn === 42 && claimed.boot === 0 && claimed.ovr === 0, () => `after the claim: ${JSON.stringify(claimed)}`, own);
+      check(oneRead(own, D, 6.5, 'diagnostics').length > 0 && oneRead(own, C, 6.6, 'comm config').length > 0, 'the owner lost access right after securing', own);
+
+      // The emulator's central can't hang up, so the "other" connection comes after a power loss.
+      const a = await s.signedRun({ name: 'security-locked', images: s.on('claimed'), seconds: 8.2 }, [
+        { t: 3.6, op: 2, key: STRANGER, after: (sc) => sc.read(4.9, B) },
+        { t: 5.6, op: 2, key: OWNER, after: (sc) => sc.readLong(7.0, X).read(7.1, B).read(7.2, N).readLong(7.3, C).write(7.4, B, [50]).read(7.9, B) },
       ], (sc) => sc.connect(CONNECT).mtu(3.05, 517)
         .readLong(3.1, X).readLong(3.12, I).readLong(3.14, C).readLong(3.16, D).read(3.18, B).read(3.2, N)
-        .write(3.22, B, [3]).write(3.24, N, 'Stolen').write(3.26, O, 'START_OTA').write(3.28, O, 'END_OTA_UNSIGNED'));
+        .write(3.22, B, [3]).write(3.24, N, 'Stolen').write(3.26, O, 'START_OTA').write(3.28, O, 'END_OTA_UNSIGNED')
+        .write(3.3, X, [1, 9]).write(3.45, X, [4, 0])); // nonsense; a reset with the override closed
       checkHealthy(a);
-      const st = (t, what, run = a) => json(run, oneRead(run, X, t, what), what);
-      check(st(5.0, 'after a bad claim', own).res === 'badsig' && st(5.0, 'after a bad claim', own).sec === 0, 'a claim with a bad signature was accepted', own);
-      const claimed = st(6.4, 'after the claim', own);
-      check(claimed.sec === 1 && claimed.auth === 1 && claimed.own === Buffer.from(pubOf(mine)).toString('hex').slice(0, 16) && claimed.btn === 42, () => `after the claim: ${JSON.stringify(claimed)}`, own);
-      check(oneRead(own, D, 6.5, 'diagnostics').length > 0 && oneRead(own, C, 6.6, 'comm config').length > 0, 'the owner lost access right after securing', own);
-      const locked = st(3.1, 'another connection');
-      check(locked.sec === 1 && locked.auth === 0 && locked.nonce !== claimed.nonce, () => `a new connection should have to prove itself: ${JSON.stringify(locked)}`, a);
+      const locked = s.status(a, 3.1);
+      check(locked.sec === 1 && locked.acc === 0 && locked.nonce !== claimed.nonce, () => `a new connection should have to prove itself: ${JSON.stringify(locked)}`, a);
       const short = json(a, oneRead(a, I, 3.12, 'locked info'), 'locked info');
-      check(short.lock === 1 && short.sec === 1 && short.id === id && Object.keys(short).sort().join() === 'chip,feat,fw_ver,hw_ver,id,lock,mode,name,sec', () => `locked device info: ${JSON.stringify(short)}`, a);
+      check(short.lock === 1 && short.sec === 1 && short.id === s.id && Object.keys(short).sort().join() === 'chip,feat,fw_ver,hw_ver,id,lock,mode,name,sec', () => `locked device info: ${JSON.stringify(short)}`, a);
       for (const [t, e, n] of [[3.14, C, 'COMM_CONFIG'], [3.16, D, 'DIAGNOSTICS'], [3.18, B, 'BRIGHTNESS'], [3.2, N, 'DEVICE_NAME'], [4.9, B, 'BRIGHTNESS (after another key)']])
         check(oneRead(a, e, t, n).length === 0, `${n} was readable without proof: ${oneRead(a, e, t, n).toString('hex')}`, a);
-      const leaked = a.bleOf('notify').filter((n) => n.t < 5.6 && n.handle !== X);
+      const leaked = a.bleOf('notify').filter((n) => n.t < 5.6 && ![X, I].includes(n.handle));
       check(leaked.length === 0, () => `notified without proof: ${leaked.map((n) => n.handle).join()}`, a);
       check(!a.has(/OTA[: _]/), 'an update command got through without proof', a);
-      check(st(5.6, 'after another key').res === 'badsig' && st(5.6, 'after another key').auth === 0, 'another key was accepted', a);
-      check(st(7.0, 'after the right key').auth === 1, 'the owner\'s key was refused', a);
+      check(s.status(a, 3.6).res === 'closed' && s.status(a, 3.6).sec === 1, () => `the owner was removable with the override closed: ${JSON.stringify(s.status(a, 3.6))}`, a);
+      check(s.status(a, 5.6).res === 'badsig' && s.status(a, 5.6).acc === 0, 'another key was accepted', a);
+      check(s.status(a, 7.0).acc === 4, 'the owner\'s key was refused', a);
       check(oneRead(a, B, 7.1, 'brightness')[0] === 77 && oneRead(a, N, 7.2, 'name').toString() !== 'Stolen', 'a write got through without proof', a);
       check(oneRead(a, B, 7.9, 'brightness')[0] === 50, 'the owner can\'t write after proving it', a);
       const stack = [...own.console(), ...a.console()].map((l) => l.match(/never below (\d+) B free/)).filter(Boolean).map((m) => +m[1]);
-      check(stack.length === 4 && Math.min(...stack) > 2048, () => `loop stack left while checking signatures: ${stack.join()}`, a);
+      check(stack.length >= 4 && Math.min(...stack) > 2048, () => `loop stack left while checking signatures: ${stack.join()}`, a);
 
-      // --- Power loss keeps it; a connection that says nothing is dropped; the owner can release it ---
-      const b = await runEmu({ name: 'security-silent', images: onFlash('claimed'), ble: true, board: 'atech14', seconds: 27.2,
-        script: new Script().connect(CONNECT).connect(26.5).mtu(26.6, 517).readLong(26.7, I) });
+      const [b, c] = await Promise.all([
+        runEmu({ name: 'security-silent', images: s.on('claimed'), ble: true, board: 'atech14', seconds: 24.5, script: new Script().connect(CONNECT) }),
+        s.signedRun({ name: 'security-released', images: s.on('claimed'), seconds: 7.4 }, [
+          { t: 3.2, op: 2, key: OWNER },
+          { t: 5.0, op: 3, key: OWNER, after: (sc) => sc.readLong(6.9, I) },
+        ], (sc) => sc.connect(CONNECT).mtu(3.05, 517)),
+      ]);
       checkHealthy(b);
-      check(json(b, oneRead(b, I, 26.7, 'info after power loss'), 'info').lock === 1, 'the lock did not survive losing power', b);
       const gone = b.bleOf('disconnected')[0]?.t;
-      check(gone > 22 && gone < 25, `an unproved connection should be dropped after 20 s, was at ${gone}`, b);
-      const c = await signedRun({ name: 'security-released', images: onFlash('claimed'), seconds: 7.4 }, [
-        { t: 3.2, op: 2, key: mine },
-        { t: 5.0, op: 3, key: mine, after: (sc) => sc.readLong(6.9, I) },
-      ], (sc) => sc.connect(CONNECT).mtu(3.05, 517));
+      check(gone > 22 && gone < 25, `a connection that may do nothing should be dropped after 20 s, was at ${gone}`, b);
       checkHealthy(c);
-      check(json(c, oneRead(c, I, 6.9, 'info after release'), 'info').sec === undefined, 'the owner could not release it', c);
+      check(json(c, oneRead(c, I, 6.9, 'info after release'), 'info').sec === undefined, 'the owner could not give it up', c);
+    },
+  },
 
-      // --- Without the key: the button held at power-on ---
-      const PIN = 'gpio 42';
-      const hold = (name, from, to) => runEmu({ name, images: onFlash('claimed'), ble: true, board: 'atech14', seconds: to + 2.6,
-        script: new Script().at(0.5, `${PIN} 1`).at(from, `${PIN} 0`).at(to, `${PIN} 1`).connect(to + 1.5).mtu(to + 1.55, 517).readLong(to + 1.6, I) });
-      const [short3, held, late] = await Promise.all([hold('security-hold-short', 4, 9), hold('security-hold', 4, 13), hold('security-hold-late', 17, 26)]);
-      for (const r of [short3, held, late]) checkHealthy(r);
-      check(held.has('owner cleared (button)') && json(held, oneRead(held, I, 14.6, 'info'), 'info').sec === undefined, 'holding the button at power-on did not clear the owner', held);
-      check(!held.has('long press'), 'the hold also counted as a long press', held);
-      check(json(short3, oneRead(short3, I, 10.6, 'info'), 'info').lock === 1, 'a 5 s hold cleared the owner', short3);
-      check(json(late, oneRead(late, I, 27.6, 'info'), 'info').lock === 1, 'a hold long after power-on cleared the owner', late);
-
-      // --- ... or six quick power cycles; one long boot in between starts the count again ---
-      let from = 'claimed';
-      for (const [i, secs] of [4, 12, 4, 4, 4, 4, 4, 5.5].entries()) {
-        const r = await runEmu({ name: `security-cycle-${i}`, images: onFlash(from), flashOut: flash(`cycle${i}`), ble: true, board: 'atech14', seconds: secs, script: new Script() });
+  {
+    name: 'security-levels',
+    what: 'what everyone but the owner may do, level by level (play, patterns, settings), each including the one before; the owner changes the level; nobody else can update the firmware at any of them',
+    async run() {
+      const s = await sec();
+      const { h, X, I, B, C, O, N } = s;
+      const ps = need(h, 'PATTERN_SYNC'), L = need(h, 'LIBRARY_CMD').handle, OD = need(h, 'OTA_DATA'), OS = need(h, 'OTA_STATUS');
+      const kept = solid('Lvl_Kept', 0), live = solid('Lvl_Live', 160), mine = solid('Lvl_Mine', 80);
+      // Claimed at "play" with one pattern on it; the owner then moves it to the others.
+      const base = await s.signedRun({ name: 'security-level-1', seconds: 6.4, flashOut: s.flash('level1') }, [{ t: 4.6, op: 1, arg: 1, key: OWNER }], (sc) => {
+        sc.connect(CONNECT).mtu(3.05, 517).subscribe(3.1, ps.ccc).write(3.1, B, [77]);
+        pushPattern(sc, 3.2, h, kept, true);
+      });
+      checkHealthy(base);
+      const move = (lvl) => s.signedRun({ name: `security-level-${lvl}`, images: s.on('level1'), seconds: 6.4, flashOut: s.flash(`level${lvl}`) }, [
+        { t: 3.2, op: 2, key: OWNER }, { t: 4.6, op: 5, arg: lvl, key: OWNER, after: (sc) => sc.readLong(6.1, X) },
+      ], (sc) => sc.connect(CONNECT).mtu(3.05, 517));
+      for (const [lvl, r] of (await Promise.all([2, 3].map(async (l) => [l, await move(l)])))) {
         checkHealthy(r);
-        const n = +(r.find(/quick power-on (\d) of 6/)?.[1] ?? 0);
-        check(n === [1, 2, 1, 2, 3, 4, 5, 0][i], `power-on ${i + 1}: counted ${n}`, r);
-        check(r.has('owner cleared (power cycles)') === (i === 7), `power-on ${i + 1}: owner ${i === 7 ? 'not ' : ''}cleared`, r);
-        from = `cycle${i}`;
+        check(s.status(r, 6.1).lvl === lvl && s.status(r, 6.1).acc === 4, () => `after moving to level ${lvl}: ${JSON.stringify(s.status(r, 6.1))}`, r);
       }
-      for (const f of fs.readdirSync(OUT_DIR)) if (/^security-.*\.flash$/.test(f)) fs.rmSync(path.join(OUT_DIR, f));
+      const visit = async (lvl) => {
+        const sc = new Script().connect(CONNECT).mtu(3.05, 517).subscribe(3.1, ps.ccc).subscribe(3.1, OD.ccc).subscribe(3.1, OS.ccc)
+          .readLong(3.15, I).readLong(3.2, C).write(3.25, B, [90]);
+        pushPattern(sc, 3.3, h, live, false);
+        pushPattern(sc, 3.8, h, mine, true);
+        sc.write(4.6, L, Buffer.concat([Buffer.from([1]), Buffer.from('Lvl_Kept')])).write(4.7, N, 'Guest')
+          .writeCmd(4.8, OD.handle, new Uint8Array(100)).write(4.9, O, 'END_OTA').write(4.95, X, [5, 3, ...new Uint8Array(64)])
+          .read(5.4, B).read(5.5, N).readLong(5.6, X).readLong(5.7, I).subscribe(5.8, need(h, 'LIBRARY_DUMP').ccc).write(5.8, need(h, 'LIBRARY_DUMP').handle, [0]);
+        return [lvl, await runEmu({ name: `security-guest-${lvl}`, images: s.on(`level${lvl}`), ble: true, board: 'atech14', script: sc, seconds: 7.2 })];
+      };
+      for (const [lvl, r] of await Promise.all([1, 2, 3].map(visit))) {
+        checkHealthy(r);
+        const info = json(r, oneRead(r, I, 3.15, 'info'), 'info'), after = json(r, oneRead(r, I, 5.7, 'info'), 'info');
+        check(info.sec === 1 && info.acc === lvl && info.lock === undefined && info.pat !== undefined, () => `level ${lvl}: device info ${JSON.stringify(info)}`, r);
+        // Play, at every level.
+        check(oneRead(r, B, 5.4, 'brightness')[0] === 90 && after.pat === 'Lvl_Live', () => `level ${lvl}: can't play (brightness ${oneRead(r, B, 5.4, 'b')[0]}, pattern ${after.pat})`, r);
+        // Patterns: storing is answered either way, so the app isn't left waiting.
+        const acks = r.bleOf('notify').filter((n) => n.handle === ps.handle).map((n) => `${n.value[0]}${n.value.subarray(1)}`);
+        check(acks.join() === (lvl >= 2 ? '0Lvl_Mine' : '1Lvl_Mine'), `level ${lvl}: storing a pattern answered "${acks.join()}"`, r);
+        const dump = Buffer.concat(r.bleOf('notify').filter((n) => n.handle === need(h, 'LIBRARY_DUMP').handle).map((n) => n.value)).toString('latin1');
+        check(dump.includes('Lvl_Mine') === (lvl >= 2) && dump.includes('Lvl_Kept') === (lvl < 2), `level ${lvl}: the library is wrong after adding one and deleting one`, r);
+        // Settings.
+        check((oneRead(r, C, 3.2, 'settings').length > 0) === (lvl >= 3), `level ${lvl}: settings ${lvl >= 3 ? 'not ' : ''}readable`, r);
+        check((oneRead(r, N, 5.5, 'name').toString() === 'Guest') === (lvl >= 3), `level ${lvl}: the name ${lvl >= 3 ? 'could not' : 'could'} be changed`, r);
+        // Never: firmware, or the level itself.
+        check(!r.has(/OTA/) && !r.bleOf('notify').some((n) => n.handle === OD.handle || n.handle === OS.handle), `level ${lvl}: an update got through`, r);
+        check(s.status(r, 5.6).res === 'notauth' && s.status(r, 5.6).lvl === lvl, () => `level ${lvl}: ${JSON.stringify(s.status(r, 5.6))}`, r);
+      }
+    },
+  },
+
+  {
+    name: 'security-override',
+    what: 'the one thing that takes someone at the device: three quick power-ons, or the button or BOOT held for 5 s from power-on, open the override and say so on the LEDs; short, late and stuck presses and slow power cycles don\'t; it changes nothing by itself, removes the owner when asked, once, and runs out',
+    async run() {
+      const s = await sec();
+      const { X, I } = s;
+      checkHealthy(await s.signedRun({ name: 'security-ovr-claim', seconds: 11, flashOut: s.flash('ovr') }, [{ t: 3.2, op: 1, key: OWNER }], (sc) => sc.connect(CONNECT).mtu(3.05, 517)));
+      const status = (r, t) => s.status(r, t);
+      const boot = (name, from, seconds, script, flashOut) => runEmu({ name, images: s.on(from), ble: true, board: 'atech14', seconds, script, flashOut: flashOut && s.flash(flashOut) });
+
+      // Holding. Each press ends well before the connection that looks at the result.
+      const look = (sc, t) => sc.connect(t).mtu(t + 0.05, 517).readLong(t + 0.1, X);
+      const presses = {
+        button:  { sc: new Script().at(0.05, 'gpio 42 0').at(9, 'gpio 42 1'), t: 10, opens: true },  // already down as the power comes on
+        later:   { sc: new Script().at(4, 'gpio 42 0').at(11, 'gpio 42 1'), t: 12, opens: true },
+        boot:    { sc: new Script().at(4, 'gpio 0 0').at(11, 'gpio 0 1'), t: 12, opens: true },
+        short:   { sc: new Script().at(4, 'gpio 42 0').at(7.5, 'gpio 42 1'), t: 9, opens: false },
+        late:    { sc: new Script().at(12, 'gpio 42 0').at(19, 'gpio 42 1'), t: 20, opens: false },
+        stuck:   { sc: new Script().at(0.05, 'gpio 42 0'), t: 12, opens: false },
+        noBoot:  { sc: new Script().at(0.05, 'gpio 0 0').at(9, 'gpio 0 1'), t: 10, opens: false },  // never was up: not a button
+      };
+      const held = await Promise.all(Object.entries(presses).map(async ([k, p]) =>
+        [k, p, await boot(`security-hold-${k}`, 'ovr', p.t + 0.7, look(p.sc, p.t))]));
+      for (const [k, p, r] of held) {
+        checkHealthy(r);
+        const st = status(r, p.t);
+        check((st.ovr > 590 && st.ovr <= 600) === p.opens && (p.opens || st.ovr === 0), `hold "${k}": override ${st.ovr} s, should ${p.opens ? '' : 'not '}be open`, r);
+        check(st.sec === 1 && st.acc === 0, `hold "${k}" changed more than the override: ${JSON.stringify(st)}`, r);
+        const flashes = whiteFlashes(r, 2.7, k === 'late' ? 19 : p.t - 0.5);
+        const want = { button: 3, later: 3, boot: 3, stuck: 3 }[k] ?? 0; // stuck: told to let go, but nobody does
+        check(flashes.filter((f) => f.s > 0.1).length === want, () => `hold "${k}": ${flashes.length} white flashes, want ${want}\n${describeTimeline(timeline(r, 2.7, p.t))}`, r);
+        check(p.opens ? !r.has('long press') : true, `hold "${k}" also counted as a long press`, r);
+      }
+
+      // Three quick power-ons. A boot that lasts (12 s) starts the count again.
+      let from = 'ovr';
+      const powers = [[1, 0], [12, 0], [1, 0], [1, 0], [7.2, 1]];
+      for (const [i, [secs, opens]] of powers.entries()) {
+        const sc = new Script();
+        if (opens) look(sc, 5).write(5.2, X, [4, 0]).readLong(6.0, X).readLong(6.1, I).write(6.2, X, [4, 0]).readLong(6.9, X);
+        const r = await boot(`security-power-${i}`, from, secs, sc, `power${i}`);
+        checkHealthy(r);
+        check(r.has('override open (power)') === !!opens, `power-on ${i + 1} ${opens ? 'did not open' : 'opened'} the override`, r);
+        if (opens) {
+          check(whiteFlashes(r, 2.4, 4.6).filter((f) => f.s > 0.1).length === 3, () => `the third power-on should flash 3 times:\n${describeTimeline(timeline(r, 2.4, 4.6))}`, r);
+          check(status(r, 5.1).sec === 1 && status(r, 5.1).ovr > 590, 'three power-ons removed the owner by themselves, or are not reported', r);
+          const done = status(r, 6.0);
+          check(done.sec === 0 && done.res === 'ok' && done.ovr === 0 && done.acc === 4, () => `after removing the owner: ${JSON.stringify(done)}`, r);
+          check(json(r, oneRead(r, I, 6.1, 'info'), 'info').sec === undefined, 'device info still says it has an owner', r);
+          check(timeline(r, 5.2, 6.6).some((x) => x.uniform && isGreen(x.uniform) && x.t1 - x.t0 > 0.8), () => `no long green flash for "done":\n${describeTimeline(timeline(r, 5.2, 6.6))}`, r);
+        }
+        from = `power${i}`;
+      }
+      // The second of a run flashes twice: "keep going".
+      const second = await boot('security-power-second', 'power2', 4.2, new Script());
+      check(whiteFlashes(second, 2.4, 4.2).filter((f) => f.s > 0.1).length === 2, () => `the second quick power-on should flash twice:\n${describeTimeline(timeline(second, 2.4, 4.2))}`, second);
+
+      // Open, it blinks now and then; it closes by itself (its clock is moved on by 10 minutes).
+      const start = symbolAddress(build(S3).elf, '_ZN8Security16gOverrideStartMsE');
+      const out = await boot('security-power-expire', 'power3', 22, look(new Script().connect(4).mtu(4.05, 517).readLong(4.1, X)
+        .at(13.5, `poke ${start.toString(16)} ${((14000 - 600000) >>> 0).toString(16)}`).readLong(15, X).write(15.1, X, [4, 0]).readLong(15.8, X), 16).at(16.5, 'gpio 0 1'));
+      const blinks = whiteFlashes(out, 4.6, 13.4), quiet = whiteFlashes(out, 14.5, 22);
+      check(blinks.length >= 2 && blinks.every((f) => f.s < 0.12), () => `while open it should blink every ~4 s: ${blinks.length} in 9 s\n${describeTimeline(timeline(out, 4.6, 13.4))}`, out);
+      check(status(out, 4.1).ovr > 590 && status(out, 15).ovr === 0 && quiet.length === 0, 'the override did not run out', out);
+      check(status(out, 15.8).res === 'closed' && status(out, 15.8).sec === 1, 'the owner was removable after it ran out', out);
     },
   },
 
@@ -1360,14 +1415,14 @@ export const scenarios = [
 
   {
     name: 'ota-unsigned',
-    what: 'a full BLE OTA the way the app streams it (MTU 517, 500-byte write-without-response chunks, 8 in flight, paced by the device\'s acks), END_OTA_UNSIGNED: the device reboots into the new slot and marks it valid',
+    what: 'a full BLE OTA the way the app streams it (MTU 517, 500-byte write-without-response chunks, 8 in flight, paced by the device\'s acks) after three quick power-ons, END_OTA_UNSIGNED: the device reboots into the new slot and marks it valid',
     async run() {
       const h = await handles(S3);
       const image = fs.readFileSync(build(S3).app);
       const sc = otaScript(h, image);
       const end = sc.lastT;
       sc.write(end, need(h, 'OTA_CONTROL').handle, 'END_OTA_UNSIGNED');
-      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: otaSeconds(image) + 8 });
+      const run = await runEmu({ name: this.name, images: await overrideOnNextBoot(), ble: true, board: 'atech14', script: sc, seconds: otaSeconds(image) + 8 });
       checkHealthy(run, { expectedResets: 1 });
       otaReboot.set(S3, run.resets[0].t);
       checkOtaTransfer(run, h, image);
@@ -1396,7 +1451,7 @@ export const scenarios = [
       const sc = otaScript(h, image);
       sc.write(sc.lastT, need(h, 'OTA_CONTROL').handle, 'END_OTA_UNSIGNED');
       sc.reboot(tReboot + 1.5);
-      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: tReboot + 6 });
+      const run = await runEmu({ name: this.name, images: await overrideOnNextBoot(), ble: true, board: 'atech14', script: sc, seconds: tReboot + 6 });
       checkHealthy(run, { expectedResets: 2 });
       check(Math.abs(run.resets[0].t - tReboot) < 0.001, `the OTA reboot moved (t=${run.resets[0].t}, measured ${tReboot}): is the emulator still deterministic?`, run);
       check(run.has('Boot: running app1 at 0x290000', 1) && run.has('Boot: Firmware PENDING VERIFICATION', 1),
@@ -1424,6 +1479,63 @@ export const scenarios = [
       check(status.includes('OTA_SIG_RECEIVED') && status.includes('OTA_ERR_SIG_INVALID') && !status.includes('OTA_SUCCESS_REBOOTING'),
         () => `OTA status notifications: ${status.join(', ') || 'none'} (want OTA_SIG_RECEIVED then OTA_ERR_SIG_INVALID, and no reboot)`, run);
       check(run.resets.length === 0, 'the device rebooted after a refused update', run);
+    },
+  },
+
+  {
+    name: 'ota-signed-upgrade',
+    what: 'a signed image of a newer version, with nobody at the device (test key; the emu build trusts it), is verified, installed and booted',
+    async run() {
+      const h = await handles(S3);
+      const image = releaseImage('fwv0.1.201');
+      const sc = otaScript(h, image);
+      sc.write(sc.lastT, need(h, 'OTA_SIGNATURE').handle, signImage(image)).write(sc.lastT, need(h, 'OTA_CONTROL').handle, 'END_OTA');
+      const run = await runEmu({ name: this.name, images: runningRelease('fwv0.1.200'), ble: true, board: 'atech14', script: sc, seconds: otaSeconds(image) + 8 });
+      checkHealthy(run, { expectedResets: 1 });
+      check(otaStatus(run, h).includes('OTA_SUCCESS_REBOOTING'), () => `OTA status: ${otaStatus(run, h).join(', ')}`, run);
+      check(run.has('Boot: running app1 at 0x290000', 1) && run.has('All systems OK - marking firmware as valid', 1), 'the upgrade did not boot', run);
+    },
+  },
+
+  {
+    name: 'ota-rules',
+    what: 'signed updates only go up, and unsigned ones are refused, unless the override is open: an older release, one from before versions were tagged, and an unsigned image',
+    async run() {
+      const h = await handles(S3);
+      const S = need(h, 'OTA_SIGNATURE').handle, O = need(h, 'OTA_CONTROL').handle;
+      // Refusals come before the signature check, so the start of an image (with the tag) will do.
+      const head = (v) => { const im = releaseImage(v); return im.subarray(0, Math.max(im.indexOf('\x01CBFW=fwv', 0, 'latin1'), 0) + 4000); };
+      const tries = [['older', head('fwv0.1.199'), true], ['untagged', releaseImage(null).subarray(0, 20000), true], ['unsigned', head('fwv0.1.201'), false]];
+      const more = [['same', head('fwv0.1.200'), true], ['newer', head('fwv0.1.201'), true]];
+      // Spaced out: a new update within a few ms of the last one's end resets NimBLE's host in the
+      // emulator (rc=12; so does ABORT_OTA, and did before any of this). The app never does that.
+      const script = (list) => {
+        const sc = new Script().connect(4.5).mtu(4.55, 517).subscribe(4.6, need(h, 'OTA_DATA').ccc).subscribe(4.6, need(h, 'OTA_STATUS').ccc);
+        const D = need(h, 'OTA_DATA').handle;
+        let acks = 0, t = 4.7;
+        for (const [, im, signed] of list) {
+          for (let k = 0; k * OTA_CHUNK < im.length; k++) {
+            sc.awaitNotify(t, D, Math.max(0, acks - OTA_WINDOW + 1)).writeCmd(t, D, im.subarray(k * OTA_CHUNK, (k + 1) * OTA_CHUNK));
+            acks++;
+          }
+          sc.awaitNotify(t, D, acks);
+          if (signed) sc.write(t, S, new Uint8Array(64).fill(0x5a));
+          sc.write(t, O, signed ? 'END_OTA' : 'END_OTA_UNSIGNED');
+          t += im.length / 15_000 + 2.5;
+        }
+        sc.lastT = t;
+        return sc;
+      };
+      const start = (name, images, list) => { const sc = script(list); return runEmu({ name, images, ble: true, board: 'atech14', script: sc, seconds: sc.lastT }); };
+      const [shut, open] = await Promise.all([
+        start('ota-rules-shut', runningRelease('fwv0.1.200'), [...tries, ...more]),
+        start('ota-rules-open', { ...(await overrideOnNextBoot()), app: runningRelease('fwv0.1.200').app }, tries),
+      ]);
+      const verdict = (run) => otaStatus(run, h).filter((x) => !['OTA_STARTED_READY', 'OTA_SIG_RECEIVED'].includes(x));
+      checkHealthy(shut);
+      check(verdict(shut).join() === 'OTA_ERR_DOWNGRADE,OTA_ERR_DOWNGRADE,OTA_ERR_UNSIGNED_BLOCKED,OTA_ERR_SIG_INVALID,OTA_ERR_SIG_INVALID', () => `override shut: ${verdict(shut).join(', ')}`, shut);
+      const v = verdict(open);
+      check(v[0] === 'OTA_ERR_SIG_INVALID' && v[1] === 'OTA_ERR_SIG_INVALID' && v[2] === 'OTA_UNSIGNED_ACCEPTED' && !v.some((x) => /DOWNGRADE|BLOCKED/.test(x)), () => `override open: ${v.join(', ')}`, open);
     },
   },
 
@@ -1517,6 +1629,19 @@ export const scenarios = [
   },
 
   {
+    name: 'c3-override',
+    what: 'the C3\'s BOOT button (GPIO9) held for 5 s after power-on opens the override',
+    async run() {
+      const X = need(await handles(C3, 'c3'), 'SECURITY').handle;
+      const sc = new Script('c3').at(0.1, 'gpio 9 1').at(4, 'gpio 9 0').at(10, 'gpio 9 1').connect(11).mtu(11.05, 517).readLong(11.1, X);
+      const run = await runEmu({ name: this.name, chip: 'c3', images: build(C3), ble: true, script: sc, seconds: 11.8 });
+      checkHealthy(run);
+      const st = json(run, oneRead(run, X, 11.1, 'security status'), 'security status');
+      check(st.boot === 9 && st.ovr > 590 && run.has('override open (button)'), () => `after holding BOOT: ${JSON.stringify(st)}`, run);
+    },
+  },
+
+  {
     name: 'esp32-boot',
     what: 'classic ESP32 boots through LittleFS, config, LEDs and the renderer to the NimBLE init (esp32sim has no classic BLE controller)',
     async run() {
@@ -1556,6 +1681,19 @@ export const scenarios = [
         seen.push(b.chipFamily);
       }
       check(seen.length === 3, `manifest lists ${seen.join(', ')}; expected ESP32, ESP32-S3 and ESP32-C3`);
+    },
+  },
+
+  {
+    name: 'fw-version',
+    what: 'host unit test of the "upgrades only" version check (esp32/test/fw_version_test.cpp)',
+    async run() {
+      fs.mkdirSync(OUT_DIR, { recursive: true });
+      const exe = path.join(OUT_DIR, 'fw_version_test');
+      const cc = spawnSync(process.env.CXX || 'c++', ['-std=c++11', '-O1', '-Wall', path.join(ROOT, 'esp32/test/fw_version_test.cpp'), '-o', exe], { encoding: 'utf8' });
+      check(cc.status === 0, `fw_version_test.cpp did not compile:\n${cc.stderr}`);
+      const r = spawnSync(exe, { encoding: 'utf8' });
+      check(r.status === 0, `fw_version_test failed:\n${r.stdout.slice(-2000)}`);
     },
   },
 
@@ -1620,6 +1758,86 @@ export const scenarios = [
   },
 ];
 
+// ---- Owner and override ----------------------------------------------------------------------
+
+const OWNER = new Uint8Array(32).fill(7), STRANGER = new Uint8Array(32).fill(9);
+const pubOf = (k) => p256.getPublicKey(k, false).slice(1);
+const hex = (b) => Buffer.from(b).toString('hex');
+
+/** What the security scenarios share: handles, the device's id, flash images, signed requests. */
+let secShared;
+function sec() {
+  return secShared ??= (async () => {
+    const h = await handles(S3);
+    const images = build(S3);
+    const X = need(h, 'SECURITY').handle, I = need(h, 'DEVICE_INFO').handle;
+    const first = await runEmu({ name: 'security-id', images, ble: true, board: 'atech14', script: new Script().connect(CONNECT).mtu(3.05, 517).readLong(3.1, I), seconds: 3.6 });
+    const id = json(first, oneRead(first, I, 3.1, 'device info'), 'device info').id;
+    const flash = (n) => path.join(OUT_DIR, `security-${n}.flash`);
+    const on = (n) => ({ flashImage: flash(n), app: images.app, elf: images.elf });
+    const status = (run, t) => json(run, oneRead(run, X, t, `security status at ${t}`), 'security status');
+    const request = ({ op, arg = 0, key, bad }, nonce) => {
+      const pub = pubOf(op === 1 ? key : OWNER);
+      const m = Buffer.concat([Buffer.from('ChromaBay-sec-v1'), Buffer.from([op, arg]), Buffer.from(id), Buffer.from(nonce, 'hex'), Buffer.from(pub)]);
+      const sig = p256.sign(m, key, { prehash: true, format: 'compact' });
+      if (bad) sig[40] ^= 1;
+      return Buffer.concat([Buffer.from([op, arg]), op === 1 ? Buffer.from(pub) : Buffer.alloc(0), Buffer.from(sig)]);
+    };
+    // A script is fixed before the emulator starts, but a signature needs the challenge. The
+    // emulated chip's random numbers are the same every run, so: run up to each signature, learn
+    // that challenge, and run again with it signed.
+    const signedRun = async (opts, requests, start) => {
+      const nonces = [];
+      for (;;) {
+        const sc = new Script();
+        start(sc);
+        let last = 0;
+        for (let i = 0; i <= nonces.length && i < requests.length; i++) {
+          const r = requests[i];
+          sc.readLong(r.t, X);
+          last = r.t;
+          if (i < nonces.length) { sc.write(r.t + 0.1, X, request(r, nonces[i])); r.after?.(sc); }
+        }
+        const done = nonces.length === requests.length;
+        const run = await runEmu({ images, ...opts, script: sc, ble: true, board: 'atech14', seconds: done ? opts.seconds : last + 0.4 });
+        if (done) return run;
+        nonces.push(status(run, requests[nonces.length].t).nonce);
+      }
+    };
+    const N = (n) => need(h, n).handle;
+    return { h, id, X, I, B: N('BRIGHTNESS'), D: N('DIAGNOSTICS'), C: N('COMM_CONFIG'), O: N('OTA_CONTROL'), N: N('DEVICE_NAME'), flash, on, status, signedRun };
+  })();
+}
+
+/** The device's own white flashes on the ring: [{ t, s: how long }]. */
+function whiteFlashes(run, t0, t1) {
+  return timeline(run, t0, t1, 6).filter((x) => x.uniform && Math.min(...x.uniform) > 20 && Math.max(...x.uniform) - Math.min(...x.uniform) < 12)
+    .map((x) => ({ t: x.t0, s: x.t1 - x.t0 }));
+}
+function isGreen(c) { const [r, g, b] = onWire(c); return g > 20 && r < 5 && b < 5; }
+
+/** Images of a device that has been switched on twice, briefly: the next power-on opens the override. */
+let twicePowered;
+function overrideOnNextBoot() {
+  return twicePowered ??= (async () => {
+    const im = build(S3), at = (i) => path.join(OUT_DIR, `power-twice-${i}.flash`);
+    await runEmu({ name: 'power-twice-1', images: im, seconds: 1, flashOut: at(1) });
+    await runEmu({ name: 'power-twice-2', images: { flashImage: at(1), app: im.app, elf: im.elf }, seconds: 1, flashOut: at(2) });
+    return { flashImage: at(2), app: im.app, elf: im.elf };
+  })();
+}
+
+/** This build as release `version` (null: from before versions were tagged). */
+const releaseImage = (version) => imageWithVersion(fs.readFileSync(build(S3).app), version);
+function runningRelease(version) {
+  const app = path.join(OUT_DIR, `release-${version}.bin`);
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+  fs.writeFileSync(app, releaseImage(version));
+  return { ...build(S3), app };
+}
+/** With the private half of the emulator builds' FIRMWARE_PUBLIC_KEY (firmware_version.h). */
+const signImage = (image) => p256.sign(image, new Uint8Array(32).fill(0x11), { prehash: true, format: 'compact' });
+
 // ---- OTA ------------------------------------------------------------------------------------
 
 // What the app does (streamFirmwareOverBle in src/lib/ble.ts): 500-byte chunks written without
@@ -1649,7 +1867,7 @@ async function otaRebootTime(h, image) {
   if (!otaReboot.has(S3)) {
     const sc = otaScript(h, image);
     sc.write(sc.lastT, need(h, 'OTA_CONTROL').handle, 'END_OTA_UNSIGNED');
-    const run = await runEmu({ name: 'ota-reboot-timing', images: build(S3), ble: true, board: 'atech14', script: sc, seconds: otaSeconds(image) + 4 });
+    const run = await runEmu({ name: 'ota-reboot-timing', images: await overrideOnNextBoot(), ble: true, board: 'atech14', script: sc, seconds: otaSeconds(image) + 4 });
     check(run.resets.length === 1, 'measuring the OTA reboot: the device did not reboot', run);
     otaReboot.set(S3, run.resets[0].t);
   }

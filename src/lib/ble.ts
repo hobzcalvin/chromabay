@@ -80,6 +80,7 @@ import {
 } from './webBluetooth';
 // Import device store for UI state management
 import type { SecurityLink, SecurityStatus } from './deviceSecurity';
+import { ACCESS, takingPatterns } from './deviceAccess';
 import {
   removeConnectedDevice, addConnectedDevice, updateDeviceInfo,
   connectedDevices as connectedDeviceStore,
@@ -94,7 +95,7 @@ const CHARACTERISTIC_UUID_TX = 'a0be83e6-8dc9-47f0-ab40-b19721d20ed1';
 // New OTA Characteristics (within the same LED_SERVICE_UUID)
 const CHARACTERISTIC_UUID_DEVICE_INFO = "a0be83e7-8dc9-47f0-ab40-b19721d20ed1";
 const CHARACTERISTIC_UUID_DIAGNOSTICS = "a0be83ff-8dc9-47f0-ab40-b19721d20ed1"; // state + recent device events (feat>=7)
-const CHARACTERISTIC_UUID_SECURITY = "a0be83df-8dc9-47f0-ab40-b19721d20ed1"; // owner lock (feat>=16, see deviceSecurity.ts)
+const CHARACTERISTIC_UUID_SECURITY = "a0be83df-8dc9-47f0-ab40-b19721d20ed1"; // its owner (feat>=16, see deviceSecurity.ts)
 const CHARACTERISTIC_UUID_COMM_CONFIG = "a0be83fa-8dc9-47f0-ab40-b19721d20ed1"; // device settings (feat>=2)
 const CHARACTERISTIC_UUID_AUDIO_CONFIG = "a0be83e3-8dc9-47f0-ab40-b19721d20ed1"; // mic settings + live levels (device info "audio":1)
 const CHARACTERISTIC_UUID_MOTION_CONFIG = "a0be83e2-8dc9-47f0-ab40-b19721d20ed1"; // motion sensor settings + live values (device info "motion":1)
@@ -141,8 +142,9 @@ export interface DeviceInfo {
   fw_ver: string;
   hw_ver: string;
   feat?: number;            // firmware capability level (absent = 1/legacy). Gate features on this.
-  sec?: number;             // 1 = secured: only its owner's apps can use it (feat>=16, deviceSecurity.ts)
-  lock?: number;            // 1 = and this connection hasn't proved itself: the device says little else
+  sec?: number;             // 1 = it has an owner (feat>=16, deviceSecurity.ts)
+  acc?: number;             // then: what this connection may do on it (deviceAccess.ts)
+  lock?: number;            // 1 = that's nothing, so the device says little else
   wifi?: number;            // 1 = the running image has the WiFi transport (feat>=2)
   slot?: number;            // OTA app-slot size in bytes (feat>=2) — which fw variant fits
   chip?: string;            // esp32 | esp32s3 | esp32c3 (absent on pre-multi-chip firmware)
@@ -791,7 +793,7 @@ async function connectNow(device: any): Promise<void> {
   }
 }
 
-// --- Owner lock ---
+// --- The device's owner ---
 // deviceSecurity.ts is loaded when it's needed: it brings the account code with it.
 function securityLink(deviceId: string): SecurityLink {
   return {
@@ -800,31 +802,55 @@ function securityLink(deviceId: string): SecurityLink {
   };
 }
 
+// Devices to remove the owner of on the next connection (removeDeviceOwner).
+const removeOwnerOnConnect = new Set<string>();
+
 /**
- * Prove to a secured device that this app is its owner's. Part of connecting, on either link, and
- * before the device joins the store: everything that reads the store starts talking to it at once,
- * and a secured device ignores all of it until this is done. Throws DeviceSecuredError if it's
- * someone else's.
+ * Be recognised by a device that has an owner. Part of connecting, on either link, and before the
+ * device joins the store: everything that reads the store starts talking to it at once, and until
+ * this is done the device ignores what it doesn't let others do. Throws DeviceSecuredError if
+ * that's everything and it's someone else's.
  */
 export async function unlockOnConnect(deviceId: string, name: string): Promise<void> {
   let info: DeviceInfo;
   try {
     info = JSON.parse(decodeDataViewAsUtf8(await getTransport(deviceId).read(LED_SERVICE_UUID, CHARACTERISTIC_UUID_DEVICE_INFO)));
   } catch { return; } // whatever is wrong, the normal reads after this deal with it (and retry)
-  if (info?.lock !== 1 || !info.id) return;
-  const { unlock } = await import('./deviceSecurity');
-  await unlock(securityLink(deviceId), info.id, info.name || name);
+  if (info?.sec !== 1 || info.acc === ACCESS.everything || !info.id) return;
+  const { unlock, removeOwner } = await import('./deviceSecurity');
+  if (removeOwnerOnConnect.has(deviceId)) await removeOwner(securityLink(deviceId));
+  else await unlock(securityLink(deviceId), info.id, info.name || name);
 }
 
 export const readSecurityStatus = (deviceId: string): Promise<SecurityStatus> => securityLink(deviceId).status();
 
-/** Secure a connected device for the signed-in account, or stop securing it; then re-read its info. */
-export async function setDeviceSecured(deviceId: string, on: boolean): Promise<void> {
+/** What apps other than the signed-in account's may do on a connected device; then re-read its info. */
+export async function setOthersMay(deviceId: string, level: number): Promise<void> {
   const { id } = await getDeviceInfo(deviceId);
-  if (!id) throw new Error('This firmware can’t be secured. Update it first.');
-  const { secure, release } = await import('./deviceSecurity');
-  await (on ? secure : release)(securityLink(deviceId), id);
+  if (!id) throw new Error('This firmware can’t do that. Update it first.');
+  const security = await import('./deviceSecurity');
+  await security.setOthersMay(securityLink(deviceId), id, level);
   await getDeviceInfo(deviceId).catch(() => {}); // done either way
+}
+
+/**
+ * Remove a device's owner while someone at the device has its override open. `connect` is used if
+ * it isn't connected, which is usual: its owner may let nobody in, and the override may have been
+ * opened by switching it off and on.
+ */
+export async function removeDeviceOwner(deviceId: string, connect: () => Promise<void>): Promise<void> {
+  if (getConnectedDevices().includes(deviceId)) {
+    const { removeOwner } = await import('./deviceSecurity');
+    await removeOwner(securityLink(deviceId));
+    await getDeviceInfo(deviceId).catch(() => {});
+    return;
+  }
+  removeOwnerOnConnect.add(deviceId);
+  try { await connect(); } finally { removeOwnerOnConnect.delete(deviceId); }
+  // It may have been reconnecting by itself already, past the point where that's looked at.
+  const { removeOwner } = await import('./deviceSecurity');
+  await removeOwner(securityLink(deviceId));
+  await getDeviceInfo(deviceId).catch(() => {});
 }
 
 export async function disconnectFromDevice(deviceId: string): Promise<void> {
@@ -1356,6 +1382,13 @@ const OTA_APP_SLOT_BYTES = 0x1c0000; // 1,835,008 (1.75 MB)
  * this is what the user saw. The device says why; read it.
  */
 let otaDeviceFault: string | null = null;
+/** Refusals a person can do something about, in words; the rest as the device's own code. */
+function otaFaultText(fault: string | null): string {
+  if (!fault) return 'no reason given';
+  if (fault.startsWith('OTA_ERR_DOWNGRADE')) return 'it’s older than the firmware it has, and nobody has shown they’re at the device.';
+  if (fault.startsWith('OTA_ERR_UNSIGNED_BLOCKED')) return 'it’s unsigned, and nobody has shown they’re at the device.';
+  return fault;
+}
 /**
  * Set when the device reports OTA_SUCCESS_REBOOTING: the signature checked out, the new image
  * is the boot partition, and the device restarts ~2 s later. Only this means success — the
@@ -1558,14 +1591,14 @@ async function streamFirmwareOverBle(
     // A refusal from the device ends the transfer now, with the device's own reason.
     otaDeviceFault = null;
     const throwIfDeviceRefused = () => {
-      if (otaDeviceFault) throw new Error(`Device stopped the update: ${otaDeviceFault}`);
+      if (otaDeviceFault) throw new Error(`Device stopped the update: ${otaFaultText(otaDeviceFault)}`);
     };
     // Resolves on the next ACK; rejects on a device refusal, or after a timeout (a stall).
     const waitForAck = (timeoutMs: number) => new Promise<void>((resolve, reject) => {
       const done = (fn: () => void) => { clearTimeout(t); clearInterval(poll); ackWaiter = null; fn(); };
       const t = setTimeout(() => done(() => reject(new Error('Timeout waiting for OTA ACK'))), timeoutMs);
       const poll = setInterval(() => {
-        if (otaDeviceFault) done(() => reject(new Error(`Device stopped the update: ${otaDeviceFault}`)));
+        if (otaDeviceFault) done(() => reject(new Error(`Device stopped the update: ${otaFaultText(otaDeviceFault)}`)));
       }, 100);
       ackWaiter = () => done(resolve);
     });
@@ -1650,7 +1683,7 @@ async function streamFirmwareOverBle(
     //    up at 30 s), then notifies OTA_SUCCESS_REBOOTING or an OTA_ERR_*. The link dropping
     //    also counts as "rebooting" — the device only restarts on success.
     const outcome = linkDropped ? 'gone' : await waitForOtaOutcome(deviceId, 40000);
-    if (outcome === 'fault') throw new Error(`Device rejected the update: ${otaDeviceFault}`);
+    if (outcome === 'fault') throw new Error(`Device rejected the update: ${otaFaultText(otaDeviceFault)}`);
     if (outcome === 'timeout') {
       // No word either way. Restarting the link and reading the version back is the only
       // honest check left, so do that rather than claim success or failure.
@@ -2002,12 +2035,12 @@ export async function readCurrentPatternFromDevice(deviceId: string): Promise<im
 
 /** Best-effort clear on every connected device. */
 export async function clearLibraryOnAllDevices(): Promise<void> {
-  await Promise.allSettled(getConnectedDevices().map((id) => clearDeviceLibrary(id)));
+  await Promise.allSettled(takingPatterns(getConnectedDevices()).map((id) => clearDeviceLibrary(id)));
 }
 
 /** Best-effort delete-by-name on every connected device (wired to in-app pattern deletes). */
 export async function deletePatternOnAllDevices(name: string): Promise<void> {
-  const deviceIds = getConnectedDevices();
+  const deviceIds = takingPatterns(getConnectedDevices());
   if (deviceIds.length === 0) return;
   await Promise.allSettled(deviceIds.map((id) => deletePatternOnDevice(id, name)));
 }

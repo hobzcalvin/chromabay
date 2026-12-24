@@ -55,6 +55,12 @@
   } from '$lib/ble';
   import { connectFailure, reconnectStopped } from '$lib/webBluetooth';
   import { DeviceSecuredError } from '$lib/deviceSecurity';
+  import { ACCESS, SECURITY_FEAT, accessOf } from '$lib/deviceAccess';
+  import { imageVersion, isDowngrade } from '$lib/firmwareVersion';
+  import { ownerReset } from '$lib/stores/ownerResetStore';
+  import DeviceSecurity from '$lib/components/DeviceSecurity.svelte';
+  import OwnerResetDialog from '$lib/components/OwnerResetDialog.svelte';
+  import FirmwareOverrideDialog, { type FirmwareAsk } from '$lib/components/FirmwareOverrideDialog.svelte';
   import { watchSentryRelay, stopSentryRelay } from '$lib/sentryRelay';
   import { Capacitor } from '@capacitor/core';
   import { connectedDevices, getConnectedDevicesList, type ConnectedDevice } from '$lib/stores/deviceStore';
@@ -86,6 +92,43 @@
   // It belongs to the notice it came with, and goes when another one replaces it.
   let offered = $state<{ text: string; action: 'choose' | 'reload' } | null>(null);
   const noticeAction = $derived(offered && offered.text === notice ? offered.action : null);
+  // A device whose owner lets nobody else in: say so, with the way to remove them.
+  let securedDevice = $state<{ device: any; error: DeviceSecuredError } | null>(null);
+  function noteSecured(device: any, error: DeviceSecuredError) {
+    notice = error.message;
+    securedDevice = { device, error };
+  }
+  function removeSecuredOwner() {
+    if (!securedDevice) return;
+    const { device, error } = securedDevice;
+    ownerReset.set({ deviceId: device.deviceId, name: device.name || 'the device', buttons: error.buttons, connect: () => connectAndRemember(device) });
+  }
+  async function connectAndRemember(device: any) {
+    await connectToDevice(device);
+    rememberDevice(device.deviceId);
+    notice = '';
+  }
+  function removeConnectedOwner(device: any, buttons?: { btn: number; boot: number }) {
+    const id = device.deviceId;
+    ownerReset.set({ deviceId: id, name: device.name, buttons,
+      connect: () => isWifiId(id) ? connectWifi(device.name, hostFromWifiId(id)) : connectAndRemember(shown[id] ?? device) });
+  }
+
+  // Firmware the device won't take by itself (unsigned, or older): asked in a dialog that also
+  // waits for someone to be at the device, which switches it off and on.
+  let firmwareAsk = $state<FirmwareAsk | null>(null);
+  $effect(() => {
+    const ask = firmwareAsk;
+    if (ask && isWifiId(ask.deviceId) && !$connectedDevices.has(ask.deviceId)) void reconnectWifiAfterReboot(ask.deviceId, ask.name);
+  });
+  function installOrAsk(deviceId: string, to: string | null, unsigned: boolean, install: () => void) {
+    const info = getDeviceSettings(deviceId).deviceInfo;
+    const secures = (info?.feat ?? 1) >= SECURITY_FEAT;
+    if (!unsigned && !(secures && isDowngrade(info?.fw_ver, to))) { install(); return; }
+    const name = info?.name || $connectedDevices.get(deviceId)?.name || 'the device';
+    firmwareAsk = { deviceId, name, unsigned, from: info?.fw_ver, to, needsOverride: secures, install };
+  }
+
   function offer(text: string, action: 'choose' | 'reload' | null) {
     notice = text;
     offered = action ? { text, action } : null;
@@ -485,7 +528,7 @@
       // Handle auto-connection for web
       if (isWeb && result.autoConnected) {
       } else if (isWeb && result.connectError instanceof DeviceSecuredError) {
-        notice = result.connectError.message;
+        noteSecured(result.device, result.connectError);
       } else if (isWeb && result.connectError && connectFailure(result.connectError) !== 'cancelled') {
         offer(`Couldn’t connect to ${result.device.name}. Check that it’s on and not connected to another phone or computer.`,
           connectFailure(result.connectError) === 'timeout' ? 'reload' : null);
@@ -564,7 +607,7 @@
     } catch (e) {
       console.warn('Auto-reconnect failed for', id, e);
       // Not ours any more (or signed out): say so once, rather than try every time it's seen.
-      if (e instanceof DeviceSecuredError) { forgetDevice(id); notice = e.message; }
+      if (e instanceof DeviceSecuredError) { forgetDevice(id); noteSecured(device, e); }
     } finally {
       autoConnecting.delete(id);
     }
@@ -581,7 +624,8 @@
       // Data loading happens in initConnectedDevice, triggered by reconcileShown once the
       // device lands in the connectedDevices store — same path web auto-connect uses.
     } catch (error: any) {
-      notice = error instanceof DeviceSecuredError ? error.message : `Failed to connect to ${device.name}`;
+      if (error instanceof DeviceSecuredError) noteSecured(device, error);
+      else notice = `Failed to connect to ${device.name}`;
       console.error('Connect error:', error);
       if (!get(connectedDevices).has(device.deviceId)) removeShown(device.deviceId); // failed → drop card
     }
@@ -619,7 +663,7 @@
 
     // Fresh from WLED? Bring its settings across before showing the card (wledMigration.ts).
     const { migrateFromWledIfNeeded } = await import('$lib/wledMigration');
-    const wled = await migrateFromWledIfNeeded(deviceId, settings.deviceInfo);
+    const wled = accessOf(settings.deviceInfo) >= ACCESS.settings && await migrateFromWledIfNeeded(deviceId, settings.deviceInfo);
     if (wled) {
       notice = `Kept your WLED settings: ${wled.summary}.${wled.warnings.length ? ' ' + wled.warnings.join(' ') : ''}`;
       try { await loadCore(deviceId, true); } catch (e) { console.error('reload after WLED import failed', e); }
@@ -668,6 +712,7 @@
   // "Upgrade firmware" beside Disconnect: shown when the registry has a different build for this
   // device (the same test the Firmware section uses). It opens Settings at that section.
   const firmwareUpgradable = (settings: any) =>
+    accessOf(settings.deviceInfo) >= ACCESS.everything &&
     !!settings.latestFirmware && !settings.otaInProgress && !settings.otaSuccess &&
     settings.deviceInfo?.fw_ver !== settings.latestFirmware.version;
   let fwJump: Record<string, number> = $state({});
@@ -896,12 +941,6 @@
     const settings = getDeviceSettings(deviceId);
     const mf = manualFw[deviceId];
     if (!mf?.bin) return;
-    const unsigned = !mf.sig;
-    if (unsigned && !confirm(
-      'Flash this firmware WITHOUT a signature check?\n\n' +
-      'The device will accept whatever you selected. A wrong, corrupt, or wrong-chip image ' +
-      'can leave it needing USB recovery. Only continue with firmware you trust.'
-    )) return;
 
     settings.otaInProgress = true;
     settings.otaSuccess = false;
@@ -1111,6 +1150,9 @@
 
 {#snippet firmwareSection(device: any, settings: any)}
   {@const mf = manualFw[device.deviceId] ?? {}}
+  {#if accessOf(settings.deviceInfo) < ACCESS.everything}
+    <p class="fw-note">Only this device's owner can change its firmware (now {settings.deviceInfo?.fw_ver}).</p>
+  {:else}
   <div class="fw-section">
     {#if settings.deviceInfo}
       <div class="info-grid">
@@ -1149,7 +1191,7 @@
             {#if settings.latestFirmware.wifi !== undefined}<span class="fw-variant">{settings.latestFirmware.wifi ? 'WiFi build' : 'no-WiFi build'}</span>{/if}
             (current: {settings.deviceInfo?.fw_ver || 'unknown'})</p>
           <div class="update-actions">
-            <button class="btn success" onclick={() => handlePerformOTAUpdate(device.deviceId)}>
+            <button class="btn success" onclick={() => installOrAsk(device.deviceId, settings.latestFirmware.version, false, () => handlePerformOTAUpdate(device.deviceId))}>
               Update to {settings.latestFirmware.version}
             </button>
           </div>
@@ -1194,17 +1236,20 @@
           {:else}
             <p class="fw-note warn">⚠ Unsigned — the signature check is skipped. Only flash firmware you trust; a wrong or corrupt image can require USB recovery.</p>
           {/if}
-          <button class="btn success" onclick={() => handleManualOTAUpdate(device.deviceId)}>
+          <button class="btn success" onclick={() => installOrAsk(device.deviceId, imageVersion(mf.bin!), !mf.sig, () => handleManualOTAUpdate(device.deviceId))}>
             Flash {mf.sig ? 'signed' : 'unsigned'} image
           </button>
         {/if}
       </details>
     {/if}
   </div>
+  {/if}
 {/snippet}
 
 <!-- A connected device: name, live brightness, and (Settings ▸) every setting in tabs. -->
 {#snippet deviceCard(device: any, settings: any)}
+  <!-- The store's copy is re-read when the owner changes; the card's isn't. -->
+  {@const accessNow = accessOf(($connectedDevices.get(device.deviceId)?.deviceInfo as any) ?? settings.deviceInfo)}
   <div class="device-card connected">
     <div class="device-header">
       <h3 class="device-name">{device.name}</h3>
@@ -1237,7 +1282,11 @@
     <button class="settings-toggle" aria-expanded={!!settings.showSettings} onclick={() => toggleSettings(device.deviceId)}>
       <span class="tri" class:open={settings.showSettings} aria-hidden="true">▶</span> Settings
     </button>
-    {#if settings.showSettings}
+    {#if settings.showSettings && accessNow < ACCESS.settings}
+      <div class="device-settings guest">
+        <DeviceSecurity deviceId={device.deviceId} deviceInfo={settings.deviceInfo} onRemoveOwner={(b) => removeConnectedOwner(device, b)} />
+      </div>
+    {:else if settings.showSettings}
       {#snippet leds()}
         <LedConfigurationComponent
           {settings}
@@ -1272,7 +1321,8 @@
       {/snippet}
       <div class="device-settings">
         <DeviceSettingsPanel deviceId={device.deviceId} deviceInfo={settings.deviceInfo}
-          {leds} {nameField} {buttonPinField} {firmware} showFirmware={fwJump[device.deviceId] ?? 0} />
+          {leds} {nameField} {buttonPinField} {firmware} showFirmware={fwJump[device.deviceId] ?? 0}
+          onRemoveOwner={(b) => removeConnectedOwner(device, b)} />
       </div>
     {/if}
   </div>
@@ -1327,7 +1377,8 @@
       {#if notice}
         <p class="notice">{notice}
           {#if noticeAction === 'choose'}<button class="link-btn act" onclick={() => handleStartScan(true)}>Reconnect</button>
-          {:else if noticeAction === 'reload'}<button class="link-btn act" onclick={() => location.reload()}>Reload page</button>{/if}
+          {:else if noticeAction === 'reload'}<button class="link-btn act" onclick={() => location.reload()}>Reload page</button>
+          {:else if securedDevice?.error.message === notice}<button class="link-btn act" onclick={removeSecuredOwner}>Remove its owner…</button>{/if}
           <button class="link-btn" onclick={() => (notice = '')} aria-label="Dismiss">✕</button></p>
       {/if}
     </div>
@@ -1410,7 +1461,8 @@
               </div>
             </div>
             {#if st?.state === 'error'}
-              <p class="wifi-err">{st.secured ? '' : 'Couldn’t connect: '}{st.error}</p>
+              <p class="wifi-err">{st.secured ? '' : 'Couldn’t connect: '}{st.error}
+                {#if st.secured}<button class="link-btn act" onclick={() => ownerReset.set({ deviceId: wifiIdFor(d.host), name: d.name, buttons: st.secured?.buttons, connect: () => connectWifi(d.name, d.host) })}>Remove its owner…</button>{/if}</p>
             {/if}
           </div>
         {/each}
@@ -1441,6 +1493,8 @@
       {:else if updateMsg}<p class="update-msg">{updateMsg}</p>{/if}
     </div>
   </footer>
+  {#if $ownerReset}<OwnerResetDialog target={$ownerReset} onClose={() => ownerReset.set(null)} />{/if}
+  {#if firmwareAsk}<FirmwareOverrideDialog ask={firmwareAsk} onClose={() => (firmwareAsk = null)} />{/if}
 </main>
 
 <style>
@@ -1673,6 +1727,7 @@
   }
   .settings-toggle .tri { display: inline-block; font-size: 0.75rem; transition: transform 0.15s ease; }
   .settings-toggle .tri.open { transform: rotate(90deg); }
+  .device-settings.guest { display: flex; flex-direction: column; gap: 0.6rem; }
   .device-settings {
     padding: 0 1rem 1.25rem;
     background: rgba(255, 255, 255, 0.05);

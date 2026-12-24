@@ -8,6 +8,7 @@
   import type { SerializedPattern } from '$lib/patternSerializer';
   import { uniqueKeys } from '$lib/patternKey';
   import { deletePatternOnAllDevices, sendSinglePatternToDevice, deletePatternOnDevice, clearDeviceLibrary, previewPatternOnDevices, syncPatternToAllDevices, setCycleOnDevice } from '$lib/ble';
+  import { ACCESS, accessOf } from '$lib/deviceAccess';
   import { deviceLibraries, libraryHeldBack, refreshDeviceLibraries, syncedCountFor, markSyncedLocally, markUnsyncedLocallyOn, clearDeviceLibraryLocally } from '$lib/stores/deviceLibraryStore';
   import { currentPattern } from '$lib/stores/patternsStore';
   import { connectedDevices, getConnectedDevicesList } from '$lib/stores/deviceStore';
@@ -30,6 +31,8 @@
   // patterns switch together. This just toggles cycling on/off + sets the interval —
   // the device's stored patterns are untouched either way.
   $: connectedList = getConnectedDevicesList($connectedDevices);
+  // Those that store patterns for this app: a device's owner may not let others (deviceAccess.ts).
+  $: storingList = connectedList.filter((d) => accessOf(d.deviceInfo as any) >= ACCESS.patterns);
   // Cycle state is shared (cycleStore) so entering Edit/Interact auto-exits it — see below.
 
   // Keep the per-device library snapshot fresh so the N-Synced counts are accurate: refresh
@@ -55,7 +58,7 @@
     if (!name || syncing[name]) return;
     syncing = { ...syncing, [name]: true };
     try {
-      const ids = connectedList.map((d) => d.deviceId);
+      const ids = storingList.map((d) => d.deviceId);
       const results = await Promise.allSettled(ids.map((id) => sendSinglePatternToDevice(id, pattern)));
       const okIds = ids.filter((_, i) => results[i].status === 'fulfilled');
       results.forEach((r, i) => { if (r.status === 'rejected') console.error('Sync to device failed:', ids[i], r.reason); });
@@ -71,7 +74,7 @@
     if (syncingAll) return;
     syncingAll = true;
     try {
-      for (const device of connectedList) {
+      for (const device of storingList) {
         for (const pattern of patternsList) {
           try {
             await sendSinglePatternToDevice(device.deviceId, pattern);
@@ -160,6 +163,7 @@
   // to the device's copy.)
   $: myByName = new Map(patternsList.map((p) => [p.meta?.name, p] as const));
   $: connectedIds = connectedList.map((d) => d.deviceId);
+  $: storingIds = storingList.map((d) => d.deviceId);
 
   // Patterns present on a CONNECTED device but NOT in My Patterns (deduped by name).
   $: newFromDeviceKeys = uniqueKeys(newFromDevices, (p) => p.meta?.name);
@@ -587,9 +591,9 @@
     {/if}
   </div>
 
-  {#if connectedList.length > 0 && patternsList.length > 0}
+  {#if storingList.length > 0 && patternsList.length > 0}
     <button class="sync-all-btn" onclick={handleSyncAll} disabled={syncingAll}>
-      {syncingAll ? 'Syncing…' : `Sync all ${patternsList.length} patterns to ${connectedList.length} device${connectedList.length === 1 ? '' : 's'}`}
+      {syncingAll ? 'Syncing…' : `Sync all ${patternsList.length} patterns to ${storingList.length} device${storingList.length === 1 ? '' : 's'}`}
     </button>
   {/if}
 
@@ -628,18 +632,18 @@
             </div>
             
             <div class="action-buttons">
-              {#if connectedList.length > 0}
-                {@const synced = syncedCountFor($deviceLibraries, patternName, connectedIds)}
+              {#if storingList.length > 0}
+                {@const synced = syncedCountFor($deviceLibraries, patternName, storingIds)}
                 <button
                   class="sync-button"
-                  class:allsynced={synced === connectedList.length}
+                  class:allsynced={synced === storingList.length}
                   class:syncing={syncing[patternName]}
                   disabled={syncing[patternName]}
                   onclick={(e) => handleSyncTap(pattern, e)}
                   aria-label="Sync {patternName} to all connected devices"
                   title="Sync to all connected devices"
                 >
-                  {#if syncing[patternName]}Syncing…{:else}{synced === connectedList.length ? '✓ ' : ''}{synced}/{connectedList.length} synced{/if}
+                  {#if syncing[patternName]}Syncing…{:else}{synced === storingList.length ? '✓ ' : ''}{synced}/{storingList.length} synced{/if}
                 </button>
               {/if}
               <div class="icon-row">
@@ -723,7 +727,9 @@
           <div class="device-group">
             <div class="device-group-head">
               <h3 class="device-group-name">{device.name}</h3>
-              {#if ($deviceLibraries[device.deviceId] ?? []).length > 0}
+              {#if !storingIds.includes(device.deviceId)}
+                <span class="cycle-hint">Its owner doesn’t let others change what’s stored on it.</span>
+              {:else if ($deviceLibraries[device.deviceId] ?? []).length > 0}
                 <button class="del-all-btn" onclick={() => handleClearDevice(device.deviceId, device.name)}>Delete all</button>
               {/if}
             </div>
@@ -741,7 +747,7 @@
                 {#if nm && !myNames.has(nm)}
                   <button class="import-btn" onclick={() => handleImportDevicePattern(p)}>Import</button>
                 {/if}
-                {#if nm}<!-- removal is by name on the device -->
+                {#if nm && storingIds.includes(device.deviceId)}<!-- removal is by name on the device -->
                   <button class="mini-btn" title="Remove from {device.name}" onclick={() => handleRemoveFromDevice(device.deviceId, nm)}>🗑️</button>
                 {/if}
               </div>

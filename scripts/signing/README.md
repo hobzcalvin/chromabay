@@ -9,9 +9,12 @@ is why signing now happens in C.
 
 Signing only covers OTA. Flashing over USB (esptool, or the app's "Flash a new board over USB")
 does not check signatures, so you can always put your own build on your own hardware. The
-app's "Install from a file…" option can also flash an unsigned image over the air, after a
-warning. On a device its owner has secured, only the owner's apps can do either
-([documentation/SECURITY.md](../../documentation/SECURITY.md)).
+app's "Install from a file…" option can also flash an unsigned image over the air, but only with
+someone at the device ([documentation/SECURITY.md](../../documentation/SECURITY.md)).
+
+Signed images only go up in version. The device reads the version from the image itself
+(`FW_VERSION_TAGGED` in `firmware_version.h`), so it's covered by the signature; an older one, or
+one without the tag, also needs someone at the device.
 
 ## Files
 

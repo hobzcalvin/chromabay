@@ -143,7 +143,7 @@
       {#if nameMsg}<p class="muted">{nameMsg}</p>{/if}
 
       <button class="btn" on:click={signOut}>Sign out</button>
-      <p class="muted">Devices you've secured can't be controlled from here until you sign in again.</p>
+      <p class="muted">On devices you own, this app can do only what you let others do, until you sign in again.</p>
     </div>
 
     <div class="card danger">

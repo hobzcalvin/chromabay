@@ -31,21 +31,36 @@ vi.mock('../stores/authStore', async () => {
 
 const ID = '0123456789ab';
 
-/** A device's side of the lock, as security.h does it. */
+/** A device's side of it, as security.h does it. */
 function fakeDevice() {
   const d = {
-    owner: '', authed: false, nonce: '', res: '', n: 0, requests: 0,
+    owner: '', authed: false, level: 4, override: 0, nonce: '', res: '', n: 0, requests: 0,
     renew() { d.nonce = (++d.n).toString(16).padStart(32, '0'); },
+    connectAgain() { d.authed = false; d.renew(); },
+    acc: () => (!d.owner || d.authed ? 4 : d.level),
     link: {
-      status: async () => ({ sec: d.owner ? 1 : 0, auth: d.authed ? 1 : 0, own: d.owner.slice(0, 16), nonce: d.nonce, res: d.res, btn: 42 }),
+      status: async () => ({ sec: d.owner ? 1 : 0, acc: d.acc(), lvl: d.owner ? d.level : 4, own: d.owner.slice(0, 16), nonce: d.nonce, res: d.res, btn: 42, boot: 0, ovr: d.override }),
       write: async (b: Uint8Array) => {
         d.requests++;
-        const op = b[0], pub = op === 1 ? bytesToHex(b.slice(1, 65)) : d.owner, sig = b.slice(-64);
-        const m = new Uint8Array([...new TextEncoder().encode('ChromaBay-sec-v1'), op, ...new TextEncoder().encode(ID), ...hexToBytes(d.nonce), ...hexToBytes(pub)]);
-        expect(m.length).toBe(109);
-        const ok = p256.verify(sig, m, hexToBytes('04' + pub), { prehash: true, lowS: false });
-        d.res = !ok ? 'badsig' : op === 1 && d.owner ? 'owned' : 'ok';
-        if (d.res === 'ok') { if (op === 1) d.owner = pub; if (op === 3) d.owner = ''; d.authed = op !== 3; }
+        const [op, arg] = b;
+        if (op === 4) {
+          expect(b.length).toBe(2);
+          d.res = d.override ? 'ok' : 'closed';
+          if (d.override) { d.owner = ''; d.override = 0; }
+        } else {
+          expect(b.length).toBe(op === 1 ? 130 : 66);
+          const pub = op === 1 ? bytesToHex(b.slice(2, 66)) : d.owner, sig = b.slice(-64);
+          const m = new Uint8Array([...new TextEncoder().encode('ChromaBay-sec-v1'), op, arg, ...new TextEncoder().encode(ID), ...hexToBytes(d.nonce), ...hexToBytes(pub)]);
+          expect(m.length).toBe(110);
+          const ok = p256.verify(sig, m, hexToBytes('04' + pub), { prehash: true, lowS: false });
+          d.res = !ok ? 'badsig' : op === 1 && d.owner ? 'owned' : op === 5 && !d.authed ? 'notauth' : 'ok';
+          if (d.res === 'ok') {
+            if (op === 1) d.owner = pub;
+            if (op === 1 || op === 5) d.level = arg;
+            if (op === 3) d.owner = '';
+            d.authed = op !== 3;
+          }
+        }
         d.renew();
       },
     },
@@ -116,37 +131,66 @@ describe('the owner key', () => {
     expect(cloud.rows.get('u1')?.private_key).toBe(k.priv);
   });
 
-  it('secures a device; the account\'s other apps get in, nobody else does', async () => {
+  it('owns a device; the account\'s other apps are recognised, others get what the owner lets them', async () => {
     const d = fakeDevice();
     const a = await freshApp();
     a.signIn('u1');
-    await a.secure(d.link, ID);
-    expect(d.owner).toBe(get(a.ownerKey)!.pub);
+    await a.setOthersMay(d.link, ID, 0);
+    expect([d.owner, d.level]).toEqual([get(a.ownerKey)!.pub, 0]);
 
-    d.authed = false; // another phone connects
+    d.connectAgain(); // another phone
     const b = await freshApp();
-    await expect(b.unlock(d.link, ID, 'Lamp')).rejects.toThrow(/Sign in/);
+    await expect(b.unlock(d.link, ID, 'Lamp')).rejects.toThrow(/sign in/i);
     b.signIn('u2');
-    await expect(b.unlock(d.link, ID, 'Lamp')).rejects.toBeInstanceOf(b.DeviceSecuredError);
+    const refused = await b.unlock(d.link, ID, 'Lamp').catch((e) => e);
+    expect(refused).toBeInstanceOf(b.DeviceSecuredError);
+    expect(refused.buttons).toMatchObject({ btn: 42, boot: 0 });
     expect(d.authed).toBe(false);
     b.signIn('u1');
     await b.unlock(d.link, ID, 'Lamp');
     expect(d.authed).toBe(true);
 
-    await b.release(d.link, ID);
+    await b.setOthersMay(d.link, ID, 2);
+    expect(d.level).toBe(2);
+    d.connectAgain();
+    b.signIn('u2');
+    await b.unlock(d.link, ID, 'Lamp'); // may use it, as someone else
+    expect(d.authed).toBe(false);
+    await expect(b.setOthersMay(d.link, ID, 3)).rejects.toThrow(/Only the device’s owner|key/);
+    expect(d.level).toBe(2);
+
+    b.signIn('u1');
+    await b.unlock(d.link, ID, 'Lamp');
+    await b.setOthersMay(d.link, ID, 4);
     expect(d.owner).toBe('');
   });
 
-  it('won\'t secure a device while the key can\'t be confirmed, or without an account', async () => {
+  it('removes an owner without their key only while someone is at the device', async () => {
     const d = fakeDevice();
     const a = await freshApp();
-    await expect(a.secure(d.link, ID)).rejects.toThrow(/Sign in/);
+    a.signIn('u1');
+    await a.setOthersMay(d.link, ID, 1);
+    d.connectAgain();
+    await expect(a.removeOwner(d.link)).rejects.toThrow(/flash three times/);
+    expect(d.owner).not.toBe('');
+    d.override = 600;
+    await a.removeOwner(d.link);
+    expect(d.owner).toBe('');
+    const n = d.requests;
+    await a.removeOwner(d.link); // nothing left to do
+    expect(d.requests).toBe(n);
+  });
+
+  it('won\'t take a device while the key can\'t be confirmed, or without an account', async () => {
+    const d = fakeDevice();
+    const a = await freshApp();
+    await expect(a.setOthersMay(d.link, ID, 0)).rejects.toThrow(/Sign in/);
     a.signIn('anon', { is_anonymous: true });
-    await expect(a.secure(d.link, ID)).rejects.toThrow(/Sign in/);
+    await expect(a.setOthersMay(d.link, ID, 0)).rejects.toThrow(/Sign in/);
     a.signIn('u1');
     await a.confirmedOwnerKey();
     cloud.offline = true;
-    await expect(a.secure(d.link, ID)).rejects.toThrow(/offline/);
+    await expect(a.setOthersMay(d.link, ID, 0)).rejects.toThrow(/offline/);
     expect(d.requests).toBe(0);
   });
 });
