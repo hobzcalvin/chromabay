@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ROOT, OUT_DIR, SERVICE_UUID, Script, build, check, checkHealthy, runEmu, TestFailure } from './lib/emu.mjs';
+import { p256 } from '@noble/curves/nist.js';
 import { decode as msgpackDecode, encode as msgpackEncode } from '@msgpack/msgpack';
 import { endpointTable, discovered, handlesByName, propsText, patternChunks, patternBytes, timestampSync, playlistSync, onePattern } from './lib/protocol.mjs';
 import { onWire, scaledRgb, fmt, framesIn, mean, uniform, close, timeline, describeTimeline, wasmRender, RING_LEDS } from './lib/leds.mjs';
@@ -301,7 +302,7 @@ export const scenarios = [
       const h = await handles(S3);
       const run = h.run;
       const table = endpointTable();
-      check(table.length === 31, `ENDPOINTS has ${table.length} rows; this test (and the notes) expect 31 — update both if that changed on purpose`, run);
+      check(table.length === 32, `ENDPOINTS has ${table.length} rows; this test (and the notes) expect 32 — update both if that changed on purpose`, run);
       const ours = [...h.found.values()].filter((c) => c.service === SERVICE_UUID);
       const problems = [];
       // Two rows on one UUID share a Wi-Fi channel and NimBLE serves both, so a client sees whichever it finds first.
@@ -1038,6 +1039,131 @@ export const scenarios = [
       const after = json(run, oneRead(run, A, RECONNECT + 0.3), 'audio config after reboot');
       check(after.en === 1 && after.type === 250 && after.sd === 27 && after.gain === 120 && after.run === 1,
         () => `audio settings after reboot: ${JSON.stringify(after)}`, run);
+    },
+  },
+
+  {
+    name: 'security',
+    what: 'the owner lock: claimed with a signed request; another connection gets only the short device info and no write gets through (OTA included) until it signs the challenge; survives power loss; a silent connection is dropped; cleared by the owner, by six quick power cycles, or by the button held at power-on',
+    async run() {
+      const h = await handles(S3);
+      const X = need(h, 'SECURITY').handle, I = need(h, 'DEVICE_INFO').handle, B = need(h, 'BRIGHTNESS').handle;
+      const D = need(h, 'DIAGNOSTICS').handle, C = need(h, 'COMM_CONFIG').handle, O = need(h, 'OTA_CONTROL').handle;
+      const N = need(h, 'DEVICE_NAME').handle;
+      const images = build(S3);
+      const flash = (n) => path.join(OUT_DIR, `security-${n}.flash`);
+      const onFlash = (n) => ({ flashImage: flash(n), app: images.app, elf: images.elf });
+      const mine = new Uint8Array(32).fill(7), other = new Uint8Array(32).fill(9);
+      const pubOf = (k) => p256.getPublicKey(k, false).slice(1);
+      let id = '';
+      const request = (op, key, nonce, badSig = false) => {
+        const pub = pubOf(op === 1 ? key : mine);
+        const m = Buffer.concat([Buffer.from('ChromaBay-sec-v1'), Buffer.from([op]), Buffer.from(id), Buffer.from(nonce, 'hex'), Buffer.from(pub)]);
+        const sig = p256.sign(m, key, { prehash: true, format: 'compact' });
+        if (badSig) sig[40] ^= 1;
+        return Buffer.concat([Buffer.from([op]), op === 1 ? Buffer.from(pub) : Buffer.alloc(0), Buffer.from(sig)]);
+      };
+      // A script is fixed before the emulator starts, but a signature needs the challenge. The
+      // emulated chip's random numbers are the same every run, so: run up to each signature,
+      // learn that challenge, and run again with it signed.
+      const signedRun = async (opts, requests, start) => {
+        const nonces = [];
+        for (;;) {
+          const sc = new Script();
+          start(sc);
+          let last = 0;
+          for (let i = 0; i <= nonces.length && i < requests.length; i++) {
+            const r = requests[i];
+            sc.readLong(r.t, X);
+            last = r.t;
+            if (i < nonces.length) { sc.write(r.t + 0.1, X, request(r.op, r.key, nonces[i], r.bad)); last = r.t + 1.4; r.after?.(sc); }
+          }
+          const done = nonces.length === requests.length;
+          const run = await runEmu({ ...opts, script: sc, ble: true, board: 'atech14', seconds: done ? opts.seconds : last + 0.4 });
+          if (done) return run;
+          const r = requests[nonces.length];
+          nonces.push(json(run, oneRead(run, X, r.t, 'the challenge'), 'security status').nonce);
+        }
+      };
+
+      // --- Claim, then everything a second connection may and may not do ---
+      id = json(h.run, await (async () => {
+        const run = await runEmu({ name: 'security-id', images, ble: true, board: 'atech14', script: new Script().connect(CONNECT).mtu(3.05, 517).readLong(3.1, I), seconds: 3.6 });
+        const buf = oneRead(run, I, 3.1, 'device info');
+        const info = json(run, buf, 'device info');
+        check(info.feat >= 16 && info.sec === undefined && info.lock === undefined, `a fresh device should not be secured: ${buf}`, run);
+        return buf;
+      })(), 'device info').id;
+      // The emulator's central can't hang up, so the "other" connection comes after a power loss.
+      const own = await signedRun({ name: 'security-claim', images, seconds: 8.5, flashOut: flash('claimed') }, [
+        { t: 3.2, op: 1, key: mine, bad: true },
+        { t: 5.0, op: 1, key: mine, after: (sc) => sc.readLong(6.4, X).readLong(6.5, D).readLong(6.6, C) },
+      ], (sc) => sc.connect(CONNECT).mtu(3.05, 517).write(3.1, B, [77]));
+      checkHealthy(own);
+      const a = await signedRun({ name: 'security-locked', images: onFlash('claimed'), seconds: 8.2 }, [
+        { t: 3.6, op: 2, key: other, after: (sc) => sc.read(4.9, B) },
+        { t: 5.6, op: 2, key: mine, after: (sc) => sc.readLong(7.0, X).read(7.1, B).read(7.2, N).readLong(7.3, C).write(7.4, B, [50]).read(7.9, B) },
+      ], (sc) => sc.connect(CONNECT).mtu(3.05, 517)
+        .readLong(3.1, X).readLong(3.12, I).readLong(3.14, C).readLong(3.16, D).read(3.18, B).read(3.2, N)
+        .write(3.22, B, [3]).write(3.24, N, 'Stolen').write(3.26, O, 'START_OTA').write(3.28, O, 'END_OTA_UNSIGNED'));
+      checkHealthy(a);
+      const st = (t, what, run = a) => json(run, oneRead(run, X, t, what), what);
+      check(st(5.0, 'after a bad claim', own).res === 'badsig' && st(5.0, 'after a bad claim', own).sec === 0, 'a claim with a bad signature was accepted', own);
+      const claimed = st(6.4, 'after the claim', own);
+      check(claimed.sec === 1 && claimed.auth === 1 && claimed.own === Buffer.from(pubOf(mine)).toString('hex').slice(0, 16) && claimed.btn === 42, () => `after the claim: ${JSON.stringify(claimed)}`, own);
+      check(oneRead(own, D, 6.5, 'diagnostics').length > 0 && oneRead(own, C, 6.6, 'comm config').length > 0, 'the owner lost access right after securing', own);
+      const locked = st(3.1, 'another connection');
+      check(locked.sec === 1 && locked.auth === 0 && locked.nonce !== claimed.nonce, () => `a new connection should have to prove itself: ${JSON.stringify(locked)}`, a);
+      const short = json(a, oneRead(a, I, 3.12, 'locked info'), 'locked info');
+      check(short.lock === 1 && short.sec === 1 && short.id === id && Object.keys(short).sort().join() === 'chip,feat,fw_ver,hw_ver,id,lock,mode,name,sec', () => `locked device info: ${JSON.stringify(short)}`, a);
+      for (const [t, e, n] of [[3.14, C, 'COMM_CONFIG'], [3.16, D, 'DIAGNOSTICS'], [3.18, B, 'BRIGHTNESS'], [3.2, N, 'DEVICE_NAME'], [4.9, B, 'BRIGHTNESS (after another key)']])
+        check(oneRead(a, e, t, n).length === 0, `${n} was readable without proof: ${oneRead(a, e, t, n).toString('hex')}`, a);
+      const leaked = a.bleOf('notify').filter((n) => n.t < 5.6 && n.handle !== X);
+      check(leaked.length === 0, () => `notified without proof: ${leaked.map((n) => n.handle).join()}`, a);
+      check(!a.has(/OTA[: _]/), 'an update command got through without proof', a);
+      check(st(5.6, 'after another key').res === 'badsig' && st(5.6, 'after another key').auth === 0, 'another key was accepted', a);
+      check(st(7.0, 'after the right key').auth === 1, 'the owner\'s key was refused', a);
+      check(oneRead(a, B, 7.1, 'brightness')[0] === 77 && oneRead(a, N, 7.2, 'name').toString() !== 'Stolen', 'a write got through without proof', a);
+      check(oneRead(a, B, 7.9, 'brightness')[0] === 50, 'the owner can\'t write after proving it', a);
+      const stack = [...own.console(), ...a.console()].map((l) => l.match(/never below (\d+) B free/)).filter(Boolean).map((m) => +m[1]);
+      check(stack.length === 4 && Math.min(...stack) > 2048, () => `loop stack left while checking signatures: ${stack.join()}`, a);
+
+      // --- Power loss keeps it; a connection that says nothing is dropped; the owner can release it ---
+      const b = await runEmu({ name: 'security-silent', images: onFlash('claimed'), ble: true, board: 'atech14', seconds: 27.2,
+        script: new Script().connect(CONNECT).connect(26.5).mtu(26.6, 517).readLong(26.7, I) });
+      checkHealthy(b);
+      check(json(b, oneRead(b, I, 26.7, 'info after power loss'), 'info').lock === 1, 'the lock did not survive losing power', b);
+      const gone = b.bleOf('disconnected')[0]?.t;
+      check(gone > 22 && gone < 25, `an unproved connection should be dropped after 20 s, was at ${gone}`, b);
+      const c = await signedRun({ name: 'security-released', images: onFlash('claimed'), seconds: 7.4 }, [
+        { t: 3.2, op: 2, key: mine },
+        { t: 5.0, op: 3, key: mine, after: (sc) => sc.readLong(6.9, I) },
+      ], (sc) => sc.connect(CONNECT).mtu(3.05, 517));
+      checkHealthy(c);
+      check(json(c, oneRead(c, I, 6.9, 'info after release'), 'info').sec === undefined, 'the owner could not release it', c);
+
+      // --- Without the key: the button held at power-on ---
+      const PIN = 'gpio 42';
+      const hold = (name, from, to) => runEmu({ name, images: onFlash('claimed'), ble: true, board: 'atech14', seconds: to + 2.6,
+        script: new Script().at(0.5, `${PIN} 1`).at(from, `${PIN} 0`).at(to, `${PIN} 1`).connect(to + 1.5).mtu(to + 1.55, 517).readLong(to + 1.6, I) });
+      const [short3, held, late] = await Promise.all([hold('security-hold-short', 4, 9), hold('security-hold', 4, 13), hold('security-hold-late', 17, 26)]);
+      for (const r of [short3, held, late]) checkHealthy(r);
+      check(held.has('owner cleared (button)') && json(held, oneRead(held, I, 14.6, 'info'), 'info').sec === undefined, 'holding the button at power-on did not clear the owner', held);
+      check(!held.has('long press'), 'the hold also counted as a long press', held);
+      check(json(short3, oneRead(short3, I, 10.6, 'info'), 'info').lock === 1, 'a 5 s hold cleared the owner', short3);
+      check(json(late, oneRead(late, I, 27.6, 'info'), 'info').lock === 1, 'a hold long after power-on cleared the owner', late);
+
+      // --- ... or six quick power cycles; one long boot in between starts the count again ---
+      let from = 'claimed';
+      for (const [i, secs] of [4, 12, 4, 4, 4, 4, 4, 5.5].entries()) {
+        const r = await runEmu({ name: `security-cycle-${i}`, images: onFlash(from), flashOut: flash(`cycle${i}`), ble: true, board: 'atech14', seconds: secs, script: new Script() });
+        checkHealthy(r);
+        const n = +(r.find(/quick power-on (\d) of 6/)?.[1] ?? 0);
+        check(n === [1, 2, 1, 2, 3, 4, 5, 0][i], `power-on ${i + 1}: counted ${n}`, r);
+        check(r.has('owner cleared (power cycles)') === (i === 7), `power-on ${i + 1}: owner ${i === 7 ? 'not ' : ''}cleared`, r);
+        from = `cycle${i}`;
+      }
+      for (const f of fs.readdirSync(OUT_DIR)) if (/^security-.*\.flash$/.test(f)) fs.rmSync(path.join(OUT_DIR, f));
     },
   },
 

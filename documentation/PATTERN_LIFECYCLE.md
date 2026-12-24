@@ -154,11 +154,9 @@ gallery backing); stable pattern id + author for sync/online.
 gating; global-name dedup; flag-deleted tombstone bookkeeping for the local case (recover a
 deleted pattern from a device via Import).
 
-**TODO (device ownership — revisit):** a device you don't own should still be **connectable**
-(you can see it / preview), but **all settings + pattern management must be blocked** (LED
-config, firmware update, library push/delete, cycle, rename, etc. — read-only for non-owners).
-Needs an ownership signal (see the dropped owner-*claim* idea — likely resurrected in a lighter
-form) + UI gating across the Devices and Patterns pages. Parked for now.
+**Device ownership:** done as an optional lock per device, in the firmware rather than the UI: see
+[SECURITY.md](SECURITY.md). A device you don't own shows its name and nothing else (no read-only
+preview, as once planned here).
 
 ---
 

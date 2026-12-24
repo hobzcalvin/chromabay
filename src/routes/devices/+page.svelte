@@ -54,6 +54,7 @@
     setSerpentine
   } from '$lib/ble';
   import { connectFailure, reconnectStopped } from '$lib/webBluetooth';
+  import { DeviceSecuredError } from '$lib/deviceSecurity';
   import { watchSentryRelay, stopSentryRelay } from '$lib/sentryRelay';
   import { Capacitor } from '@capacitor/core';
   import { connectedDevices, getConnectedDevicesList, type ConnectedDevice } from '$lib/stores/deviceStore';
@@ -483,6 +484,8 @@
 
       // Handle auto-connection for web
       if (isWeb && result.autoConnected) {
+      } else if (isWeb && result.connectError instanceof DeviceSecuredError) {
+        notice = result.connectError.message;
       } else if (isWeb && result.connectError && connectFailure(result.connectError) !== 'cancelled') {
         offer(`Couldn’t connect to ${result.device.name}. Check that it’s on and not connected to another phone or computer.`,
           connectFailure(result.connectError) === 'timeout' ? 'reload' : null);
@@ -560,6 +563,8 @@
       rememberDevice(id);
     } catch (e) {
       console.warn('Auto-reconnect failed for', id, e);
+      // Not ours any more (or signed out): say so once, rather than try every time it's seen.
+      if (e instanceof DeviceSecuredError) { forgetDevice(id); notice = e.message; }
     } finally {
       autoConnecting.delete(id);
     }
@@ -576,7 +581,7 @@
       // Data loading happens in initConnectedDevice, triggered by reconcileShown once the
       // device lands in the connectedDevices store — same path web auto-connect uses.
     } catch (error: any) {
-      notice = `Failed to connect to ${device.name}`;
+      notice = error instanceof DeviceSecuredError ? error.message : `Failed to connect to ${device.name}`;
       console.error('Connect error:', error);
       if (!get(connectedDevices).has(device.deviceId)) removeShown(device.deviceId); // failed → drop card
     }
@@ -1405,7 +1410,7 @@
               </div>
             </div>
             {#if st?.state === 'error'}
-              <p class="wifi-err">Couldn’t connect: {st.error}</p>
+              <p class="wifi-err">{st.secured ? '' : 'Couldn’t connect: '}{st.error}</p>
             {/if}
           </div>
         {/each}

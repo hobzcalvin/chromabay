@@ -14,7 +14,8 @@ import { browser } from '$app/environment';
 import { WifiTransport, setHostAddress } from '$lib/wifiTransport';
 import { registerTransport, unregisterTransport, wifiIdFor } from '$lib/transport';
 import { addConnectedDevice, connectedDevices } from './deviceStore';
-import { disconnectFromDevice, handleDeviceDisconnected, initializeConnectedDevice } from '$lib/ble';
+import { disconnectFromDevice, handleDeviceDisconnected, initializeConnectedDevice, unlockOnConnect } from '$lib/ble';
+import { DeviceSecuredError } from '$lib/deviceSecurity';
 import { watchBonjourDevices } from '$lib/bonjourDiscovery';
 
 export type KnownWifi = { name: string; host: string };
@@ -77,7 +78,7 @@ export async function startWifiDiscovery(
 }
 
 /** Per-host connect progress. The connected device itself lives in `connectedDevices`. */
-export type WifiConnState = { state: 'idle' | 'connecting' | 'error'; error?: string };
+export type WifiConnState = { state: 'idle' | 'connecting' | 'error'; error?: string; secured?: boolean }; // secured: not with a key of ours; `error` says it all
 export const wifiStatus = writable<Record<string, WifiConnState>>({});
 
 // Mirror the firmware's mDNS hostname sanitization (lowercase, [a-z0-9-], collapse others).
@@ -138,6 +139,8 @@ export async function connectWifi(name: string, host: string): Promise<void> {
       setStatus(host, { state: 'idle' });
     };
     registerTransport(transport);
+    await unlockOnConnect(id, name);
+    if (!transport.connected) throw new Error('The connection dropped.');
     // Exactly what the BLE connect path does. Everything downstream keys off this.
     addConnectedDevice({ deviceId: id, name, services: [], lastConnected: Date.now() });
     await initializeConnectedDevice(id);
@@ -145,7 +148,7 @@ export async function connectWifi(name: string, host: string): Promise<void> {
   } catch (e: any) {
     await transport.disconnect();
     unregisterTransport(id);
-    setStatus(host, { state: 'error', error: e?.message ?? String(e) });
+    setStatus(host, { state: 'error', error: e?.message ?? String(e), secured: e instanceof DeviceSecuredError });
     throw e;
   }
 }

@@ -147,8 +147,12 @@
     </div>
     {#if st?.state === 'error' && !isConnected}
       <p class="err">
-        Couldn’t connect: {st.error}. Is the device on WiFi and on this network?
-        {#if usesBrowserPermission} Also check that Local Network Access is allowed in Chrome’s site settings.{/if}
+        {#if st.secured}
+          {st.error}
+        {:else}
+          Couldn’t connect: {st.error}. Is the device on WiFi and on this network?
+          {#if usesBrowserPermission} Also check that Local Network Access is allowed in Chrome’s site settings.{/if}
+        {/if}
       </p>
     {/if}
   {/each}

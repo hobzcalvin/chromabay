@@ -16,6 +16,7 @@
   } from '$lib/ble';
   import { rememberWifiDevice } from '$lib/stores/wifiDeviceStore';
   import { isWifiId } from '$lib/transport';
+  import DeviceSecurity from './DeviceSecurity.svelte';
   import AudioSettings from './AudioSettings.svelte';
   import MotionSettings from './MotionSettings.svelte';
   import PowerSettings from './PowerSettings.svelte';
@@ -444,6 +445,8 @@
           </div>
         {/if}
         {#if msg}<span class="msg {msgKind} sentry-mask">{msg}</span>{/if}
+
+        <DeviceSecurity {deviceId} {deviceInfo} />
 
         <h5 class="sub">Realtime streaming</h5>
         {#if activeMode === 'ble'}

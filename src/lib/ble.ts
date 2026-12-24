@@ -79,6 +79,7 @@ import {
   connectWebDevice, cancelWebConnect, cancelAllWebConnects, webLinkClosed, connectFailure, reconnectStopped, BleConnectError,
 } from './webBluetooth';
 // Import device store for UI state management
+import type { SecurityLink, SecurityStatus } from './deviceSecurity';
 import {
   removeConnectedDevice, addConnectedDevice, updateDeviceInfo,
   connectedDevices as connectedDeviceStore,
@@ -93,6 +94,7 @@ const CHARACTERISTIC_UUID_TX = 'a0be83e6-8dc9-47f0-ab40-b19721d20ed1';
 // New OTA Characteristics (within the same LED_SERVICE_UUID)
 const CHARACTERISTIC_UUID_DEVICE_INFO = "a0be83e7-8dc9-47f0-ab40-b19721d20ed1";
 const CHARACTERISTIC_UUID_DIAGNOSTICS = "a0be83ff-8dc9-47f0-ab40-b19721d20ed1"; // state + recent device events (feat>=7)
+const CHARACTERISTIC_UUID_SECURITY = "a0be83df-8dc9-47f0-ab40-b19721d20ed1"; // owner lock (feat>=16, see deviceSecurity.ts)
 const CHARACTERISTIC_UUID_COMM_CONFIG = "a0be83fa-8dc9-47f0-ab40-b19721d20ed1"; // device settings (feat>=2)
 const CHARACTERISTIC_UUID_AUDIO_CONFIG = "a0be83e3-8dc9-47f0-ab40-b19721d20ed1"; // mic settings + live levels (device info "audio":1)
 const CHARACTERISTIC_UUID_MOTION_CONFIG = "a0be83e2-8dc9-47f0-ab40-b19721d20ed1"; // motion sensor settings + live values (device info "motion":1)
@@ -139,6 +141,8 @@ export interface DeviceInfo {
   fw_ver: string;
   hw_ver: string;
   feat?: number;            // firmware capability level (absent = 1/legacy). Gate features on this.
+  sec?: number;             // 1 = secured: only its owner's apps can use it (feat>=16, deviceSecurity.ts)
+  lock?: number;            // 1 = and this connection hasn't proved itself: the device says little else
   wifi?: number;            // 1 = the running image has the WiFi transport (feat>=2)
   slot?: number;            // OTA app-slot size in bytes (feat>=2) — which fw variant fits
   chip?: string;            // esp32 | esp32s3 | esp32c3 (absent on pre-multi-chip firmware)
@@ -703,6 +707,18 @@ export function connectToDevice(device: any): Promise<void> {
   return run;
 }
 
+/** Close a link that came up but couldn't be used. Whoever asked for it decides whether to retry. */
+async function dropFailedLink(deviceId: string): Promise<void> {
+  if (!bleConnections.has(deviceId)) return;
+  try {
+    if (isWeb()) bleConnections.get(deviceId)?.gattServer?.disconnect();
+    else await BleClient.disconnect(deviceId);
+  } catch { /* already gone */ }
+  handleDeviceDisconnected(deviceId);
+  const t = reconnectTimers.get(deviceId); // that starts a fresh round of retries, which would never run out
+  if (t) { clearTimeout(t); reconnectTimers.delete(deviceId); }
+}
+
 async function connectNow(device: any): Promise<void> {
   // Remember this device so a later unexpected drop can auto-reconnect, and clear any
   // leftover "don't reconnect" suppression / pending timer from a prior session.
@@ -749,6 +765,16 @@ async function connectNow(device: any): Promise<void> {
 
     }
     
+    try {
+      await unlockOnConnect(device.deviceId, device.name || 'The device');
+    } catch (error) {
+      // Not ours: trying again by itself would only fail again.
+      if ((error as Error)?.name === 'DeviceSecuredError') await disconnectFromDevice(device.deviceId);
+      else await dropFailedLink(device.deviceId);
+      throw error;
+    }
+    if (!bleConnections.has(device.deviceId)) throw new Error('The connection dropped.');
+
     // Add to device store for UI state management
     addConnectedDevice({
       deviceId: device.deviceId,
@@ -763,6 +789,42 @@ async function connectNow(device: any): Promise<void> {
     console.error('Error connecting to device:', error);
     throw error;
   }
+}
+
+// --- Owner lock ---
+// deviceSecurity.ts is loaded when it's needed: it brings the account code with it.
+function securityLink(deviceId: string): SecurityLink {
+  return {
+    status: async () => JSON.parse(decodeDataViewAsUtf8(await getTransport(deviceId).read(LED_SERVICE_UUID, CHARACTERISTIC_UUID_SECURITY))),
+    write: (b) => getTransport(deviceId).write(LED_SERVICE_UUID, CHARACTERISTIC_UUID_SECURITY, new DataView(b.buffer, b.byteOffset, b.byteLength)),
+  };
+}
+
+/**
+ * Prove to a secured device that this app is its owner's. Part of connecting, on either link, and
+ * before the device joins the store: everything that reads the store starts talking to it at once,
+ * and a secured device ignores all of it until this is done. Throws DeviceSecuredError if it's
+ * someone else's.
+ */
+export async function unlockOnConnect(deviceId: string, name: string): Promise<void> {
+  let info: DeviceInfo;
+  try {
+    info = JSON.parse(decodeDataViewAsUtf8(await getTransport(deviceId).read(LED_SERVICE_UUID, CHARACTERISTIC_UUID_DEVICE_INFO)));
+  } catch { return; } // whatever is wrong, the normal reads after this deal with it (and retry)
+  if (info?.lock !== 1 || !info.id) return;
+  const { unlock } = await import('./deviceSecurity');
+  await unlock(securityLink(deviceId), info.id, info.name || name);
+}
+
+export const readSecurityStatus = (deviceId: string): Promise<SecurityStatus> => securityLink(deviceId).status();
+
+/** Secure a connected device for the signed-in account, or stop securing it; then re-read its info. */
+export async function setDeviceSecured(deviceId: string, on: boolean): Promise<void> {
+  const { id } = await getDeviceInfo(deviceId);
+  if (!id) throw new Error('This firmware can’t be secured. Update it first.');
+  const { secure, release } = await import('./deviceSecurity');
+  await (on ? secure : release)(securityLink(deviceId), id);
+  await getDeviceInfo(deviceId).catch(() => {}); // done either way
 }
 
 export async function disconnectFromDevice(deviceId: string): Promise<void> {

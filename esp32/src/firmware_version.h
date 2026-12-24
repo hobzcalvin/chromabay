@@ -56,7 +56,10 @@
 //  15 WLED migration, the rest of it: LAYOUT_GET [0xFB][file][part] serves presets.json (0)
 //     and 2d-gaps.json (1) in 8 KB parts; 0xFC keeps WLED's WiFi
 //     network and password as the device's own, if it has none, and answers one byte (1 = kept)
-#define FIRMWARE_FEATURES 15
+//  16 the owner lock: SECURITY (security.h) and device info "sec" (secured) and "lock" (this
+//     connection hasn't proved itself: that JSON is all it gets). AUDIO_CONFIG and MOTION_CONFIG
+//     live values are coarse and change at most 4 times a second (sensor_publish.h)
+#define FIRMWARE_FEATURES 16
 
 // --- Firmware Signature Verification ---
 // ECDSA P-256 Public Key (Raw 64-byte format: 32-byte X + 32-byte Y coordinates)

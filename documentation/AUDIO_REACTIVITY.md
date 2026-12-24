@@ -97,8 +97,8 @@ Cost: a few percent of one core on ESP32 and S3, more on the C3 (no FPU, single 
 About 32 KB of flash.
 
 Wire protocol:
-- Endpoint `AUDIO_CONFIG` (`a0be83e3-…`). A read returns JSON: settings, status and live
-  levels. A write is a msgpack patch of the same keys.
+- Endpoint `AUDIO_CONFIG` (`a0be83e3-…`). A read returns JSON: settings, status and coarse live
+  levels, renewed 4 times a second at most ([SECURITY.md](SECURITY.md)). A write is a msgpack patch of the same keys.
 - Device info reports `"audio":1`.
 
 Tests:

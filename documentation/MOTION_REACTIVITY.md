@@ -105,7 +105,7 @@ still, and copies the latest features into `Motion::g_features` once per frame. 
 stack and under 1% of a core.
 
 Wire protocol: endpoint `MOTION_CONFIG` (`a0be83e2-…`). A read returns JSON (settings, status,
-live values including the raw sensor-frame accelerometer); a write is a msgpack patch of
+coarse live values renewed 4 times a second at most, see [SECURITY.md](SECURITY.md)); a write is a msgpack patch of
 `en sda scl addr ri up tap tapbtn sim`. Device info reports `"motion":1`.
 
 ## Battery, current limit and the status light

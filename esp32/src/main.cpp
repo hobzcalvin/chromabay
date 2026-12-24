@@ -36,6 +36,8 @@
 #include "device_settings.h" // NVS-backed comm mode / WiFi creds / sleep timer / rgb-test
 #include "diag_log.h"
 #include "endpoints.h"      // one endpoint table, carried by BLE or Wi-Fi alike
+#include "security.h"       // owner lock: only the owner's apps may use a secured device
+#include "sensor_publish.h" // what the app may see of the mic and the motion sensor
 #include "esp_sntp.h"       // SNTP (UTC) when on WiFi
 #include <time.h>           // wall-clock: time()/localtime for the on/off schedule
 #include <sys/time.h>       // settimeofday() — feed the system clock from app sync / NTP
@@ -175,6 +177,11 @@ PatternRendererBase* patternRenderer = nullptr;
 // is JSON, notified when ready; a read returns the latest scan. On a Bluetooth boot both
 // answer at once with "link":false (there is no WiFi to look on). See net_find.h.
 #define CHARACTERISTIC_UUID_NET_FIND "a0be83e0-8dc9-47f0-ab40-b19721d20ed1"
+
+// Owner lock: read the state and this connection's challenge, write a signed request. The one
+// endpoint (with a short DEVICE_INFO) a secured device answers before the app has proved itself.
+// Format in security.h.
+#define CHARACTERISTIC_UUID_SECURITY "a0be83df-8dc9-47f0-ab40-b19721d20ed1"
 
 // TCP transport: port the device listens on in WiFi mode, and the framed-message protocol
 // version. Each frame is [u8 channel][u32 len LE][payload]. Channels mirror the BLE
@@ -870,6 +877,7 @@ String buildDeviceInfoJson() {
     j += "\"fw_ver\":\"" + String(FIRMWARE_VERSION) + "\",";
     j += "\"hw_ver\":\"" + String(HARDWARE_VERSION) + "\",";
     j += "\"feat\":" + String(FIRMWARE_FEATURES) + ",";
+    if (Security::secured()) j += "\"sec\":1,"; // only its owner's apps can use it (security.h)
     if (gHasWledFiles) j += "\"wled\":1,"; // WLED's settings are still on flash (see gHasWledFiles)
     j += "\"audio\":1,"; // AUDIO_CONFIG endpoint + audio automation shapes + Audio node
     j += "\"motion\":1,\"power\":1,"; // MOTION_CONFIG + POWER_CONFIG endpoints, motion shapes + nodes
@@ -922,8 +930,18 @@ String buildDeviceInfoJson() {
     return j;
 }
 
+// What a secured device says to an app that hasn't proved it's the owner's: enough to name it, and
+// to know which update it would need, and nothing about what it's doing.
+static String buildLockedInfoJson() {
+    String j = "{\"fw_ver\":\"" + String(FIRMWARE_VERSION) + "\",\"hw_ver\":\"" + String(HARDWARE_VERSION) + "\",";
+    j += "\"feat\":" + String(FIRMWARE_FEATURES) + ",\"sec\":1,\"lock\":1,";
+    j += "\"chip\":\"" + String(chipModelName()) + "\",\"id\":\"" + deviceIdHex() + "\",";
+    j += "\"name\":\"" + jsonEscape(deviceName.c_str()) + "\",\"mode\":\"" + String(gWifiMode ? "wifi" : "ble") + "\"}";
+    return j;
+}
+
 static void onDeviceInfoRead(Endpoints::Link& link) {
-    link.send(buildDeviceInfoJson());
+    link.send(Security::open() ? buildDeviceInfoJson() : buildLockedInfoJson());
 }
 
 // What the device is doing and has just done, for a problem report (diag_log.h). Read on demand:
@@ -1104,10 +1122,21 @@ static void logPatternState(const char* when);
 
 class ServerCallbacks: public NimBLEServerCallbacks {
     void onConnect(NimBLEServer* pServer, ble_gap_conn_desc* desc) {
+        // Advertising stops while someone is connected, so a second connection is unusual; on a
+        // secured device it would also share the owner's notifications.
+        if (Security::secured() && pServer->getConnectedCount() > 1) {
+            if (desc) pServer->disconnect(desc->conn_handle);
+            return;
+        }
         deviceConnected = true;
         currentConnHandle = desc ? desc->conn_handle : 0xFFFF;
-        noteActivity();
-        SentryReporting::setBleConnected(true);  // a route for any buffered crash report
+        Security::sessionStart(currentConnHandle);
+        if (Security::open()) {
+            noteActivity();
+            SentryReporting::setBleConnected(true);  // a route for any buffered crash report
+        } else {
+            Endpoints::clearValues(); // see securityOpened() for the rest, once it has proved itself
+        }
         Serial.println("BLE Client Connected");
         DiagLog::note("ble connect");
         logPatternState("connect");
@@ -1116,8 +1145,11 @@ class ServerCallbacks: public NimBLEServerCallbacks {
         // Note: Mobile app will send timestamp sync after connection is established
     };
 
-    void onDisconnect(NimBLEServer* pServer) {
+    void onDisconnect(NimBLEServer* pServer, ble_gap_conn_desc* desc) {
+        if (desc && currentConnHandle != 0xFFFF && desc->conn_handle != currentConnHandle) return; // one we turned away
         currentConnHandle = 0xFFFF;
+        Security::sessionEnd();
+        if (Security::secured()) Endpoints::clearValues();
         deviceConnected = false;
         SentryReporting::setBleConnected(false);
         SentryReporting::recordDisconnect();
@@ -2145,6 +2177,7 @@ static void processButton() {
         && (now - buttonLastPressMs) >= BUTTON_LONG_PRESS_MS) {
         buttonLongFired = true;
         buttonClickCount = 0;
+        if (Security::holdPending()) return; // held at power-on: the owner reset, not a gesture
         DiagLog::note("button long");
         Power::event(Power::EV_BUTTON, 3);
         onButtonLongPress();
@@ -3719,7 +3752,7 @@ static void watchAudioStatus() {
 
 static String audioJson() {
     const AudioInput::Settings& a = AudioInput::g_settings;
-    const Audio::Features& f = Audio::get();
+    const SensorPublish::AudioView f = SensorPublish::audio(); // never the live features
     char b[160];
     String j = "{";
     snprintf(b, sizeof(b), "\"en\":%d,\"type\":%u,\"sd\":%d,\"ws\":%d,\"sck\":%d,\"mclk\":%d,",
@@ -3729,17 +3762,17 @@ static String audioJson() {
              a.cfg.squelch, a.cfg.gain, a.cfg.agc, a.cfg.limiter ? 1 : 0, a.cfg.riseMs, a.cfg.fallMs, a.cfg.scale);
     j += b;
     j += "\"status\":\"" + String(AudioInput::g_status) + "\",";
-    snprintf(b, sizeof(b), "\"run\":%d,\"pdm\":%d,\"blocks\":%u,\"rawpk\":%.4f,\"lvl\":%.1f,",
+    snprintf(b, sizeof(b), "\"run\":%d,\"pdm\":%d,\"blocks\":%u,\"rawpk\":%.1f,\"lvl\":%.0f,",
              (AudioInput::g_running || Audio::g_source == Audio::SOURCE_SIMULATED) ? 1 : 0,
-             AudioInput::pdmSupported() ? 1 : 0, (unsigned)AudioInput::g_blocks, AudioInput::g_rawPeak,
-             (double)AudioInput::g_level);
+             AudioInput::pdmSupported() ? 1 : 0, (unsigned)AudioInput::g_blocks, (double)f.rawPeak,
+             (double)f.level);
     j += b;
-    snprintf(b, sizeof(b), "\"vol\":%.3f,\"bass\":%.3f,\"mid\":%.3f,\"tre\":%.3f,\"beat\":%.3f,\"bpm\":%.1f,\"hz\":%.0f,",
-             f.volume, f.bass, f.mid, f.treble, f.beat, f.bpm, f.peakHz);
+    snprintf(b, sizeof(b), "\"vol\":%.2f,\"bass\":%.2f,\"mid\":%.2f,\"tre\":%.2f,\"beat\":%.1f,\"bpm\":%.0f,\"hz\":0,",
+             (double)f.volume, (double)f.bass, (double)f.mid, (double)f.treble, (double)f.beat, (double)f.bpm);
     j += b;
     j += "\"bands\":[";
     for (int i = 0; i < Audio::kBands; i++) {
-        snprintf(b, sizeof(b), "%s%d", i ? "," : "", (int)lroundf(f.bands[i] * 100.0f));
+        snprintf(b, sizeof(b), "%s%d", i ? "," : "", (int)f.bands[i]);
         j += b;
     }
     j += "]}";
@@ -3917,23 +3950,24 @@ static void startMotion(const MotionInput::Settings& m) {
 
 static String motionJson() {
     const MotionInput::Settings& s = MotionInput::g_settings;
-    const Motion::Features& f = Motion::get();
+    const SensorPublish::MotionView f = SensorPublish::motion(); // never the live features
     char b[200];
     String j = "{";
     snprintf(b, sizeof(b), "\"en\":%d,\"sda\":%d,\"scl\":%d,\"addr\":%u,\"ri\":%u,\"up\":%u,\"tap\":%u,\"tapbtn\":%d,\"sim\":%d,",
              s.enabled ? 1 : 0, s.sda, s.scl, s.addr, s.mount.right, s.mount.up, s.cfg.tapSens, s.tapButton ? 1 : 0, s.simulated ? 1 : 0);
     j += b;
     j += "\"status\":\"" + String(MotionInput::g_status) + "\",";
-    snprintf(b, sizeof(b), "\"run\":%d,\"board\":%d,\"n\":%u,\"err\":%u,\"temp\":%.1f,\"raw\":[%.3f,%.3f,%.3f],",
+    snprintf(b, sizeof(b), "\"run\":%d,\"board\":%d,\"n\":%u,\"err\":%u,\"temp\":%.0f,\"raw\":[%.2f,%.2f,%.2f],",
              (MotionInput::g_running || Motion::g_source == Motion::SOURCE_SIMULATED) ? 1 : 0, gBoardDetected ? 1 : 0,
              (unsigned)MotionInput::g_samples, (unsigned)MotionInput::g_errors, (double)MotionInput::g_temp,
-             (double)MotionInput::g_raw[0], (double)MotionInput::g_raw[1], (double)MotionInput::g_raw[2]);
+             (double)f.raw[0], (double)f.raw[1], (double)f.raw[2]);
     j += b;
-    snprintf(b, sizeof(b), "\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,\"dx\":%.3f,\"dy\":%.3f,\"dz\":%.3f,\"rx\":%.1f,\"ry\":%.1f,\"rz\":%.1f,",
-             f.ax, f.ay, f.az, f.dx, f.dy, f.dz, f.rx, f.ry, f.rz);
+    snprintf(b, sizeof(b), "\"ax\":%.2f,\"ay\":%.2f,\"az\":%.2f,\"dx\":%.2f,\"dy\":%.2f,\"dz\":%.2f,\"rx\":%.0f,\"ry\":%.0f,\"rz\":%.0f,",
+             (double)f.a[0], (double)f.a[1], (double)f.a[2], (double)f.d[0], (double)f.d[1], (double)f.d[2],
+             (double)f.r[0], (double)f.r[1], (double)f.r[2]);
     j += b;
-    snprintf(b, sizeof(b), "\"ang\":%.3f,\"mot\":%.3f,\"spin\":%.3f,\"tapv\":%.3f,\"taps\":%u,\"dtaps\":%u,\"shakes\":%u,\"ff\":%d}",
-             f.angle, f.motion, f.spin, f.tap, (unsigned)f.taps, (unsigned)f.doubleTaps, (unsigned)f.shakes, f.freefall ? 1 : 0);
+    snprintf(b, sizeof(b), "\"ang\":%.2f,\"mot\":%.2f,\"spin\":%.2f,\"tapv\":%.1f,\"taps\":%u,\"dtaps\":%u,\"shakes\":%u,\"ff\":%d}",
+             (double)f.angle, (double)f.motion, (double)f.spin, (double)f.tap, (unsigned)f.taps, (unsigned)f.doubleTaps, (unsigned)f.shakes, f.freefall ? 1 : 0);
     j += b;
     return j;
 }
@@ -4380,7 +4414,7 @@ namespace WifiLink {
     }
 
     static void dispatch(uint8_t ch, uint8_t op, const uint8_t* p, uint32_t len) {
-        noteActivity();
+        if (Security::open()) noteActivity();
         Endpoints::dispatchWifi(ch, op, p, len);
     }
 
@@ -4407,10 +4441,11 @@ namespace WifiLink {
         String resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n";
         client.write((const uint8_t*)resp.c_str(), resp.length());
         rx.erase(rx.begin(), rx.begin() + end + 4); // keep any WS bytes already after the headers
-        msg.clear(); wsReady = true; deviceConnected = true; noteActivity();
+        msg.clear(); wsReady = true; deviceConnected = true;
         // The app is reachable: a crash queued from a previous boot can go out now. (It still
-        // has to send HELLO before anything is relayed — this only says the pipe exists.)
-        SentryReporting::setWifiConnected(true);
+        // has to send HELLO before anything is relayed — this only says the pipe exists.) On a
+        // secured device, not until it has proved itself: securityOpened().
+        if (Security::open()) { noteActivity(); SentryReporting::setWifiConnected(true); }
         Serial.printf("[WS] handshake OK: %s\n", client.remoteIP().toString().c_str());
     }
 
@@ -4714,6 +4749,8 @@ namespace WifiLink {
         }
     }
 
+    static void dropClient() { if (client) client.stop(); }
+
     // Poll from loop(): accept one client, buffer inbound bytes, then run the WS handshake
     // (once) and dispatch any complete frames.
     static void tick() {
@@ -4722,12 +4759,14 @@ namespace WifiLink {
             if (nc) {
                 if (client && client.connected()) { nc.stop(); } // one client at a time
                 else { client = nc; client.setNoDelay(true); releaseWsBuffers(); wsReady = false;
+                       Security::sessionStart(Security::CONN_WIFI);
                        SentryReporting::setWifiConnected(false);  // not until the handshake
                        Serial.printf("[WS] TCP client %s\n", client.remoteIP().toString().c_str()); }
             }
         }
         if (!client || !client.connected()) {
             if (deviceConnected && gWifiMode) { deviceConnected = false; wsReady = false; }
+            if (Security::gConn == Security::CONN_WIFI) Security::sessionEnd();
             abortOtaForLostLink("Wi-Fi client disconnected");
             releaseWsBuffers();
             SentryReporting::setWifiConnected(false);
@@ -5529,6 +5568,79 @@ static void netFindService() {
 #endif
 }
 
+// ── Owner lock ── (security.h; the design is in documentation/SECURITY.md)
+static void onSecurityRead(Endpoints::Link& link) { link.send(Security::json(buttonPin)); }
+static void onSecurityWrite(const uint8_t* data, size_t len, Endpoints::Link& link) {
+    (void)link;
+    Security::stage(data, len); // carried out by processSecurity(): checking a signature is slow
+}
+
+static bool isSecurityEndpoint(const char* uuid) { return strcasecmp(uuid, CHARACTERISTIC_UUID_SECURITY) == 0; }
+static bool securityGate(const char* uuid, uint16_t conn) {
+    return Security::openFor(conn) || isSecurityEndpoint(uuid)
+        || strcasecmp(uuid, CHARACTERISTIC_UUID_DEVICE_INFO) == 0; // the short one: onDeviceInfoRead()
+}
+static bool securityPushGate(const char* uuid) { return Security::open() || isSecurityEndpoint(uuid); }
+
+// Everything a connection to a device that isn't secured gets at once.
+static void securityOpened() {
+    noteActivity();
+    if (gWifiMode) SentryReporting::setWifiConnected(true);
+    else SentryReporting::setBleConnected(true);
+    updateDeviceInfoCharacteristic();
+}
+
+// Three flashes on every strip, whatever is playing. Blocks for ~0.8 s; only for the owner reset.
+static void securityFlash() {
+    for (int n = 0; n < 6; n++) {
+        for (size_t s = 0; s < ledMgr.getNumStrips(); s++) {
+            const LedConfig::LedBus* strip = ledMgr.getStrip(s);
+            if (!strip) continue;
+            const int len = strip->getLength();
+            for (int i = 0; i < len; i++) ledMgr.setPixelColor(s, i, n % 2 ? CRGB(CRGB::Black) : CRGB(60, 60, 60));
+        }
+        ledMgr.show();
+        delay(130);
+    }
+}
+
+static void securityWasReset(const char* how) {
+    Serial.printf("[Security] owner cleared (%s)\n", how);
+    DiagLog::note("owner cleared: %s", how);
+    securityFlash();
+    if (deviceConnected) securityOpened(); // whoever is waiting on the link may use it now
+}
+
+// Loop task: requests, the button held at power-on, and connections that never prove themselves.
+static void processSecurity() {
+    Security::tickPowerCycles();
+    if (buttonPin >= 0) {
+        switch (Security::tickHold(digitalRead(buttonPin) == LOW)) {
+            case Security::HOLD_READY:    securityFlash(); break;
+            case Security::HOLD_RELEASED: securityWasReset("button"); break;
+            default: break;
+        }
+    }
+    const Security::Outcome out = Security::process(deviceIdHex().c_str());
+    if (out != Security::NOTHING) {
+        Serial.printf("[Security] request: %s (loop stack never below %u B free)\n",
+                      (const char*)Security::gResult, (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+        if (out == Security::CLAIMED) DiagLog::note("secured");
+        if (out == Security::RELEASED) DiagLog::note("no longer secured");
+        if (out == Security::OPENED || out == Security::CLAIMED) securityOpened();
+        else if (out == Security::RELEASED) updateDeviceInfoCharacteristic();
+        Endpoints::notify(CHARACTERISTIC_UUID_SECURITY, Security::json(buttonPin));
+    }
+    if (Security::overstayed()) {
+        Serial.println("[Security] dropping a connection that didn't prove itself");
+        Security::sessionEnd(); // once: the link itself takes a moment to close
+#if CHROMABAY_WIFI
+        if (gWifiMode) WifiLink::dropClient();
+#endif
+        if (!gWifiMode && pServer && currentConnHandle != 0xFFFF) pServer->disconnect(currentConnHandle);
+    }
+}
+
 // ── The protocol ────────────────────────────────────────────────────────────────────────
 // One row per endpoint. Bluetooth creates a characteristic from each row; Wi-Fi routes a
 // channel (derived from the UUID) into the same handler. Adding a row is the whole of adding
@@ -5567,6 +5679,7 @@ static const Endpoints::Endpoint ENDPOINTS[] = {
     { CHARACTERISTIC_UUID_MOTION_CONFIG,  NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onMotionConfigWrite,   onMotionConfigRead },
     { CHARACTERISTIC_UUID_POWER_CONFIG,   NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onPowerConfigWrite,    onPowerConfigRead },
     { CHARACTERISTIC_UUID_NET_FIND,       NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY, onNetFindWrite, onNetFindRead },
+    { CHARACTERISTIC_UUID_SECURITY,       NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY, onSecurityWrite, onSecurityRead },
     // Crash relay. These are the rows the old hand-mirrored Wi-Fi table had to grow by hand
     // (commit b6743a0); here they are ordinary endpoints like any other.
     { CHARACTERISTIC_UUID_SENTRY_TX,      NIMBLE_PROPERTY::NOTIFY,                                        nullptr,               nullptr },
@@ -5727,6 +5840,8 @@ void setup() {
     delay(1000);
     Serial.printf("ChromaBay %s starting (hardware %s)\n", FIRMWARE_VERSION, HARDWARE_VERSION);
     HeapLedger::mark("start");
+
+    const bool ownerCleared = Security::begin(); // counts this power-on, so as early as possible
 
     // Load device settings (comm mode / WiFi creds / sleep timer / rgb-test) from NVS.
     gSettings = DeviceSettings::load();
@@ -5959,6 +6074,7 @@ void setup() {
     // not inside the BLE branch, which on a Wi-Fi boot would leave the dispatcher empty.
     Endpoints::install(ENDPOINTS, sizeof(ENDPOINTS) / sizeof(ENDPOINTS[0]));
     Endpoints::setWriteHook(onEndpointWrite);
+    Endpoints::setGate(securityGate, securityPushGate, Security::CONN_WIFI);
 #if CHROMABAY_WIFI
     Endpoints::setWifiSender(&WifiLink::sendEndpointFrame);
 #endif
@@ -5987,6 +6103,8 @@ void setup() {
     HeapLedger::mark(gWifiMode || wifiJoinPending() ? "wifi" : "ble");
     gBootSystemsOK = criticalSystemsOK;
     if (!wifiJoinPending()) finishBootValidation(criticalSystemsOK);
+
+    if (ownerCleared) securityWasReset("power cycles");
 
     Serial.printf("Cores: %d (%s). ", ESP.getChipCores(),
                   SINGLE_CORE ? "single — WS2812 flicker mitigations ON: dithering off, slower frame cadence; prefer APA102"
@@ -6170,6 +6288,7 @@ void loop() {
     TIMED("libdump", processLibraryDumpRequest());
     TIMED("libcmd", processLibraryCommand());
     processReceivedBrightness();
+    processSecurity();
     processButton();
     processDeviceName();
     processButtonPinUpdate();

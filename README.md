@@ -122,7 +122,8 @@ Build targets are defined in [`esp32/platformio.ini`](esp32/platformio.ini): `es
 on older devices that have smaller app partitions, and `esp32dev-small`, WiFi without crash reporting
 for classic ESP32s converted from WLED (1.5 MB app partitions). Official OTA images are signed. If you want
 your own OTA channel, see [`scripts/signing/README.md`](scripts/signing/README.md). Flashing over
-USB never needs a signature.
+USB never needs a signature. What protects a device, and how its owner can lock it:
+[`documentation/SECURITY.md`](documentation/SECURITY.md).
 
 ### Pattern engine (WASM)
 

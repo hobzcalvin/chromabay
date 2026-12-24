@@ -143,11 +143,13 @@
       {#if nameMsg}<p class="muted">{nameMsg}</p>{/if}
 
       <button class="btn" on:click={signOut}>Sign out</button>
+      <p class="muted">Devices you've secured can't be controlled from here until you sign in again.</p>
     </div>
 
     <div class="card danger">
       <p class="dn-label">Delete account</p>
       <p class="muted">Permanently deletes your account and all cloud data — synced library, device owner-keys, and any patterns you published to the gallery. This can't be undone. (Patterns saved only on this device stay.)</p>
+      <p class="muted">Secured any devices? Turn that off first (device settings, Connection). Once the account is gone, only a reset on the device itself gets you back in.</p>
       {#if !confirmingDelete}
         <button class="btn danger-btn" on:click={() => { confirmingDelete = true; deleteMsg = ''; }}>Delete account</button>
       {:else}

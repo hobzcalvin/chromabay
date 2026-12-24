@@ -54,14 +54,14 @@
       if (stop) return;
       const s = await readAudioStatus(deviceId).catch(() => null);
       if (s && !stop) status = s;
-      timer = setTimeout(poll, 300);
+      timer = setTimeout(poll, 250);
     };
     readAudioStatus(deviceId).then((s) => {
       if (stop) return;
       status = s;
       if (s) apply(s);
       loaded = true;
-      timer = setTimeout(poll, 300);
+      timer = setTimeout(poll, 250);
     });
     return () => { stop = true; clearTimeout(timer); };
   });
@@ -107,7 +107,7 @@
       const s = await readAudioStatus(deviceId).catch(() => null);
       if (s?.lvl != null) peak = Math.max(peak, s.lvl);
       measuring = Math.max(1, Math.ceil((end - Date.now()) / 1000));
-      await new Promise((r) => setTimeout(r, 120));
+      await new Promise((r) => setTimeout(r, 250)); // the device takes a new reading this often
     }
     measuring = 0;
     sq = Math.max(0, Math.min(255, Math.round(peak * 1.25 + 2)));

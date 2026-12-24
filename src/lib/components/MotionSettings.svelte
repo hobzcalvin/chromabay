@@ -52,14 +52,14 @@
       if (stop) return;
       const s = await readMotionStatus(deviceId).catch(() => null);
       if (s && !stop) status = s;
-      timer = setTimeout(poll, 150);
+      timer = setTimeout(poll, 250);
     };
     readMotionStatus(deviceId).then((s) => {
       if (stop) return;
       status = s;
       if (s) apply(s);
       loaded = true;
-      timer = setTimeout(poll, 150);
+      timer = setTimeout(poll, 250);
     });
     return () => { stop = true; clearTimeout(timer); };
   });

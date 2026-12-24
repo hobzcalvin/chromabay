@@ -18,6 +18,11 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
   return Promise.race([p, new Promise<null>((r) => setTimeout(() => r(null), ms))]);
 }
 
+const LIVE_AUDIO = new Set(['rawpk', 'lvl', 'vol', 'bass', 'mid', 'tre', 'beat', 'bpm', 'hz', 'bands']);
+function withoutLevels(audio: object | null): Record<string, unknown> | null {
+  return audio && Object.fromEntries(Object.entries(audio).filter(([k]) => !LIVE_AUDIO.has(k)));
+}
+
 /** The app's half of the snapshot: where it is and what it thinks the devices are doing. */
 function appState(): Record<string, unknown> {
   return {
@@ -45,8 +50,8 @@ export async function openProblemReport(): Promise<void> {
     diagnostics: (d.feat ?? 0) >= 7
       ? await withTimeout(readDeviceDiagnostics(d.ble_id), DIAG_TIMEOUT_MS).catch(() => null)
       : null,
-    // The mic's settings, status and live levels (audio firmware; null elsewhere).
-    audio: await withTimeout(readAudioStatus(d.ble_id), DIAG_TIMEOUT_MS).catch(() => null),
+    // The mic's settings and status (audio firmware; null elsewhere), not what it hears.
+    audio: withoutLevels(await withTimeout(readAudioStatus(d.ble_id), DIAG_TIMEOUT_MS).catch(() => null)),
   })));
   bleEvent('problem report opened', { devices: devices.length, with_diagnostics: diags.filter((x) => x.diagnostics).length });
 

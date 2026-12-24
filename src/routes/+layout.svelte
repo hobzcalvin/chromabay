@@ -8,6 +8,7 @@
   import { loadPatterns, currentPattern } from '$lib/stores/patternsStore';
   import { loadSerializedPattern, initializeDefaultPattern } from '$lib/flowStore';
   import { SvelteFlowProvider } from '@xyflow/svelte';
+  import '$lib/ownerKey'; // keeps the key for secured devices in step with the account
   import '$lib/patternSync'; // activates cloud library sync (inert unless signed in)
   import { BUILD_CHANNEL, BUILD_CHANNEL_TITLE, buildChannelEnded, fetchChannels, switchAppChannel } from '$lib/channel';
   import { initDeepLinks } from '$lib/deepLinks';
