@@ -22,7 +22,7 @@ firmware on the chip, so the defence is to control who can install it.
 
 ## Securing a device
 
-Device settings → Connection → Security (firmware feat ≥ 16, signed in). After that, only apps
+Device settings → Connection → Security → "Only my account" (firmware feat ≥ 16, signed in). After that, only apps
 signed in to that account can control the device, read its settings or update it. Any other app that
 connects gets its name, id, chip and firmware version, and is dropped after 20 seconds.
 
