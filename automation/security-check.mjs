@@ -254,7 +254,8 @@ async function run() {
   l = await connect();
   st = await status(l);
   check(st.sec === 1 && st.acc === 0 && st.own === own, `${RESTART ? 'after a restart' : 'reconnected'}: it has its owner, and this isn't them yet`, st);
-  check(l.info.lock === 1 && Object.keys(l.info).sort().join() === 'chip,feat,fw_ver,hw_ver,id,lock,mode,name,sec', 'only the short device info', l.info);
+  const short = (i) => i.lock === 1 && Object.keys(i).sort().join() === 'chip,feat,fw_ver,hw_ver,id,lock,mode,name,sec';
+  check(short(l.info), 'only the short device info', l.info);
   const open = {};
   for (const n of ['COMM', 'DIAG', 'BRI', 'NAME']) open[n] = await quiet(l, CH[n]);
   check(Object.values(open).every((n) => n === 0), 'nothing else is readable', open);
@@ -263,7 +264,10 @@ async function run() {
   check(st.res === 'closed' && st.sec === 1, 'its owner can\'t be removed with the override closed', st);
   st = await request(l, OP.auth, { key: stranger, owner: key });
   check(st.res === 'badsig' && st.acc === 0, 'another key is refused', st);
-  check(![...l.got.values()].some((f) => f.length), 'nothing was sent to it meanwhile');
+  // Over WiFi the device repeats its info every 5 s to keep the link alive: the short one is fine.
+  // It also pushes the security status in answer to our own requests, which anyone may read.
+  const sent = [...l.got].flatMap(([c, fs]) => fs.filter((f) => c !== CH.SEC && !(c === CH.INFO && short(JSON.parse(text(f))))).map((f) => `${c}: ${text(f).slice(0, 80)}`));
+  check(!sent.length, 'nothing else was sent to it meanwhile', sent);
   await sleep(1100);
   st = await request(l, OP.auth, { key });
   check(st.res === 'ok' && st.acc === 4, 'the owner\'s key is accepted', st);
