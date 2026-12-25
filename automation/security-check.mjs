@@ -2,7 +2,7 @@
 // The owner and access levels (documentation/SECURITY.md) on a REAL device, over WiFi or Bluetooth.
 //
 //   node automation/security-check.mjs --name=ChromaBay_ED30 --id=<12 hex> --host=192.168.x.x
-//   node automation/security-check.mjs --name=ChromaBay_ED30 --id=<12 hex> --ble
+//   node automation/security-check.mjs --name=ChromaBay_ED30 --id=<12 hex> --ble [--seen-as=<name>]
 //     [--restart='<command that power-cycles or resets it>']   also check that it's all kept
 //     [--release-only]                                         undo a run that was cut short
 //
@@ -88,15 +88,22 @@ async function bleOpenPage() {
   await cdp.send('DeviceAccess.enable');
   let answered = false;
   // Exactly this one, never another. macOS keeps showing the GUEST name of an earlier run for a while; connect() checks the id.
-  const names = [NAME, GUEST];
+  const names = [NAME, GUEST, arg('seen-as')].filter(Boolean);
   cdp.on('DeviceAccess.deviceRequestPrompted', async ({ id, devices }) => {
     const d = devices.find((x) => names.includes((x.name || '').trim()));
     if (d && !answered) { answered = true; await cdp.send('DeviceAccess.selectPrompt', { id, deviceId: d.id }); }
   });
   await page.bringToFront();
+  const shown = new Set();
+  cdp.on('DeviceAccess.deviceRequestPrompted', ({ devices }) => devices.forEach((d) => shown.add(d.name)));
+  const giveUp = setTimeout(() => {
+    console.error(`${names.join(' / ')} isn't in range, or this computer remembers it by another name (--seen-as=<name>). Seen: ${[...shown].join(', ') || 'none'}`);
+    process.exit(1);
+  }, 40000);
   const r = await cdp.send('Runtime.evaluate', { userGesture: true, awaitPromise: true, returnByValue: true, expression: `(async () => {
     window.__dev = await navigator.bluetooth.requestDevice({ filters: ${JSON.stringify(names.map((name) => ({ name })))}, optionalServices: ['${uuid('e4')}'] });
     return window.__dev.name; })()` });
+  clearTimeout(giveUp);
   if (r.exceptionDetails) throw new Error(`Bluetooth chooser: ${r.exceptionDetails.exception?.description}`);
   return page;
 }
@@ -221,7 +228,8 @@ async function undo() {
     check(st.sec === 0 && st.res === 'ok' && st.acc === 4 && st.lvl === 4, 'the owner gives it up', st);
   }
   for (const n of ['Lvl_Kept', 'Lvl_Live', 'Lvl_Mine']) await remove(l, n);
-  if (before) { await l.write(CH.BRI, [before.bri]); await l.write(CH.NAME, bytes(NAME)); }
+  if (before) await l.write(CH.BRI, [before.bri]);
+  await l.write(CH.NAME, bytes(NAME)); // a run cut short may have left the guest's
   await sleep(700);
   const info = JSON.parse(text(await l.read(CH.INFO)));
   check(info.sec === undefined && info.name === NAME, 'left without an owner, and with its own name', info);
