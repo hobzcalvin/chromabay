@@ -30,7 +30,7 @@
     leds: Snippet; nameField: Snippet; buttonPinField: Snippet; firmware: Snippet;
     /** Increment to jump to the Firmware section (Hardware tab). */
     showFirmware?: number;
-    onRemoveOwner?: (buttons?: { btn: number; boot: number }) => void;
+    onRemoveOwner?: () => void;
   } = $props();
 
   const readSettingsFn = (): Promise<DeviceSettings | null> => readDeviceSettings(deviceId);

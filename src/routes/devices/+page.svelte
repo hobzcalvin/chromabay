@@ -100,17 +100,17 @@
   }
   function removeSecuredOwner() {
     if (!securedDevice) return;
-    const { device, error } = securedDevice;
-    ownerReset.set({ deviceId: device.deviceId, name: device.name || 'the device', buttons: error.buttons, connect: () => connectAndRemember(device) });
+    const { device } = securedDevice;
+    ownerReset.set({ deviceId: device.deviceId, name: device.name || 'the device', connect: () => connectAndRemember(device) });
   }
   async function connectAndRemember(device: any) {
     await connectToDevice(device);
     rememberDevice(device.deviceId);
     notice = '';
   }
-  function removeConnectedOwner(device: any, buttons?: { btn: number; boot: number }) {
+  function removeConnectedOwner(device: any) {
     const id = device.deviceId;
-    ownerReset.set({ deviceId: id, name: device.name, buttons,
+    ownerReset.set({ deviceId: id, name: device.name,
       connect: () => isWifiId(id) ? connectWifi(device.name, hostFromWifiId(id)) : connectAndRemember(shown[id] ?? device) });
   }
 
@@ -1284,7 +1284,7 @@
     </button>
     {#if settings.showSettings && accessNow < ACCESS.settings}
       <div class="device-settings guest">
-        <DeviceSecurity deviceId={device.deviceId} deviceInfo={settings.deviceInfo} onRemoveOwner={(b) => removeConnectedOwner(device, b)} />
+        <DeviceSecurity deviceId={device.deviceId} deviceInfo={settings.deviceInfo} onRemoveOwner={() => removeConnectedOwner(device)} />
       </div>
     {:else if settings.showSettings}
       {#snippet leds()}
@@ -1322,7 +1322,7 @@
       <div class="device-settings">
         <DeviceSettingsPanel deviceId={device.deviceId} deviceInfo={settings.deviceInfo}
           {leds} {nameField} {buttonPinField} {firmware} showFirmware={fwJump[device.deviceId] ?? 0}
-          onRemoveOwner={(b) => removeConnectedOwner(device, b)} />
+          onRemoveOwner={() => removeConnectedOwner(device)} />
       </div>
     {/if}
   </div>
@@ -1462,7 +1462,7 @@
             </div>
             {#if st?.state === 'error'}
               <p class="wifi-err">{st.secured ? '' : 'Couldn’t connect: '}{st.error}
-                {#if st.secured}<button class="link-btn act" onclick={() => ownerReset.set({ deviceId: wifiIdFor(d.host), name: d.name, buttons: st.secured?.buttons, connect: () => connectWifi(d.name, d.host) })}>Remove its owner…</button>{/if}</p>
+                {#if st.secured}<button class="link-btn act" onclick={() => ownerReset.set({ deviceId: wifiIdFor(d.host), name: d.name, connect: () => connectWifi(d.name, d.host) })}>Remove its owner…</button>{/if}</p>
             {/if}
           </div>
         {/each}

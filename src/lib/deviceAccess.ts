@@ -33,10 +33,4 @@ export const takingPatterns = (deviceIds: string[]): string[] =>
   deviceIds.filter((id) => accessTo(id) >= ACCESS.patterns);
 
 /** The one gesture that proves someone is at the device, for telling a person how. */
-export function overrideSteps(at: { btn?: number; boot?: number } | null | undefined): string[] {
-  const steps = ['Switch its power on for a second or two, then off. Do that twice, then switch it on a third time and leave it on.'];
-  const hold = 'hold it for 5 seconds until the lights flash, then let go.';
-  if ((at?.btn ?? -1) >= 0) steps.push(`Or use its button: within 10 seconds of switching it on, ${hold}`);
-  else if ((at?.boot ?? -1) >= 0) steps.push(`Or use the BOOT button on the board: switch it on first, then within 10 seconds ${hold}`);
-  return steps;
-}
+export const OVERRIDE_STEPS = 'Switch its power off and on, a second or two each time, until its lights start with 5 white blinks. The third time should do it. Then leave it on.';

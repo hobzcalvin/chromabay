@@ -94,7 +94,7 @@ node automation/wifi-ota.mjs 192.168.x.x esp32/.pio/build/esp32-s3/firmware.bin 
 ```
 
 Firmware from feat 16 on takes an unsigned (or older) image only while its override is open: switch
-the board on three times in a row first ([SECURITY.md](../documentation/SECURITY.md)).
+the board off and on until it starts with 5 white blinks ([SECURITY.md](../documentation/SECURITY.md)).
 
 `security-check.mjs` tries the owner and access levels on a real device, over either link: it claims
 the device with a key made for the run, checks what each level allows, and removes the owner again.

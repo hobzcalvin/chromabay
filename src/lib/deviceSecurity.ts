@@ -14,8 +14,6 @@ export interface SecurityStatus {
   own: string;    // the owner's key, abbreviated
   nonce: string;
   res: string;    // the last request's result
-  btn: number;    // its button's pin, -1 = none
-  boot: number;   // the board's BOOT button, -1 = not usable
   ovr: number;    // seconds left of the override: someone is at the device
 }
 
@@ -26,7 +24,7 @@ export interface SecurityLink {
 
 /** The device has an owner who lets nobody else in, and it isn't this app's account. */
 export class DeviceSecuredError extends Error {
-  constructor(message: string, readonly buttons: { btn: number; boot: number }) { super(message); this.name = 'DeviceSecuredError'; }
+  constructor(message: string) { super(message); this.name = 'DeviceSecuredError'; }
 }
 
 const OP = { claim: 1, auth: 2, release: 3, reset: 4, level: 5 } as const;
@@ -43,7 +41,7 @@ const REFUSED: Record<string, string> = {
   owned: 'This device already has an owner.',
   badsig: 'The device didn’t accept this account’s key.',
   notauth: 'Only the device’s owner can do that.',
-  closed: 'The device hasn’t seen anyone do that in the last 10 minutes. Its lights flash three times when it has.',
+  closed: 'The device hasn’t seen anyone do that in the last 10 minutes. Its lights start with 5 white blinks when it has.',
   store: 'The device couldn’t save that. Try again.',
   badreq: 'The device didn’t understand the request.',
 };
@@ -86,7 +84,7 @@ export async function unlock(link: SecurityLink, deviceId: string, name: string)
   if (st.acc > ACCESS.nothing) return;
   throw new DeviceSecuredError(key
     ? `${name} belongs to a different account, which doesn’t let others use it.`
-    : `${name} has an owner, who doesn’t let others use it. If that’s you, sign in (Settings) with an internet connection, then connect again.`, st);
+    : `${name} has an owner, who doesn’t let others use it. If that’s you, sign in (Settings) with an internet connection, then connect again.`);
 }
 
 /**

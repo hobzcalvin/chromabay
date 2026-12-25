@@ -46,29 +46,18 @@ firmware is SHA-1 for the WebSocket handshake, which protects nothing.
 
 ## Being at the device: the override
 
-One gesture proves it, and any of these is that gesture:
+Switch the power off and on, a second or two each time, until the lights start with **5 white
+blinks**, then leave it on. They take the place of the red, green and blue flash (or, with that
+turned off, come before the pattern), at the same brightness, and are the only thing the lights say
+about it.
 
-- **Power:** switch it on for a second or two and off again, twice, then switch it on a third time
-  and leave it on. Staying on for 10 seconds starts the count again. Works on every device. The
-  chip should see its RST (EN) button as the same thing, so three presses of that should do too;
-  not yet tried on a board.
-- **Its button:** hold it for 5 seconds until the lights flash, then let go. It can be held already
-  when the power comes on, or pressed within 10 seconds.
-- **BOOT on the board:** the same, but press it only after switching on. Held while the power comes
-  on, it puts the chip in USB flashing mode instead. Not available if that pin does something else.
+It takes three power-ons in a row, each on for less than 10 seconds before the next. Any quick one
+after the third blinks too, so nobody has to count. The chip should see its RST (EN) button as the
+same thing; not yet tried on a board. Restarts by themselves (a crash, an update) don't count.
 
 It opens the **override** for 10 minutes. By itself that changes nothing, so a flickering supply
 does no harm. While it's open, an app can remove the owner or install older or unsigned firmware.
 Removing the owner closes it.
-
-What the lights say, whichever way:
-
-| | |
-|---|---|
-| 2 white flashes | the second quick switch-on: once more |
-| 3 white flashes | open (with a button: let go now) |
-| a short white blink every 4 seconds | still open |
-| 1 second of green | the owner was removed |
 
 Removing the owner clears only that: patterns, settings and WiFi stay. Anyone who can reach the
 device can do it. That's deliberate: they could also reflash it over USB.
@@ -106,7 +95,8 @@ app, `CHARACTERISTIC_UUID_SECURITY` in between (the format is in security.h).
   closes (seen with two Chrome tabs on macOS). The device can't tell them apart.
 - **A device without an owner can be taken by whoever gets there first.** The override undoes it.
 - **An open override is open to anyone in range**, for its 10 minutes: they can remove the owner, or
-  install firmware on a device without one. The blinking says so.
+  install firmware on a device without one. After the 5 blinks nothing shows that it's open;
+  switching the device off and on once closes it.
 - **Streaming and Play together have no login.** Art-Net, sACN, DDP and Play together take pictures
   from anyone on the same WiFi while they're on, and Play together devices serve their LED layout
   there. They can't change settings or firmware.

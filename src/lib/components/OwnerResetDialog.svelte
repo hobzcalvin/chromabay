@@ -2,7 +2,7 @@
   // Removing a device's owner without their login: someone at the device opens its override, then
   // this app asks. The dialog outlives the connection, since the steps switch the power off and on.
   import { removeDeviceOwner } from '$lib/ble';
-  import { overrideSteps } from '$lib/deviceAccess';
+  import { OVERRIDE_STEPS } from '$lib/deviceAccess';
   import type { OwnerReset } from '$lib/stores/ownerResetStore';
   import Modal from './Modal.svelte';
 
@@ -25,9 +25,9 @@
 </script>
 
 <Modal title="Remove the owner of {target.name}?" {busy} onCancel={onClose}>
-  <p>For a device whose owner can’t sign in any more. At the device:</p>
-  <ul>{#each overrideSteps(target.buttons) as s (s)}<li>{s}</li>{/each}</ul>
-  <p>Its lights flash three times, then blink every few seconds for 10 minutes. In that time, press Remove owner. Its patterns and settings stay.</p>
+  <p>For a device whose owner can’t sign in any more.</p>
+  <p>{OVERRIDE_STEPS}</p>
+  <p>Within 10 minutes of that, press Remove owner. Its patterns and settings stay.</p>
   {#if error}<p class="err" role="alert">{error}</p>{/if}
   {#snippet actions()}
     <button type="button" disabled={busy} onclick={onClose}>Cancel</button>

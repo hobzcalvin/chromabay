@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACCESS, ACCESS_LEVELS, accessOf, overrideSteps, takingPatterns } from '../deviceAccess';
+import { ACCESS, ACCESS_LEVELS, accessOf, takingPatterns } from '../deviceAccess';
 import { imageVersion, isDowngrade } from '../firmwareVersion';
 import { addConnectedDevice, updateDeviceInfo } from '../stores/deviceStore';
 
@@ -17,12 +17,6 @@ describe('what this app may do on a device', () => {
       updateDeviceInfo(id, { sec: 1, acc } as any);
     }
     expect(takingPatterns(['guest', 'mine', 'helper'])).toEqual(['mine', 'helper']);
-  });
-
-  it('explains only the buttons a device has', () => {
-    expect(overrideSteps({ btn: -1, boot: -1 })).toHaveLength(1);
-    expect(overrideSteps({ btn: 42, boot: 0 })[1]).toMatch(/its button/);
-    expect(overrideSteps({ btn: -1, boot: 0 })[1]).toMatch(/BOOT.*switch it on first/);
   });
 });
 

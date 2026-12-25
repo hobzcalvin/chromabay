@@ -5,7 +5,6 @@ import { writable } from 'svelte/store';
 export interface OwnerReset {
   deviceId: string;
   name: string;
-  buttons?: { btn: number; boot: number };
   /** Connects to it again, for when it isn't connected (it doesn't let this app in, or it was just switched off and on). */
   connect: () => Promise<void>;
 }

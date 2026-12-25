@@ -2175,13 +2175,6 @@ static void onButtonLongPress() {
     Endpoints::notify(CHARACTERISTIC_UUID_BUTTON_EVENT, (const uint8_t*)ev, 5);
 }
 
-static bool buttonLongWaiting = false; // a long press that may still turn into the override's hold
-static void longPressed() {
-    DiagLog::note("button long");
-    Power::event(Power::EV_BUTTON, 3);
-    onButtonLongPress();
-}
-
 // Poll + debounce the button on the loop task, then classify: a second press within
 // BUTTON_DOUBLE_GAP_MS of the first is a double click (fires on that press); a press held
 // BUTTON_LONG_PRESS_MS is a long press (fires while held); otherwise a single click resolves once
@@ -2216,9 +2209,9 @@ static void processButton() {
         && (now - buttonLastPressMs) >= BUTTON_LONG_PRESS_MS) {
         buttonLongFired = true;
         buttonClickCount = 0;
-        // Just after power-on it may become the override's hold: wait and see (processSecurity).
-        if (Security::holdPending()) buttonLongWaiting = true;
-        else longPressed();
+        DiagLog::note("button long");
+        Power::event(Power::EV_BUTTON, 3);
+        onButtonLongPress();
     }
     // A single click: released, and no second press within the window.
     if (buttonClickCount == 1 && buttonStableState == HIGH && (now - buttonLastReleaseMs) > BUTTON_DOUBLE_GAP_MS
@@ -5611,18 +5604,7 @@ static void netFindService() {
 }
 
 // ── Who may do what ── (security.h; the design is in documentation/SECURITY.md)
-#if CONFIG_IDF_TARGET_ESP32C3
-static const int BOOT_PIN = 9;
-#else
-static const int BOOT_PIN = 0;
-#endif
-// The board's BOOT button, if nothing else is on its pin. (Whether there is one can't be told.)
-static int bootButtonPin() {
-    return pinTakenByOutputs(BOOT_PIN) || AudioInput::usesPin(BOOT_PIN) || MotionInput::usesPin(BOOT_PIN)
-        || Power::usesPin(BOOT_PIN) ? -1 : BOOT_PIN;
-}
-
-static void onSecurityRead(Endpoints::Link& link) { link.send(Security::json(buttonPin, bootButtonPin())); }
+static void onSecurityRead(Endpoints::Link& link) { link.send(Security::json()); }
 static void onSecurityWrite(const uint8_t* data, size_t len, Endpoints::Link& link) {
     (void)link;
     Security::stage(data, len); // carried out by processSecurity(): checking a signature is slow
@@ -5640,77 +5622,19 @@ static void securityOpened() {
     updateDeviceInfoCharacteristic();
 }
 
-// The device's own answers to someone standing at it, on every strip and over whatever is playing
-// (bright enough to see even when turned down): white flashes, onMs each. Blocks, so keep it short.
-static void signalLeds(int times, uint32_t onMs, CRGB color = CRGB(80, 80, 80)) {
-    const uint8_t brightness = ledMgr.getGlobalBrightness();
-    if (brightness < 128) ledMgr.setGlobalBrightness(128);
-    for (int n = 0; n < times * 2; n++) {
-        const bool on = n % 2 == 0;
-        for (size_t s = 0; s < ledMgr.getNumStrips(); s++) {
-            const LedConfig::LedBus* strip = ledMgr.getStrip(s);
-            const int len = strip ? strip->getLength() : 0;
-            for (int i = 0; i < len; i++) ledMgr.setPixelColor(s, i, on ? color : CRGB(CRGB::Black));
-        }
-        // A dithering strip skips a show() while the last frame is still going out.
-        for (int w = 0; w < 50 && !ledMgr.canShow(); w++) delay(1);
-        ledMgr.show();
-        delay(on ? onMs : 150);
-    }
-    if (brightness < 128) ledMgr.setGlobalBrightness(brightness);
-}
-static void signalOverrideOpen(const char* how) {
-    Serial.printf("[Security] override open (%s)\n", how);
-    DiagLog::note("override: %s", how);
-}
-
-// Loop task: the override's gestures and signals, requests, and connections that may do nothing.
+// Loop task: requests, and connections that may do nothing.
 static void processSecurity() {
-    static uint32_t lastBlinkMs = 0;
-    static bool first = true, bootSeenUp = false;
-    if (first) {
-        first = false;
-        if (bootButtonPin() >= 0) pinMode(BOOT_PIN, INPUT_PULLUP);
-        // Counting along: 2 flashes for the second quick power-on, 3 for the third.
-        if (Security::gCycles > 1) signalLeds(Security::gCycles, 150);
-        if (Security::overrideOpen()) signalOverrideOpen("power");
-    }
     Security::tickPowerCycles();
-
-    if (millis() < Security::HOLD_WINDOW_MS || Security::holdPending()) {
-        bool pressed = buttonPin >= 0 && digitalRead(buttonPin) == LOW;
-        if (BOOT_PIN != buttonPin && bootButtonPin() >= 0) {
-            // It was up when the chip started (or this wouldn't be running), so a pin that has
-            // never been up isn't a button.
-            const bool down = digitalRead(BOOT_PIN) == LOW;
-            if (!down) bootSeenUp = true;
-            pressed |= down && bootSeenUp;
-        }
-        const Security::HoldEvent e = Security::tickHold(pressed);
-        if (e == Security::HOLD_READY) signalLeds(3, 150);
-        if (e == Security::HOLD_RELEASED) signalOverrideOpen("button");
-        // Let go too soon for the override: the long press it was, after all.
-        if (e == Security::HOLD_SHORT && buttonLongWaiting) longPressed();
-        if (!Security::holdPending()) buttonLongWaiting = false;
-    }
-    // While it's open: a blink every few seconds, so that it never is without anyone knowing.
-    if (Security::overrideOpen() && !ota_in_progress && millis() - lastBlinkMs > 4000) {
-        lastBlinkMs = millis();
-        signalLeds(1, 80);
-    }
 
     const Security::Outcome out = Security::process(deviceIdHex().c_str());
     if (out != Security::NOTHING) {
         Serial.printf("[Security] request: %s (loop stack never below %u B free)\n",
                       (const char*)Security::gResult, (unsigned)uxTaskGetStackHighWaterMark(nullptr));
         if (out != Security::ANSWERED && out != Security::OPENED) DiagLog::note("security: %u", (unsigned)out);
-        if (out == Security::RESET) {
-            Security::closeOverride();
-            signalLeds(1, 1000, CRGB(0, 80, 0));
-        }
+        if (out == Security::RESET) Security::closeOverride();
         if (out == Security::LEVEL_SET) updateDeviceInfoCharacteristic();
         else if (out != Security::ANSWERED) securityOpened();
-        Endpoints::notify(CHARACTERISTIC_UUID_SECURITY, Security::json(buttonPin, bootButtonPin()));
+        Endpoints::notify(CHARACTERISTIC_UUID_SECURITY, Security::json());
     }
     if (Security::overstayed()) {
         Serial.println("[Security] dropping a connection that didn't prove itself");
@@ -5915,6 +5839,16 @@ static void earlyBatteryCheck() {
     enterBatteryDeepSleep("battery empty at power-on");
 }
 
+// Every LED of every strip in one color, shown.
+static void fillAllStrips(CRGB color) {
+    for (size_t s = 0; s < ledMgr.getNumStrips(); s++) {
+        const LedConfig::LedBus* strip = ledMgr.getStrip(s);
+        const int len = strip ? strip->getLength() : 0;
+        for (int i = 0; i < len; i++) ledMgr.setPixelColor(s, i, color);
+    }
+    ledMgr.show();
+}
+
 void setup() {
     Serial.begin(115200);
     Security::begin(); // counts this power-on, so before anything slow: it may be a very short one
@@ -6107,32 +6041,27 @@ void setup() {
     // don't show as R/G/B in order, the strip's colorOrder config is wrong).
     // The R/G/B flash is toggleable per device (gSettings.rgbTest) — some installs
     // don't want it — but a total absence of strips is still a fatal error.
+    // Switched off and on until the override opened (security.h): 5 white blinks instead, at the
+    // same brightness and as much light as one of the colors (more only where that would round to
+    // nothing). It's the one thing the lights say about it.
     if (ledMgr.getNumStrips() > 0) {
-        if (gSettings.rgbTest) {
+        if (Security::overrideOpen()) {
+            Serial.println("[Security] override open");
+            DiagLog::note("override open");
+            const uint8_t w = constrain(3 * 255 / max<int>(ledMgr.getGlobalBrightness(), 1), 85, 255);
+            for (int n = 0; n < 5; n++) {
+                fillAllStrips(CRGB(w, w, w));
+                delay(200);
+                fillAllStrips(CRGB::Black);
+                delay(200);
+            }
+        } else if (gSettings.rgbTest) {
             const CRGB testColors[3] = { CRGB::Red, CRGB::Green, CRGB::Blue };
             for (int c = 0; c < 3; c++) {
-                // Drive EVERY LED on EVERY strip for this color.
-                for (size_t s = 0; s < ledMgr.getNumStrips(); s++) {
-                    const LedConfig::LedBus* strip = ledMgr.getStrip(s);
-                    if (!strip) continue;
-                    int len = strip->getLength();
-                    for (int i = 0; i < len; i++) {
-                        ledMgr.setPixelColor(s, i, testColors[c]);
-                    }
-                }
-                ledMgr.show();
+                fillAllStrips(testColors[c]);
                 delay(500);
             }
-            // Clear all strips.
-            for (size_t s = 0; s < ledMgr.getNumStrips(); s++) {
-                const LedConfig::LedBus* strip = ledMgr.getStrip(s);
-                if (!strip) continue;
-                int len = strip->getLength();
-                for (int i = 0; i < len; i++) {
-                    ledMgr.setPixelColor(s, i, CRGB::Black);
-                }
-            }
-            ledMgr.show();
+            fillAllStrips(CRGB::Black);
         }
     } else {
         Serial.println("ERROR: Cannot test LED functionality!");

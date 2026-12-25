@@ -39,7 +39,7 @@ function fakeDevice() {
     connectAgain() { d.authed = false; d.renew(); },
     acc: () => (!d.owner || d.authed ? 4 : d.level),
     link: {
-      status: async () => ({ sec: d.owner ? 1 : 0, acc: d.acc(), lvl: d.owner ? d.level : 4, own: d.owner.slice(0, 16), nonce: d.nonce, res: d.res, btn: 42, boot: 0, ovr: d.override }),
+      status: async () => ({ sec: d.owner ? 1 : 0, acc: d.acc(), lvl: d.owner ? d.level : 4, own: d.owner.slice(0, 16), nonce: d.nonce, res: d.res, ovr: d.override }),
       write: async (b: Uint8Array) => {
         d.requests++;
         const [op, arg] = b;
@@ -144,7 +144,6 @@ describe('the owner key', () => {
     b.signIn('u2');
     const refused = await b.unlock(d.link, ID, 'Lamp').catch((e) => e);
     expect(refused).toBeInstanceOf(b.DeviceSecuredError);
-    expect(refused.buttons).toMatchObject({ btn: 42, boot: 0 });
     expect(d.authed).toBe(false);
     b.signIn('u1');
     await b.unlock(d.link, ID, 'Lamp');
@@ -171,7 +170,7 @@ describe('the owner key', () => {
     a.signIn('u1');
     await a.setOthersMay(d.link, ID, 1);
     d.connectAgain();
-    await expect(a.removeOwner(d.link)).rejects.toThrow(/flash three times/);
+    await expect(a.removeOwner(d.link)).rejects.toThrow(/5 white blinks/);
     expect(d.owner).not.toBe('');
     d.override = 600;
     await a.removeOwner(d.link);

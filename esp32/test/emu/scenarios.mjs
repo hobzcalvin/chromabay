@@ -205,8 +205,6 @@ export const scenarios = [
       check(cold.has('LittleFS mounted', 0) && !cold.has('formatting', 0) && !cold.has('No config file found', 0),
         () => `cold boot of the dumped flash reformatted or lost the config:\n${cold.console(0).filter((l) => /LittleFS|ConfigManager/.test(l)).join('\n')}`, cold);
       check(cold.has(/\[PatternState @ boot\] libraryPatterns=1 /, 0), 'cold boot of the dumped flash: the stored pattern is gone', cold);
-      // The first run ended within 10 s of its start, so this is a second quick power-on: two flashes first.
-      check(whiteFlashes(cold, 2.5, 3.3).length === 2, () => `the second quick power-on should flash twice:\n${describeTimeline(timeline(cold, 2.5, 3.3))}`, cold);
       checkRing(cold, ringMean(cold, 3.4, 4.1, 'cold boot'), want, 1.5, 'cold boot of the dumped flash plays the stored pattern', 3.4, 4.1);
     },
   },
@@ -1060,7 +1058,7 @@ export const scenarios = [
       check(s.status(own, 5.0).res === 'badsig' && s.status(own, 5.0).sec === 0 && s.status(own, 5.0).lvl === 4, 'a claim with a bad signature was accepted', own);
       const claimed = s.status(own, 6.4);
       check(claimed.sec === 1 && claimed.acc === 4 && claimed.lvl === 0 && claimed.own === hex(pubOf(OWNER)).slice(0, 16)
-        && claimed.btn === 42 && claimed.boot === 0 && claimed.ovr === 0, () => `after the claim: ${JSON.stringify(claimed)}`, own);
+        && claimed.ovr === 0, () => `after the claim: ${JSON.stringify(claimed)}`, own);
       check(oneRead(own, D, 6.5, 'diagnostics').length > 0 && oneRead(own, C, 6.6, 'comm config').length > 0, 'the owner lost access right after securing', own);
 
       // The emulator's central can't hang up, so the "other" connection comes after a power loss.
@@ -1158,7 +1156,7 @@ export const scenarios = [
 
   {
     name: 'security-override',
-    what: 'the one thing that takes someone at the device: three quick power-ons, or the button or BOOT held for 5 s from power-on, open the override and say so on the LEDs; short, late and stuck presses and slow power cycles don\'t; it changes nothing by itself, removes the owner when asked, once, and runs out',
+    what: 'the one thing that takes someone at the device: the third quick power-on, and any after it, opens the override and starts with 5 white blinks in place of R, G, B, which are all the lights say; a longer one starts the count again; it changes nothing by itself, removes the owner when asked, once, and runs out',
     async run() {
       const s = await sec();
       const { X, I } = s;
@@ -1166,61 +1164,50 @@ export const scenarios = [
       const status = (r, t) => s.status(r, t);
       const boot = (name, from, seconds, script, flashOut) => runEmu({ name, images: s.on(from), ble: true, board: 'atech14', seconds, script, flashOut: flashOut && s.flash(flashOut) });
 
-      // Holding. Each press ends well before the connection that looks at the result.
       const look = (sc, t) => sc.connect(t).mtu(t + 0.05, 517).readLong(t + 0.1, X);
-      const presses = {
-        button:  { sc: new Script().at(0.05, 'gpio 42 0').at(9, 'gpio 42 1'), t: 10, opens: true },  // already down as the power comes on
-        later:   { sc: new Script().at(4, 'gpio 42 0').at(11, 'gpio 42 1'), t: 12, opens: true },
-        boot:    { sc: new Script().at(4, 'gpio 0 0').at(11, 'gpio 0 1'), t: 12, opens: true },
-        short:   { sc: new Script().at(4, 'gpio 42 0').at(7.5, 'gpio 42 1'), t: 9, opens: false },
-        late:    { sc: new Script().at(12, 'gpio 42 0').at(19, 'gpio 42 1'), t: 20, opens: false },
-        stuck:   { sc: new Script().at(0.05, 'gpio 42 0'), t: 12, opens: false },
-        noBoot:  { sc: new Script().at(0.05, 'gpio 0 0').at(9, 'gpio 0 1'), t: 10, opens: false },  // never was up: not a button
+      const story = (r, t0, t1) => describeTimeline(timeline(r, t0, t1));
+      const colors = (r) => timeline(r, 0, 3.2).filter((x) => x.uniform && x.uniform.filter((v) => v > 2).length === 1).length;
+      const fiveBlinks = (r, name) => {
+        const w = whiteBlinks(r, 0, 4);
+        check(w.length === 5 && w.every((f) => f.s > 0.15 && f.s < 0.25) && colors(r) === 0,
+          () => `${name} should start with 5 white blinks and no R, G, B; ${w.length} blinks, ${colors(r)} colors\n${story(r, 0, 4)}`, r);
       };
-      const held = await Promise.all(Object.entries(presses).map(async ([k, p]) =>
-        [k, p, await boot(`security-hold-${k}`, 'ovr', p.t + 0.7, look(p.sc, p.t))]));
-      for (const [k, p, r] of held) {
-        checkHealthy(r);
-        const st = status(r, p.t);
-        check((st.ovr > 590 && st.ovr <= 600) === p.opens && (p.opens || st.ovr === 0), `hold "${k}": override ${st.ovr} s, should ${p.opens ? '' : 'not '}be open`, r);
-        check(st.sec === 1 && st.acc === 0, `hold "${k}" changed more than the override: ${JSON.stringify(st)}`, r);
-        const flashes = whiteFlashes(r, 2.7, k === 'late' ? 19 : p.t - 0.5);
-        const want = { button: 3, later: 3, boot: 3, stuck: 3 }[k] ?? 0; // stuck: told to let go, but nobody does
-        check(flashes.filter((f) => f.s > 0.1).length === want, () => `hold "${k}": ${flashes.length} white flashes, want ${want}\n${describeTimeline(timeline(r, 2.7, p.t))}`, r);
-        check(p.opens ? !r.has('long press') : true, `hold "${k}" also counted as a long press`, r);
-      }
 
-      // Three quick power-ons. A boot that lasts (12 s) starts the count again.
+      // Power-ons: how long each stays on, and whether it opens. One that lasts (12 s) starts the
+      // count again, and those after the third open it too.
       let from = 'ovr';
-      const powers = [[1, 0], [12, 0], [1, 0], [1, 0], [7.2, 1]];
+      const powers = [[1, 0], [12, 0], [1, 0], [3.2, 0], [1, 1], [7.2, 1]];
       for (const [i, [secs, opens]] of powers.entries()) {
-        const sc = new Script();
-        if (opens) look(sc, 5).write(5.2, X, [4, 0]).readLong(6.0, X).readLong(6.1, I).write(6.2, X, [4, 0]).readLong(6.9, X);
+        const sc = new Script(), last = i === powers.length - 1;
+        if (last) look(sc, 5).write(5.2, X, [4, 0]).readLong(6.0, X).readLong(6.1, I).write(6.2, X, [4, 0]).readLong(6.9, X);
         const r = await boot(`security-power-${i}`, from, secs, sc, `power${i}`);
         checkHealthy(r);
-        check(r.has('override open (power)') === !!opens, `power-on ${i + 1} ${opens ? 'did not open' : 'opened'} the override`, r);
-        if (opens) {
-          check(whiteFlashes(r, 2.4, 4.6).filter((f) => f.s > 0.1).length === 3, () => `the third power-on should flash 3 times:\n${describeTimeline(timeline(r, 2.4, 4.6))}`, r);
-          check(status(r, 5.1).sec === 1 && status(r, 5.1).ovr > 590, 'three power-ons removed the owner by themselves, or are not reported', r);
+        if (secs > 3) {
+          check(r.has('[Security] override open') === !!opens, `power-on ${i + 1} ${opens ? 'did not open' : 'opened'} the override`, r);
+          if (opens) fiveBlinks(r, `power-on ${i + 1}`);
+          else check(whiteBlinks(r, 0, 3.2).length === 0 && colors(r) === 3, () => `power-on ${i + 1} should start with R, G, B alone:\n${story(r, 0, 3.2)}`, r);
+        }
+        if (last) {
+          check(whiteBlinks(r, 4, 7.2).length === 0, () => `more white after the 5 blinks:\n${story(r, 4, 7.2)}`, r);
+          check(status(r, 5.1).sec === 1 && status(r, 5.1).ovr > 590, 'the power-ons removed the owner by themselves, or are not reported', r);
           const done = status(r, 6.0);
           check(done.sec === 0 && done.res === 'ok' && done.ovr === 0 && done.acc === 4, () => `after removing the owner: ${JSON.stringify(done)}`, r);
           check(json(r, oneRead(r, I, 6.1, 'info'), 'info').sec === undefined, 'device info still says it has an owner', r);
-          check(timeline(r, 5.2, 6.6).some((x) => x.uniform && isGreen(x.uniform) && x.t1 - x.t0 > 0.8), () => `no long green flash for "done":\n${describeTimeline(timeline(r, 5.2, 6.6))}`, r);
         }
         from = `power${i}`;
       }
-      // The second of a run flashes twice: "keep going".
-      const second = await boot('security-power-second', 'power2', 4.2, new Script());
-      check(whiteFlashes(second, 2.4, 4.2).filter((f) => f.s > 0.1).length === 2, () => `the second quick power-on should flash twice:\n${describeTimeline(timeline(second, 2.4, 4.2))}`, second);
 
-      // Open, it blinks now and then; it closes by itself (its clock is moved on by 10 minutes).
+      // The third itself, left on: it says nothing more, and closes by itself (its clock is moved
+      // on by 10 minutes). Then once more: that boot lasted, so it's an ordinary start.
       const start = symbolAddress(build(S3).elf, '_ZN8Security16gOverrideStartMsE');
-      const out = await boot('security-power-expire', 'power3', 22, look(new Script().connect(4).mtu(4.05, 517).readLong(4.1, X)
-        .at(13.5, `poke ${start.toString(16)} ${((14000 - 600000) >>> 0).toString(16)}`).readLong(15, X).write(15.1, X, [4, 0]).readLong(15.8, X), 16).at(16.5, 'gpio 0 1'));
-      const blinks = whiteFlashes(out, 4.6, 13.4), quiet = whiteFlashes(out, 14.5, 22);
-      check(blinks.length >= 2 && blinks.every((f) => f.s < 0.12), () => `while open it should blink every ~4 s: ${blinks.length} in 9 s\n${describeTimeline(timeline(out, 4.6, 13.4))}`, out);
-      check(status(out, 4.1).ovr > 590 && status(out, 15).ovr === 0 && quiet.length === 0, 'the override did not run out', out);
+      const out = await boot('security-power-expire', 'power3', 17, look(new Script(), 4.2)
+        .at(13.5, `poke ${start.toString(16)} ${((14000 - 600000) >>> 0).toString(16)}`).readLong(15, X).write(15.1, X, [4, 0]).readLong(15.8, X), 'expired');
+      fiveBlinks(out, 'the third power-on');
+      check(whiteBlinks(out, 4, 17).length === 0, () => `more white after the 5 blinks:\n${story(out, 4, 17)}`, out);
+      check(status(out, 4.3).ovr > 590 && status(out, 15).ovr === 0, 'the override did not run out', out);
       check(status(out, 15.8).res === 'closed' && status(out, 15.8).sec === 1, 'the owner was removable after it ran out', out);
+      const again = await boot('security-power-again', 'expired', 3.2, new Script());
+      check(!again.has('[Security] override open') && colors(again) === 3, 'a power-on after a long one opened the override again', again);
     },
   },
 
@@ -1631,19 +1618,6 @@ export const scenarios = [
   },
 
   {
-    name: 'c3-override',
-    what: 'the C3\'s BOOT button (GPIO9) held for 5 s after power-on opens the override',
-    async run() {
-      const X = need(await handles(C3, 'c3'), 'SECURITY').handle;
-      const sc = new Script('c3').at(0.1, 'gpio 9 1').at(4, 'gpio 9 0').at(10, 'gpio 9 1').connect(11).mtu(11.05, 517).readLong(11.1, X);
-      const run = await runEmu({ name: this.name, chip: 'c3', images: build(C3), ble: true, script: sc, seconds: 11.8 });
-      checkHealthy(run);
-      const st = json(run, oneRead(run, X, 11.1, 'security status'), 'security status');
-      check(st.boot === 9 && st.ovr > 590 && run.has('override open (button)'), () => `after holding BOOT: ${JSON.stringify(st)}`, run);
-    },
-  },
-
-  {
     name: 'esp32-boot',
     what: 'classic ESP32 boots through LittleFS, config, LEDs and the renderer to the NimBLE init (esp32sim has no classic BLE controller)',
     async run() {
@@ -1811,12 +1785,11 @@ function sec() {
   })();
 }
 
-/** The device's own white flashes on the ring: [{ t, s: how long }]. */
-function whiteFlashes(run, t0, t1) {
-  return timeline(run, t0, t1, 6).filter((x) => x.uniform && Math.min(...x.uniform) > 20 && Math.max(...x.uniform) - Math.min(...x.uniform) < 12)
+/** The override's white blinks on the ring, at the default brightness (20): [{ t, s: how long }]. */
+function whiteBlinks(run, t0, t1) {
+  return timeline(run, t0, t1, 1).filter((x) => x.uniform && Math.min(...x.uniform) >= 4 && Math.max(...x.uniform) - Math.min(...x.uniform) <= 1)
     .map((x) => ({ t: x.t0, s: x.t1 - x.t0 }));
 }
-function isGreen(c) { const [r, g, b] = onWire(c); return g > 20 && r < 5 && b < 5; }
 
 /** Images of a device that has been switched on twice, briefly: the next power-on opens the override. */
 let twicePowered;

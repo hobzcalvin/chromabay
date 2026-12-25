@@ -9,16 +9,16 @@
 // everything. Each row of the endpoint table says the access it takes (Endpoints::setGate).
 //
 // OVERRIDE. Two things need someone AT the device, whoever is asking: removing an owner without
-// their key, and installing firmware that isn't a signed upgrade. One gesture opens both for 10
-// minutes, or until one is used: switch it on 3 times in a row, or hold the button (or BOOT) for
-// 5 s just after power-on. By itself it changes nothing, so a flickering supply does no harm.
+// their key, and installing firmware that isn't a signed upgrade. Switching the power off and on
+// until it starts with 5 white blinks (the third quick power-on) opens both for 10 minutes, or
+// until an owner is removed. By itself it changes nothing, so a flickering supply does no harm.
 //
 // SECURITY characteristic (feat >= 16):
 //   read   JSON: "sec" has an owner, "acc" what this connection may do (Access), "lvl" what
 //          everyone else may, "own" the owner key's first 8 bytes (hex), "nonce" the challenge
 //          (hex; new after every attempt), "res" how the last attempt went ("" none yet, "ok",
-//          "badsig", "owned", "notauth", "closed", "store", "badreq"), "btn" the button's pin and
-//          "boot" the BOOT button's (-1 none), "ovr" seconds the override stays open (0 closed)
+//          "badsig", "owned", "notauth", "closed", "store", "badreq"), "ovr" seconds the override
+//          stays open (0 closed)
 //   write  [1][level][pub 64][sig 64]  take ownership (only while it has no owner)
 //          [2][0][sig 64]              prove ownership for this connection
 //          [3][0][sig 64]              give it up (only once proved)
@@ -51,9 +51,6 @@ static const uint16_t CONN_WIFI = 0xFFFE; // the Wi-Fi client (a Bluetooth one u
 
 static const uint32_t AUTH_TIMEOUT_MS   = 20000; // an unproved connection may hold the link this long
 static const uint32_t RETRY_DELAY_MS    = 1000;  // after a bad signature
-static const uint32_t HOLD_WINDOW_MS    = 10000; // the hold has to start this soon after power-on
-static const uint32_t HOLD_MS           = 5000;
-static const uint32_t HOLD_MAX_MS       = 60000; // longer is a stuck pin, not a person
 static const uint32_t CYCLE_CLEAR_MS    = 10000; // on for this long = not a quick power-on
 static const uint8_t  CYCLES_TO_OPEN    = 3;
 static const uint32_t OVERRIDE_MS       = 600000;
@@ -77,7 +74,7 @@ inline const char *volatile gResult = "";
 inline uint8_t gReq[2 + KEY_LEN + SIG_LEN];
 inline volatile size_t gReqLen = 0; // > 0: a request is waiting for the loop task
 inline uint32_t gNotBeforeMs = 0;
-inline uint8_t gCycles = 0;         // quick power-ons counted so far, this one included
+inline uint8_t gCycles = 0;         // quick power-ons in a row, this one included
 
 inline bool secured() { return gSecured; }
 /** What one particular connection may do. */
@@ -145,8 +142,9 @@ inline void storeCycles(uint8_t n) {
     if (p.begin(NVS_NS, /*readOnly=*/false)) { p.putUChar("cyc", n); p.end(); }
 }
 
-/** Load the owner and count this power-on (gCycles; the third quick one opens the override). Call
- *  once in setup(), before either transport starts. */
+/** Load the owner and count this power-on: the third quick one opens the override, and so does each
+ *  one after it, for someone who switches on without waiting for the lights. Call once in setup(),
+ *  before either transport starts. */
 inline void begin() {
     renewNonce();
     uint8_t before = 0;
@@ -154,55 +152,22 @@ inline void begin() {
     if (p.begin(NVS_NS, /*readOnly=*/true)) {
         gSecured = p.isKey("owner") && p.getBytes("owner", gOwner, KEY_LEN) == KEY_LEN;
         gLevel = p.getUChar("lvl", NOTHING_MUCH);
-        before = p.getUChar("cyc", 0);
+        before = min(p.getUChar("cyc", 0), CYCLES_TO_OPEN);
         p.end();
     }
     // Only a real power-on counts (the RST button is one too): a crash loop or an update must
     // never open the override.
-    if (esp_reset_reason() != ESP_RST_POWERON) return;
-    gCycles = before + 1;
-    if (gCycles >= CYCLES_TO_OPEN) { storeCycles(0); openOverride(); }
-    else storeCycles(gCycles);
+    if (esp_reset_reason() != ESP_RST_POWERON) { gCycles = before; return; }
+    gCycles = min<uint8_t>(before + 1, CYCLES_TO_OPEN);
+    if (gCycles != before) storeCycles(gCycles);
+    if (gCycles == CYCLES_TO_OPEN) openOverride();
 }
 
 /** Loop task: this boot has lasted, so it isn't one of a run of quick ones. */
 inline void tickPowerCycles() {
     if (!gCycles || millis() < CYCLE_CLEAR_MS) return;
-    if (gCycles < CYCLES_TO_OPEN) storeCycles(0);
+    storeCycles(0);
     gCycles = 0;
-}
-
-enum HoldEvent : uint8_t { HOLD_NONE, HOLD_READY, HOLD_RELEASED, HOLD_SHORT };
-inline uint32_t gHoldStartMs = 0;
-inline bool gHolding = false, gHoldReady = false;
-
-/** True while a press that could open the override is going on (its long press is ours). */
-inline bool holdPending() { return gHolding; }
-
-/** Loop task, with the buttons' state. HOLD_READY once one has been held long enough (tell the
- *  person), HOLD_RELEASED when they let go: only then does the override open, so a pin stuck low
- *  can't open it. HOLD_SHORT: let go too soon. */
-inline HoldEvent tickHold(bool pressed) {
-    static uint32_t lastPressedMs = 0;
-    const uint32_t now = millis();
-    if (pressed) lastPressedMs = now;
-    if (!gHolding) {
-        if (pressed && now < HOLD_WINDOW_MS) { gHolding = true; gHoldReady = false; gHoldStartMs = now; }
-        return HOLD_NONE;
-    }
-    if (pressed) {
-        if (gHoldReady || now - gHoldStartMs < HOLD_MS) return HOLD_NONE;
-        gHoldReady = true;
-        return HOLD_READY;
-    }
-    if (now - lastPressedMs < 50) return HOLD_NONE; // contact bounce
-    gHolding = false;
-    const bool ready = gHoldReady;
-    gHoldReady = false;
-    if (!ready) return HOLD_SHORT;
-    if (lastPressedMs - gHoldStartMs >= HOLD_MAX_MS) return HOLD_NONE;
-    openOverride();
-    return HOLD_RELEASED;
 }
 
 inline String hex(const uint8_t *d, size_t n) {
@@ -213,7 +178,7 @@ inline String hex(const uint8_t *d, size_t n) {
     return s;
 }
 
-inline String json(int buttonPin, int bootPin) {
+inline String json() {
     uint8_t n[NONCE_LEN];
     portENTER_CRITICAL(&gMux);
     memcpy(n, gNonce, sizeof(n));
@@ -221,8 +186,7 @@ inline String json(int buttonPin, int bootPin) {
     // The access is that of the connection asking: there is only ever one (see the gate).
     return String("{\"sec\":") + (gSecured ? "1" : "0") + ",\"acc\":" + String(access())
          + ",\"lvl\":" + String(gSecured ? gLevel : (uint8_t)FULL) + ",\"own\":\"" + (gSecured ? hex(gOwner, 8) : String(""))
-         + "\",\"nonce\":\"" + hex(n, sizeof(n)) + "\",\"res\":\"" + (const char *)gResult + "\",\"btn\":" + String(buttonPin)
-         + ",\"boot\":" + String(bootPin) + ",\"ovr\":" + String((unsigned long)((overrideLeftMs() + 999) / 1000)) + "}";
+         + "\",\"nonce\":\"" + hex(n, sizeof(n)) + "\",\"res\":\"" + (const char *)gResult + "\",\"ovr\":" + String((unsigned long)((overrideLeftMs() + 999) / 1000)) + "}";
 }
 
 /** Stage a SECURITY write. One at a time: a second is dropped until the first is answered. */

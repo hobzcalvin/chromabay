@@ -150,7 +150,7 @@
       <p class="err">
         {#if st.secured}
           {st.error}
-          <button class="link" onclick={() => ownerReset.set({ deviceId: wifiIdFor(d.host), name: d.name, buttons: st.secured?.buttons, connect: () => connectWifi(d.name, d.host) })}>Remove its owner…</button>
+          <button class="link" onclick={() => ownerReset.set({ deviceId: wifiIdFor(d.host), name: d.name, connect: () => connectWifi(d.name, d.host) })}>Remove its owner…</button>
         {:else}
           Couldn’t connect: {st.error}. Is the device on WiFi and on this network?
           {#if usesBrowserPermission} Also check that Local Network Access is allowed in Chrome’s site settings.{/if}

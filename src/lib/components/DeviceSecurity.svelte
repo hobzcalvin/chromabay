@@ -4,7 +4,7 @@
   // first change makes the signed-in account the owner, and a forgotten login locks them out too.
   import { base } from '$app/paths';
   import { readSecurityStatus, setOthersMay, type DeviceInfo } from '$lib/ble';
-  import { ACCESS, ACCESS_LEVELS, SECURITY_FEAT, accessName, accessOf, overrideSteps } from '$lib/deviceAccess';
+  import { ACCESS, ACCESS_LEVELS, SECURITY_FEAT, accessName, accessOf, OVERRIDE_STEPS } from '$lib/deviceAccess';
   import { connectedDevices } from '$lib/stores/deviceStore';
   import { authUser, isConfigured } from '$lib/stores/authStore';
   import Modal from './Modal.svelte';
@@ -12,7 +12,7 @@
   let { deviceId, deviceInfo, onRemoveOwner }: {
     deviceId: string; deviceInfo: DeviceInfo | null;
     /** Someone else's device: open the dialog that removes its owner. */
-    onRemoveOwner?: (buttons?: { btn: number; boot: number }) => void;
+    onRemoveOwner?: () => void;
   } = $props();
 
   // From the store, which is re-read right after a change; the card's own copy isn't.
@@ -23,11 +23,10 @@
   const signedIn = $derived(!!$authUser && !$authUser.is_anonymous);
 
   let others = $state<number | null>(null); // null: not read yet
-  let buttons = $state<{ btn: number; boot: number } | undefined>(undefined);
   $effect(() => {
     if (!supported) return;
     void owned; // again when that changes
-    readSecurityStatus(deviceId).then((s) => { others = s.sec ? s.lvl : ACCESS.everything; buttons = s; }, () => {});
+    readSecurityStatus(deviceId).then((s) => { others = s.sec ? s.lvl : ACCESS.everything; }, () => {});
   });
 
   let open = $state(false);
@@ -61,7 +60,7 @@
     This device belongs to someone else, or to an account you’re not signed in to. You can use it up to
     <strong>{accessName(access)}</strong>{access < ACCESS.settings ? ', so its settings aren’t shown' : ''}.
   </p>
-  <div><button type="button" class="btn" onclick={() => onRemoveOwner?.(buttons)}>Remove its owner…</button></div>
+  <div><button type="button" class="btn" onclick={() => onRemoveOwner?.()}>Remove its owner…</button></div>
 {:else}
   <div class="row">
     <span class="lbl">Others can</span>
@@ -99,7 +98,7 @@
         Your other phones and browsers need an up-to-date app signed in to it.
       </p>
       <p class="warn"><strong>If you lose that login, you lose control of this device</strong> until you remove its owner by hand:</p>
-      <ul>{#each overrideSteps(buttons) as s (s)}<li>{s}</li>{/each}</ul>
+      <p>{OVERRIDE_STEPS}</p>
       <p>Anyone who can reach the device can do that too. Realtime streaming and Play together, if on, stay open to everyone on the same WiFi.</p>
     {/if}
     {#if error}<p class="err" role="alert">{error}</p>{/if}
