@@ -4,6 +4,7 @@
 // the repo's own node_modules.
 //
 //   node esp32/scripts/wifi-device.mjs <host> info               device info
+//   node esp32/scripts/wifi-device.mjs <host> diag               uptime, WiFi signal, recent events
 //   node esp32/scripts/wifi-device.mjs <host> leds               LED strips, with their status
 //   node esp32/scripts/wifi-device.mjs <host> brightness <0-255>  0 = LEDs off
 //   node esp32/scripts/wifi-device.mjs <host> usb-matrix         make a USB matrix its one strip
@@ -14,9 +15,9 @@ import fs from 'node:fs';
 import { encode, decode } from '@msgpack/msgpack';
 
 const [host, cmd, file] = process.argv.slice(2);
-if (!host || !cmd) { console.error('usage: wifi-device.mjs <host> info|leds|brightness|usb-matrix|ota [value|firmware.bin]'); process.exit(2); }
+if (!host || !cmd) { console.error('usage: wifi-device.mjs <host> info|diag|leds|brightness|usb-matrix|ota [value|firmware.bin]'); process.exit(2); }
 // A characteristic's channel is the last byte of its UUID's first group (endpoints.h).
-const CH = { INFO: 0xe7, OTA_CONTROL: 0xe8, OTA_DATA: 0xe9, OTA_STATUS: 0xea, LEDS_GET: 0xed, LEDS_SET: 0xee, BRIGHTNESS: 0xf1 };
+const CH = { INFO: 0xe7, OTA_CONTROL: 0xe8, OTA_DATA: 0xe9, OTA_STATUS: 0xea, LEDS_GET: 0xed, LEDS_SET: 0xee, BRIGHTNESS: 0xf1, DIAG: 0xff };
 const WRITE = 0, READ = 1, VALUE = 2;
 
 const ws = new WebSocket(`ws://${host}:8080`);
@@ -45,6 +46,7 @@ const read = (ch) => new Promise((res, rej) => {
 const text = (b) => new TextDecoder().decode(b);
 
 if (cmd === 'info') console.log(text(await read(CH.INFO)));
+else if (cmd === 'diag') console.log(JSON.parse(text(await read(CH.DIAG))));
 else if (cmd === 'leds') console.log(decode(await read(CH.LEDS_GET)));
 else if (cmd === 'brightness') {
   const v = Number(file);

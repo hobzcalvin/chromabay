@@ -16,6 +16,8 @@
 #define CHROMABAY_WIFI 1
 #endif
 #if CHROMABAY_WIFI
+#include <esp_wifi.h>
+#include <ping/ping_sock.h>
 #include <WiFi.h>       // WiFi transport (alternative to BLE, chosen per comm mode)
 #include <WiFiUdp.h>    // Art-Net / sACN realtime pixel streaming (UDP)
 #include <ESPmDNS.h>    // advertise the endpoint as _chromabay._tcp for app discovery
@@ -926,6 +928,10 @@ static void onDeviceInfoRead(Endpoints::Link& link) {
     link.send(buildDeviceInfoJson());
 }
 
+#if CHROMABAY_WIFI
+static String wifiLinkText(); // WifiLink::linkText()
+#endif
+
 // What the device is doing and has just done, for a problem report (diag_log.h). Read on demand:
 // built here, not kept up to date.
 static void onDiagnosticsRead(Endpoints::Link& link) {
@@ -957,6 +963,9 @@ static void onDiagnosticsRead(Endpoints::Link& link) {
     j += "\"calibrating\":" + String(calibrating ? 1 : 0) + ",";
     j += "\"ota\":" + String(ota_in_progress ? 1 : 0) + ",";
     j += "\"mode\":\"" + String(gWifiMode ? "wifi" : "ble") + "\",";
+#if CHROMABAY_WIFI
+    if (gWifiMode) j += "\"wifi\":\"" + wifiLinkText() + "\",";
+#endif
     // The mic, if one is set up: what it is doing, and whether it is delivering.
     if (AudioInput::g_settings.enabled)
         j += "\"audio\":\"" + String(AudioInput::g_status) + " / blocks " + String((unsigned)AudioInput::g_blocks) + "\",";
@@ -4614,8 +4623,11 @@ namespace WifiLink {
     // Some tiny boards (ESP32-S3 / C3 "super mini") have an antenna that distorts at full power:
     // they hear the router fine, but it can't make out their answer, and the attempt dies in the
     // handshake as if the password were wrong. The same attempt at 8.5 dBm gets through. So a
-    // failed handshake is retried once at low power, which then stays for this boot.
+    // failed handshake is retried once at low power. Low power costs range, though (this board on
+    // the weakest of three access points lost up to a third of its packets, and none at full power), so
+    // it only gets us in: once joined, choosePower() measures both and keeps the better one.
     static bool lowPower = false;
+    static void applyPower() { WiFi.setTxPower(lowPower ? WIFI_POWER_8_5dBm : WIFI_POWER_19_5dBm); }
     static void retryAtLowPower() {
         const uint8_t r = failReason;
         if (lowPower || r == 0 || r == WIFI_REASON_NO_AP_FOUND) return;
@@ -4634,6 +4646,10 @@ namespace WifiLink {
         Serial.printf("[WiFi] connecting to '%s' (in the background) ...\n", gSettings.wifiSsid.c_str());
         WiFi.mode(WIFI_STA);
         WiFi.setSleep(false); // lower latency / fewer stalls for the control link
+        // With several access points on one name (a mesh), join the strongest. The default takes
+        // the first to answer, which can be the farthest. Costs about 2 s: every channel is heard.
+        WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+        WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
         if (lowPower) WiFi.setTxPower(WIFI_POWER_8_5dBm);  // the driver forgets it when it's off
         WiFi.begin(gSettings.wifiSsid.c_str(), gSettings.wifiPass.c_str());
         phaseStartMs = millis();
@@ -4660,7 +4676,108 @@ namespace WifiLink {
         return false;
     }
 
+    // ---- Keeping the link good while serving ---------------------------------------------
+    static uint32_t downSinceMs = 0;      // no link since (0 = up)
+    static uint16_t drops = 0;            // times the link was lost this boot
+    static uint32_t choiceDueMs = 0;      // when choosePower() starts its next round
+    static uint8_t choiceRun = 0;         // pings of this comparison so far, CHOICE_RUNS in all
+    static uint8_t choiceGot[2] = {0, 0}; // answers at full, at low power
+    static esp_ping_handle_t pinger = nullptr;
+    static volatile bool pingDone = false;
+    static const uint8_t CHOICE_RUNS = 6, CHOICE_PINGS = 10;
+    static const uint32_t CHOICE_AGAIN_MS = 10 * 60 * 1000;
+
+    static bool ownAp() { return WiFi.getMode() == WIFI_AP; }
+
+    static void stopPinger() {
+        if (!pinger) return;
+        esp_ping_stop(pinger);
+        esp_ping_delete_session(pinger);
+        pinger = nullptr;
+    }
+    // Only after a join that needed low power: ping the router at both levels, turn about, and
+    // keep the one that gets more answers. A tie goes to full power, for its range. No answers at
+    // all (a router that ignores pings) says nothing, so what got us in stays.
+    static void choosePower() {
+        if (pinger) {
+            if (!pingDone) return;
+            uint32_t got = 0;
+            esp_ping_get_profile(pinger, ESP_PING_PROF_REPLY, &got, sizeof(got));
+            stopPinger();
+            choiceGot[choiceRun % 2 ? 0 : 1] += (uint8_t)got;
+            if (++choiceRun == CHOICE_RUNS) {
+                const uint8_t full = choiceGot[0], low = choiceGot[1];
+                lowPower = low > full || full == 0;
+                applyPower();
+                choiceRun = choiceGot[0] = choiceGot[1] = 0;
+                choiceDueMs = lowPower ? millis() + CHOICE_AGAIN_MS : 0;
+                Serial.printf("[WiFi] router answered %u/%u at full power, %u/%u at low: %s\n", full,
+                              CHOICE_RUNS / 2 * CHOICE_PINGS, low, CHOICE_RUNS / 2 * CHOICE_PINGS, lowPower ? "low" : "full");
+                DiagLog::note("wifi power: %s (full %u, low %u)", lowPower ? "low" : "full", full, low);
+                return;
+            }
+        } else if (!choiceDueMs || (int32_t)(millis() - choiceDueMs) < 0 || ota_in_progress || ota_finalizing) {
+            return;
+        }
+        WiFi.setTxPower(choiceRun % 2 ? WIFI_POWER_19_5dBm : WIFI_POWER_8_5dBm);
+        esp_ping_config_t c = ESP_PING_DEFAULT_CONFIG();
+        c.count = CHOICE_PINGS; c.interval_ms = 50; c.timeout_ms = 300; c.data_size = 1000;
+        c.target_addr = IPADDR4_INIT((uint32_t)WiFi.gatewayIP());
+        esp_ping_callbacks_t cb = {};
+        cb.on_ping_end = [](esp_ping_handle_t, void*) { pingDone = true; };
+        pingDone = false;
+        if (esp_ping_new_session(&c, &cb, &pinger) != ESP_OK || esp_ping_start(pinger) != ESP_OK) {
+            stopPinger();
+            applyPower();
+            choiceRun = choiceGot[0] = choiceGot[1] = 0;
+            choiceDueMs = millis() + CHOICE_AGAIN_MS;
+        }
+    }
+
+    static void watchLink() {
+        if (ownAp()) return;
+        const uint32_t now = millis();
+        if (WiFi.status() == WL_CONNECTED) {
+            if (downSinceMs) {
+                downSinceMs = 0;
+                Serial.printf("[WiFi] back (%d dBm)\n", (int)WiFi.RSSI());
+                DiagLog::note("wifi back %ddBm", (int)WiFi.RSSI());
+                choiceDueMs = lowPower ? now + 10000 : 0;
+            }
+            choosePower();
+            return;
+        }
+        if (!downSinceMs) {
+            downSinceMs = now ? now : 1;
+            drops++;
+            stopPinger();
+            choiceRun = choiceGot[0] = choiceGot[1] = 0;
+            DiagLog::note("wifi lost: %.24s", failText());
+            phaseStartMs = now;
+        }
+        // The WiFi library retries by itself, but gives up after some failures (a "wrong
+        // password", say, that was really a garbled handshake). Start over, at the other power.
+        if (now - phaseStartMs >= JOIN_TIMEOUT_MS) {
+            lowPower = !lowPower;
+            WiFi.disconnect();
+            startJoin();
+            applyPower();
+        }
+    }
+
+    // For the problem report.
+    static String linkText() {
+        if (ownAp()) return "own network";
+        wifi_ap_record_t ap = {};
+        char b[80];
+        if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK) snprintf(b, sizeof(b), "down, %u drops", drops);
+        else snprintf(b, sizeof(b), "%d dBm, ch %u, ap ..%02x%02x, tx %d dBm, %u drops", ap.rssi, ap.primary,
+                      ap.bssid[4], ap.bssid[5], (int)WiFi.getTxPower() / 4, drops);
+        return b;
+    }
+
     static void onJoined() {
+        choiceDueMs = lowPower ? millis() + 10000 : 0;
         Serial.printf("[WiFi] connected: %s (%d dBm)\n", WiFi.localIP().toString().c_str(), (int)WiFi.RSSI());
         // The SSID is broadcast anyway; the password is never logged, here or anywhere.
         SentryReporting::logInfo("wifi: '%s' %ddBm, %ums", gSettings.wifiSsid.c_str(),
@@ -4761,6 +4878,10 @@ namespace WifiLink {
             if (millis() - phaseStartMs >= PROBE_TIMEOUT_MS) stopProbe(failText());
             return 0;
 
+        case Phase::Serving:
+            watchLink();
+            return 0;
+
         default:
             return 0;
         }
@@ -4802,6 +4923,7 @@ namespace WifiLink {
         if (wsReady) parseFrames();
     }
 } // namespace WifiLink
+static String wifiLinkText() { return WifiLink::linkText(); }
 
 // ---- Art-Net / sACN / DDP realtime pixel streaming --------------------------------------
 // Listens for DMX-over-Ethernet (Art-Net, sACN) and DDP, driving pixels directly: it takes

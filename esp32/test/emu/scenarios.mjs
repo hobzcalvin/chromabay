@@ -738,17 +738,17 @@ export const scenarios = [
       sc.write(6.0, need(h, 'COMM_CONFIG').handle, msgpackEncode({ mode: 'wifi', ssid: WIFI_SSID, pass: WIFI_PASS, rtproto: 5, rtto: 2 }));
       const art = Array.from({ length: RING_LEDS }, (_, i) => [20 * i + 10, 250 - 20 * i, (37 * i) & 0xff]);
       const ddp = Array.from({ length: 6 }, (_, i) => [200, 30 * i, 255 - 40 * i]);
-      const T_ART = 11.0, T_DDP = 12.0, DDP_AT = 4;
+      const T_ART = 14.0, T_DDP = 15.0, DDP_AT = 4;
       sc.at(T_ART, `udp 6454 ${artnetDmx(0, art.flat())}`);
       sc.at(T_DDP, `udp 4048 ${ddpPush(DDP_AT * 3, ddp.flat())}`);
       // One frame in two packets, 0.4 s apart: the first without PUSH must wait for the second.
       // The sender set PUSH at T_DDP, so it is in sync mode; the device holds an unfinished
       // frame up to 0.5 s.
-      const T_SPLIT = 12.6, T_PUSH = 13.0;
+      const T_SPLIT = 15.6, T_PUSH = 16.0;
       const splitA = [[255, 0, 0], [255, 0, 0], [255, 0, 0]], splitB = [[0, 0, 255], [0, 0, 255], [0, 0, 255]];
       sc.at(T_SPLIT, `udp 4048 ${ddpPush(0, splitA.flat(), false)}`);
       sc.at(T_PUSH, `udp 4048 ${ddpPush(3 * 3, splitB.flat())}`);
-      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 16.6,
+      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 19.6,
                                  extra: ['--wifi', `ssid=${WIFI_SSID},psk=${WIFI_PASS}`] });
       checkHealthy(run, { expectedResets: 1 });
       for (const l of ['[WiFi] connected: 10.0.2.15', 'Transport: WiFi/TCP', '[RtStream] started proto=5']) {
@@ -855,13 +855,13 @@ export const scenarios = [
       pushPattern(sc, 3.2, h, solid('EmuBudget', 160), false);
       sc.write(3.6, SET, msgpackEncode(cfg)).readLong(4.6, GET);
       sc.write(6.0, need(h, 'COMM_CONFIG').handle, msgpackEncode({ mode: 'wifi', ssid: WIFI_SSID, pass: WIFI_PASS }));
-      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 14,
+      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 17,
                                  extra: ['--wifi', `ssid=${WIFI_SSID},psk=${WIFI_PASS}`] });
       checkHealthy(run, { expectedResets: 1 });
       const got = msgpackDecode(oneRead(run, GET, 4.6, 'LED config'));
       check(got.strips?.[1]?.nfps === 30 && got.strips?.[2]?.nfps === 30, () => `read-back nfps: ${got.strips?.map((x) => x.nfps)}; want 30`, run);
 
-      const T0 = 10, T1 = 14;
+      const T0 = 13, T1 = 17;
       const small = run.udp.filter((u) => u.port === 4048 && u.t >= T0 && u.t < T1);
       const bigPush = run.udp.filter((u) => u.port === 4050 && u.t >= T0 && u.t < T1 && (u.bytes[0] & 0x01));
       const fps = small.length / (T1 - T0);
@@ -889,13 +889,13 @@ export const scenarios = [
         pushPattern(sc, 3.2, h, pattern, false);
         sc.write(3.6, SET, msgpackEncode(cfg)).readLong(4.6, GET);
         sc.write(6.0, need(h, 'COMM_CONFIG').handle, msgpackEncode({ mode: 'wifi', ssid: WIFI_SSID, pass: WIFI_PASS }));
-        const run = await runEmu({ name: `${this.name}-${held ? 'big' : 'fits'}`, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 13,
+        const run = await runEmu({ name: `${this.name}-${held ? 'big' : 'fits'}`, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 16,
                                    extra: ['--wifi', `ssid=${WIFI_SSID},psk=${WIFI_PASS}`] });
         checkHealthy(run, { expectedResets: 1 });
         const nst = msgpackDecode(oneRead(run, GET, 4.6, 'LED config')).strips?.map((x) => x.nst);
         check((nst?.[2] === 'nomem') === held && nst?.[1] !== 'nomem', () => `${label}: strip status ${JSON.stringify(nst)}`, run);
         checkRing(run, ringMean(run, 4.6, 5.4, label), await expectedRing(pattern, 255), 1.5, `${label}: the device's own strip still shows the pattern`, 4.6, 5.4);
-        const sent = (port) => run.udp.filter((u) => u.port === port && u.t >= 10 && u.t < 13).length;
+        const sent = (port) => run.udp.filter((u) => u.port === port && u.t >= 13 && u.t < 16).length;
         check(sent(4048) > 30, `${label}: the matrix got only ${sent(4048)} packets in 3 s`, run);
         check(held ? sent(4051) === 0 : sent(4050) > 30, `${label}: the long strip got ${sent(held ? 4051 : 4050)} packets in 3 s`, run);
       }
@@ -916,15 +916,15 @@ export const scenarios = [
       sc.subscribe(4.0, F.ccc).write(4.1, F.handle, [...Buffer.from('scan')]).read(4.5, F.handle);
       sc.write(6.0, need(h, 'COMM_CONFIG').handle, msgpackEncode({ mode: 'wifi', ssid: WIFI_SSID, pass: WIFI_PASS, rtproto: 0, pt: true, ptgrp: 'Home' }));
       const LEADER = 0xaaaaaaaaaaaan, FOLLOWER = 0x000000000011n;
-      // Phase A, 10-13 s: a preferred leader beacons and streams.
-      for (let t = 10.0; t < 13.0; t += 0.5) sc.at(+t.toFixed(2), `udp 4049 ${groupBeacon({ id: LEADER, term: 5, prefer: true, leading: true, score: 9999, bri: GROUP_BRI, name: 'FakeLeader' })}`);
+      // Phase A, 13-16 s: a preferred leader beacons and streams.
+      for (let t = 13.0; t < 16.0; t += 0.5) sc.at(+t.toFixed(2), `udp 4049 ${groupBeacon({ id: LEADER, term: 5, prefer: true, leading: true, score: 9999, bri: GROUP_BRI, name: 'FakeLeader' })}`);
       const blue = Array.from({ length: RING_LEDS }, () => [0, 0, 255]);
-      for (let t = 11.0; t < 13.0; t += 0.25) sc.at(+t.toFixed(2), `udp 4048 ${ddpPush(0, blue.flat())}`);
-      // Phase B, 18-26 s: a weak peer that isn't leading. The device leads, fetches the peer's
+      for (let t = 14.0; t < 16.0; t += 0.25) sc.at(+t.toFixed(2), `udp 4048 ${ddpPush(0, blue.flat())}`);
+      // Phase B, 21-29 s: a weak peer that isn't leading. The device leads, fetches the peer's
       // layout document from 10.0.2.2:8081 (the emulator's NAT puts the gateway on this host's
       // loopback, where the test serves it), and streams the peer's strip to it.
       const PEER_REV = 7;
-      for (let t = 18.0; t < 26.0; t += 0.5) sc.at(+t.toFixed(2), `udp 4049 ${groupBeacon({ id: FOLLOWER, term: 0, score: 1, rev: PEER_REV, pixels: 20, name: 'FakeFollower' })}`);
+      for (let t = 21.0; t < 29.0; t += 0.5) sc.at(+t.toFixed(2), `udp 4049 ${groupBeacon({ id: FOLLOWER, term: 0, score: 1, rev: PEER_REV, pixels: 20, name: 'FakeFollower' })}`);
       // A 5×4 strip with a custom layout (cells reversed), as a ChromaBay's /layout.mpk has it.
       const peerMap = Buffer.alloc(20 * 2);
       for (let k = 0; k < 20; k++) peerMap.writeInt16LE(19 - k, k * 2);
@@ -939,7 +939,7 @@ export const scenarios = [
       await new Promise((ok, fail) => { server.once('error', fail); server.listen(8081, '127.0.0.1', ok); });
       let run;
       try {
-        run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 26.5,
+        run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 29.5,
                              extra: ['--wifi', `ssid=${WIFI_SSID},psk=${WIFI_PASS}`, '--net', 'nat'] });
       } finally {
         server.close();
@@ -955,9 +955,9 @@ export const scenarios = [
 
       const mine = run.udp.filter((u) => u.port === 4049).map((u) => ({ t: u.t, ...parseBeacon(u.bytes) }));
       check(mine.length > 8, `only ${mine.length} beacons sent`, run);
-      const during = mine.filter((b) => b.t > 11 && b.t < 13);
+      const during = mine.filter((b) => b.t > 14 && b.t < 16);
       check(during.length && during.every((b) => b.leaderId === LEADER && !b.leading), () => `beacons while following: ${JSON.stringify(during, (k, v) => typeof v === 'bigint' ? v.toString(16) : v)}`, run);
-      const leading = mine.filter((b) => b.t > 20 && b.t < 22);
+      const leading = mine.filter((b) => b.t > 23 && b.t < 25);
       check(leading.length && leading.every((b) => b.leading && b.leaderId === b.id && b.term > 5),
         () => `beacons while leading: ${JSON.stringify(leading, (k, v) => typeof v === 'bigint' ? v.toString(16) : v)}`, run);
 
@@ -965,7 +965,7 @@ export const scenarios = [
       check(docRequests.includes('/layout.mpk'), () => `the leader never fetched the peer's layout document (requests: ${JSON.stringify(docRequests)})`, run);
       check(run.has('[Group] leading: 1 runtime strip(s) for 1 follower(s)', 1),
         () => `no runtime strip for the peer\n${run.console(1).filter((l) => l.includes('[Group]')).join('\n')}`, run);
-      const toPeer = run.udp.filter((u) => u.port === 4048 && u.t > 20 && u.t < 26);
+      const toPeer = run.udp.filter((u) => u.port === 4048 && u.t > 23 && u.t < 29);
       check(toPeer.length >= 10, `only ${toPeer.length} DDP packets to the peer while leading`, run);
       const bad = toPeer.find((u) => u.bytes.length !== 10 + 60 || (u.bytes[0] & 0x01) !== 1 || u.bytes.readUInt32BE(4) !== 0 || u.bytes.readUInt16BE(8) !== 60);
       check(!bad, () => `a DDP packet to the peer isn't one PUSHed frame of 20 pixels at offset 0: ${bad.bytes.subarray(0, 16).toString('hex')}`, run);
@@ -975,10 +975,10 @@ export const scenarios = [
 
       // The leader's stream shows at the group brightness; the device's own streaming is off.
       const wire = (c) => onWire(scaledRgb(c, GROUP_BRI));
-      checkRing(run, ringMean(run, 12.2, 12.9, 'leader stream'), blue.map(wire), 1.5, 'the leader\'s DDP frame at the group brightness', 12.2, 12.9);
-      // Leader gone (beacons stop at 13, the stream too): its own pattern again within ~2 s of the stream.
+      checkRing(run, ringMean(run, 15.2, 15.9, 'leader stream'), blue.map(wire), 1.5, 'the leader\'s DDP frame at the group brightness', 15.2, 15.9);
+      // Leader gone (beacons stop at 16, the stream too): its own pattern again within ~2 s of the stream.
       const pattern = await expectedRing(shown, GROUP_BRI);
-      checkRing(run, ringMean(run, 15.6, 16.4, 'after the leader left'), pattern, 1.5, 'its own pattern once the leader\'s stream stops', 15.6, 16.4);
+      checkRing(run, ringMean(run, 18.6, 19.4, 'after the leader left'), pattern, 1.5, 'its own pattern once the leader\'s stream stops', 18.6, 19.4);
     },
   },
 
