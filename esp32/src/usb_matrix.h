@@ -388,7 +388,12 @@ private:
         }
         _probe = (uint32_t)min(dp, 255) << 16 | (uint32_t)min(dm, 255) << 8;
         for (gpio_num_t pin : {GPIO_NUM_19, GPIO_NUM_20}) gpio_set_pull_mode(pin, GPIO_FLOATING);
-        if (steady < 30) USB_SERIAL_JTAG.conf0.usb_pad_enable = 1;
+        if (steady < 30) {
+            // The pull settings above also switched off the port's own D+ pull-up, without which a
+            // computer never notices us.
+            USB_SERIAL_JTAG.conf0.dp_pullup = 1;
+            USB_SERIAL_JTAG.conf0.usb_pad_enable = 1;
+        }
         return steady >= 30;
     }
     // A computer notices a serial port within a second or two.
@@ -410,10 +415,21 @@ private:
 
     void run() {
         // Take the port when the matrix is on it, or when nothing is. Otherwise a computer is.
-        for (int quiet = 30; !(_wanted && quiet >= 30 && (deviceThere() || !computerSoon()));) {
-            if (quiet >= 30) say("computer");
-            quiet = _wanted && computerThere() ? 0 : quiet >= 30 ? 0 : quiet + 1;
+        // A matrix that was slow to start may be playing the computer, so look again a few times
+        // (a real one sees the serial port blink); after that, only once the wires go quiet.
+        uint8_t looks = 0;
+        uint32_t lookedMs = 0;
+        for (int quiet = 30;;) {
+            if (_wanted && quiet >= 30) {
+                if (deviceThere() || !computerSoon()) break;
+                say("computer");
+                lookedMs = millis();
+                quiet = 0;
+            }
             if (!_wanted) delay(100);
+            else if (!computerThere()) quiet++;
+            else quiet = 0;
+            if (looks < 3 && lookedMs && millis() - lookedMs > (15000u << looks)) { looks++; quiet = 30; }
         }
         say("waiting");
         if (!install()) { say("error"); vTaskSuspend(nullptr); }
