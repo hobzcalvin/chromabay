@@ -18,6 +18,7 @@
 #define USB_MATRIX_ENABLED 1
 #include "usb/usb_host.h"
 #include "soc/rtc_cntl_struct.h"
+#include "soc/usb_struct.h"
 #include "soc/usb_serial_jtag_struct.h"
 #include "usb_matrix_protocol.h"
 
@@ -69,6 +70,9 @@ public:
     const char* status() const { return _status; }
     uint32_t frames() const { return _frames; }
     uint32_t refused() const { return _refused; }
+    // The USB port's own register (HPRT), for finding wiring faults: bit 0 something attached,
+    // bit 10 D+ high, bit 11 D- high, bit 12 power on. 0 while it isn't a host.
+    uint32_t port() const { return _client ? USB0.hprt : 0; }
     uint8_t fps() const { return _streaming ? _fps : 0; }
 
 private:
@@ -351,8 +355,17 @@ private:
         }
         say("waiting");
         if (!install()) { say("error"); vTaskSuspend(nullptr); }
+        uint32_t dMinusSince = millis(), bothSince = dMinusSince;
         for (;;) {
             pump(20);
+            // Wiring faults, for hand-made cables. The matrix pulls D+ high and nothing pulls D-:
+            // D- high alone means they're swapped, both high that they touch.
+            const uint32_t lines = port() >> 10 & 3, now = millis();
+            const bool looking = _wanted && !_newAddr && !_addr;
+            if (lines != 2 || !looking) dMinusSince = now;
+            if (lines != 3 || !looking) bothSince = now;
+            if (now - dMinusSince > 1500) say("swapped");
+            else if (now - bothSince > 300) say("shorted");
             if (_newAddr) { _addr = _newAddr; _newAddr = 0; }
             if (!_addr || !_wanted) continue;
             if (!open(_addr)) { _addr = 0; continue; }

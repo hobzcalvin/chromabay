@@ -2140,6 +2140,8 @@ export function usbMatrixNote(status: string | undefined, fps = 0): { text: stri
     case 'connected': return { ok: true, text: fps ? `Matrix connected, ${fps} frames a second.` : 'Matrix connected.' };
     case 'computer': return { ok: false, text: 'The device’s USB port is on a computer. Plug it into the matrix instead, and it switches over by itself.' };
     case 'waiting': return { ok: false, text: 'No matrix on the device’s USB port. Check the cable, and that the matrix has power.' };
+    case 'swapped': return { ok: false, text: 'The D+ and D− wires to the matrix look swapped. Swap them, then restart the device.' };
+    case 'shorted': return { ok: false, text: 'The D+ and D− wires to the matrix are touching each other. Look for a solder bridge, or a power cable that joins them.' };
     case 'other': return { ok: false, text: 'Something is on the device’s USB port, but it isn’t a matrix this can drive.' };
     case 'error': return { ok: false, text: 'The matrix stopped answering. The device keeps trying; if it stays like this, unplug the matrix’s power and plug it back in.' };
     default: return { ok: false, text: 'Starting…' };
