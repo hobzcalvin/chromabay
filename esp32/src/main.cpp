@@ -4581,10 +4581,43 @@ namespace WifiLink {
         }
     }
 
+    // Why the last attempt failed (a wifi_err_reason_t), for the log: "no such network" and
+    // "wrong password" need different fixes. Written from the WiFi event task.
+    static volatile uint8_t failReason = 0;
+    static const char* failText() {
+        return failReason ? WiFi.disconnectReasonName((wifi_err_reason_t)failReason) : "no answer";
+    }
+    static void onDisconnected(WiFiEvent_t, WiFiEventInfo_t info) {
+        const uint8_t r = info.wifi_sta_disconnected.reason;
+        if (r == WIFI_REASON_ASSOC_LEAVE) return;  // our own disconnect()
+        failReason = r;
+        Serial.printf("[WiFi] attempt failed: %s (%u)\n", failText(), r);
+    }
+
+    // Some tiny boards (ESP32-S3 / C3 "super mini") have an antenna that distorts at full power:
+    // they hear the router fine, but it can't make out their answer, and the attempt dies in the
+    // handshake as if the password were wrong. The same attempt at 8.5 dBm gets through. So a
+    // failed handshake is retried once at low power, which then stays for this boot.
+    static bool lowPower = false;
+    static void retryAtLowPower() {
+        const uint8_t r = failReason;
+        if (lowPower || r == 0 || r == WIFI_REASON_NO_AP_FOUND) return;
+        lowPower = true;
+        Serial.println("[WiFi] trying again at low transmit power");
+        WiFi.disconnect();
+        WiFi.setTxPower(WIFI_POWER_8_5dBm);
+        WiFi.begin(gSettings.wifiSsid.c_str(), gSettings.wifiPass.c_str());
+        phaseStartMs = millis();
+    }
+
     static void startJoin() {
+        static bool hooked = false;
+        if (!hooked) { hooked = true; WiFi.onEvent(onDisconnected, ARDUINO_EVENT_WIFI_STA_DISCONNECTED); }
+        failReason = 0;
         Serial.printf("[WiFi] connecting to '%s' (in the background) ...\n", gSettings.wifiSsid.c_str());
         WiFi.mode(WIFI_STA);
         WiFi.setSleep(false); // lower latency / fewer stalls for the control link
+        if (lowPower) WiFi.setTxPower(WIFI_POWER_8_5dBm);  // the driver forgets it when it's off
         WiFi.begin(gSettings.wifiSsid.c_str(), gSettings.wifiPass.c_str());
         phaseStartMs = millis();
     }
@@ -4611,7 +4644,7 @@ namespace WifiLink {
     }
 
     static void onJoined() {
-        Serial.printf("[WiFi] connected: %s\n", WiFi.localIP().toString().c_str());
+        Serial.printf("[WiFi] connected: %s (%d dBm)\n", WiFi.localIP().toString().c_str(), (int)WiFi.RSSI());
         // The SSID is broadcast anyway; the password is never logged, here or anywhere.
         SentryReporting::logInfo("wifi: '%s' %ddBm, %ums", gSettings.wifiSsid.c_str(),
                                  (int)WiFi.RSSI(), (unsigned)(millis() - phaseStartMs));
@@ -4657,18 +4690,19 @@ namespace WifiLink {
                 phase = Phase::Serving;
                 return +1;
             }
-            if (now - phaseStartMs < JOIN_TIMEOUT_MS) return 0;
+            retryAtLowPower();
+            if (millis() - phaseStartMs < JOIN_TIMEOUT_MS) return 0;
             if (gSettings.wifiFallback == DeviceSettings::FB_AP) {
                 Serial.println("[WiFi] STA failed → SoftAP");
-                SentryReporting::logWarn("wifi: '%s' failed (status %d) → SoftAP",
-                                         gSettings.wifiSsid.c_str(), (int)WiFi.status());
+                SentryReporting::logWarn("wifi: '%s' failed (%s) → SoftAP",
+                                         gSettings.wifiSsid.c_str(), failText());
                 WiFi.disconnect(true);
                 if (startAp()) { startServer(); phase = Phase::Serving; return +1; }
                 // Couldn't even start an AP: Bluetooth is the only way left in.
             } else {
                 Serial.println("[WiFi] STA failed → BLE this boot (will keep retrying while idle)");
-                SentryReporting::logWarn("wifi: '%s' failed (status %d) → BLE this boot",
-                                         gSettings.wifiSsid.c_str(), (int)WiFi.status());
+                SentryReporting::logWarn("wifi: '%s' failed (%s) → BLE this boot",
+                                         gSettings.wifiSsid.c_str(), failText());
             }
             WiFi.disconnect(true);
             WiFi.mode(WIFI_OFF);
@@ -4706,7 +4740,8 @@ namespace WifiLink {
                 delay(100);
                 ESP.restart();
             }
-            if (now - phaseStartMs >= PROBE_TIMEOUT_MS) stopProbe("no network");
+            retryAtLowPower();
+            if (millis() - phaseStartMs >= PROBE_TIMEOUT_MS) stopProbe(failText());
             return 0;
 
         default:
