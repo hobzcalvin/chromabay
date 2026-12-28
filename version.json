@@ -1,7 +1,7 @@
 {
-  "version": "1.3.477",
-  "downloadUrl": "https://chromabay.app/live-update-1.3.477.zip",
-  "buildDate": "2026-12-23T00:24:46Z",
-  "commitHash": "fbcf68c1443f5b87b74b2b305da762a7d68b7642",
-  "commitMessage": "WLED import: leave presets behind; the hardware carries over, what the light shows starts fresh"
+  "version": "1.3.478",
+  "downloadUrl": "https://chromabay.app/live-update-1.3.478.zip",
+  "buildDate": "2026-12-28T07:20:03Z",
+  "commitHash": "a818ff6b898b575f3ee4981f067ef5984f0b64be",
+  "commitMessage": "ESP32-S3 boards with 4MB of flash: a build that boots, and flash-dev.sh picks it"
 }
