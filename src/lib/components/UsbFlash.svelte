@@ -3,9 +3,11 @@
   // desktop-Chromium only. Collapsible: stays a one-line row until the user opens it. Reads
   // the SAME firmware everyone gets, from the published manifest (no committed .bin). The
   // manifest lists a build per chip (ESP32 / S3 / C3); esp-web-tools auto-detects the
-  // connected chip and installs the matching one, refusing a mismatch.
+  // connected chip and installs the matching one, refusing a mismatch. $lib/usbFlashSize.ts
+  // makes it tell a 4 MB S3 from a bigger one.
   import { Capacitor } from '@capacitor/core';
   import { firmwareManifestUrl } from '$lib/channel';
+  import { pickBuildByFlashSize } from '$lib/usbFlashSize';
   import FirmwareDownloads from './FirmwareDownloads.svelte';
 
   // Single source of truth: the manifest the firmware CI publishes, pointing at the newest
@@ -26,6 +28,8 @@
 
     phase = 'checking';
     try {
+      const { ESPLoader } = await import('esptool-js');
+      pickBuildByFlashSize(ESPLoader); // before esp-web-tools uses it
       await import('esp-web-tools'); // registers <esp-web-install-button>
       // Confirm the published manifest exists (it appears after the first firmware build
       // that includes the merged image). Same-origin in prod; a dev/CORS failure just
@@ -61,7 +65,7 @@
       {:else if phase === 'ready'}
         <p class="lead">Install ChromaBay on any ESP32, ESP32-S3, or ESP32-C3 — even a blank
           board, or one running WLED (this erases it). The flasher detects your chip
-          automatically and installs the matching build.</p>
+          and its flash size automatically and installs the matching build.</p>
         <esp-web-install-button manifest={MANIFEST_URL}>
           <button slot="activate" class="btn">⚡ Flash ChromaBay over USB</button>
           <span slot="unsupported" class="note">This browser can't flash over USB (needs Web Serial).</span>

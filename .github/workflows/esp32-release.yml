@@ -98,7 +98,8 @@ jobs:
           # published or run by anyone, so there are no crashes to symbolicate; building
           # them here would only add release jobs and Sentry uploads for nothing.
           # esp32dev-small has no Sentry in it: it gets its own build-small job.
-          # esp32-s3-4mb is for flashing a 4MB S3 from this repo; it isn't published yet.
+          # esp32-s3-4mb is for flashing a 4MB S3 from this repo. Its app is esp32-s3's; the
+          # published 4MB S3 image is merged from that build in the publish job.
           skip-environments: esp32-s3-emu,esp32-c3-emu,esp32dev-small,esp32-s3-4mb
 
       - name: Determine firmware version
@@ -254,6 +255,8 @@ jobs:
           BUILD="esp32/.pio/build/${{ matrix.environment }}"
           LEGACY=""
           [[ "${{ matrix.environment }}" == *-nowifi ]] && LEGACY="--legacy-slot 0x150000"
+          # S3 boards with 4MB of flash run the same app from the 4MB table's 0x1C0000 slots.
+          [[ "${{ matrix.environment }}" == esp32-s3 ]] && LEGACY="--legacy-slot 0x1C0000"
           python3 esp32/scripts/check_image_fits.py "$BUILD/firmware.bin" "$BUILD/partitions.bin" $LEGACY
 
       # Everything the publish job needs from this variant. bootloader/partitions/boot_app0
@@ -483,6 +486,16 @@ jobs:
           cp "$BN/firmware.bin" "dist/firmware-$CHIP-nowifi.bin"
           ls -l "dist/chromabay-factory-$CHIP.bin" "dist/firmware-$CHIP.bin" "dist/firmware-$CHIP-nowifi.bin"
         done
+        # The S3 again for boards with 4MB of flash, which boot-loop on the 8MB image. The app
+        # is the same; the bootloader says 4MB (merge_bin writes that) and the partition table
+        # is the 4MB one, which the C3 build has.
+        esptool.py --chip esp32s3 merge_bin \
+          --flash_mode dio --flash_freq 80m --flash_size 4MB \
+          -o dist/chromabay-factory-esp32s3-4mb.bin \
+          0x0     builds/fw-esp32-s3/bootloader.bin \
+          0x8000  builds/fw-esp32-c3/partitions.bin \
+          0xe000  builds/fw-esp32-s3/boot_app0.bin \
+          0x10000 builds/fw-esp32-s3/firmware.bin
         # Classic ESP32 only: the small WiFi build (OTA-only, for 1.5 MB slots).
         ./psa_sign_firmware builds/fw-esp32dev-small/firmware.bin private_key.raw dist/firmware-esp32-small.sig
         cp builds/fw-esp32dev-small/firmware.bin dist/firmware-esp32-small.bin
@@ -500,6 +513,7 @@ jobs:
           dist/firmware-esp32c3.sig
           dist/chromabay-factory-esp32.bin
           dist/chromabay-factory-esp32s3.bin
+          dist/chromabay-factory-esp32s3-4mb.bin
           dist/chromabay-factory-esp32c3.bin
         body: |
           ## 🔵 ESP32 Firmware Release ${{ needs.plan.outputs.version }}
@@ -508,6 +522,7 @@ jobs:
           - **`firmware-<chip>.bin`** - app image (BLE OTA)
           - **`firmware-<chip>.sig`** - ECDSA P-256 signature for secure OTA updates
           - **`chromabay-factory-<chip>.bin`** - full merged image for USB flashing
+            (`esp32s3-4mb` for ESP32-S3 boards with 4 MB of flash)
 
           ### 🔐 Security Features:
           - ✅ Firmware is cryptographically signed with **PSA Crypto ECDSA P-256**
@@ -626,6 +641,12 @@ jobs:
           echo "$UPDATED_REGISTRY" > "$REGISTRY_FILE"
 
           BUILDS_JSON="${BUILDS_JSON}{ \"chipFamily\": \"$FAMILY\", \"parts\": [ { \"path\": \"https://chromabay.app/${PREFIX}firmware/esp32/$VER/$CHIP/chromabay-factory.bin\", \"offset\": 0 } ] },"
+          # A second USB image for 4MB S3 boards. The app's installer asks for this family when
+          # it finds less than 8MB of flash (src/lib/usbFlashSize.ts).
+          if [ -f "dist/chromabay-factory-$CHIP-4mb.bin" ]; then
+            cp "dist/chromabay-factory-$CHIP-4mb.bin" "$DEST/chromabay-factory-4mb.bin"
+            BUILDS_JSON="${BUILDS_JSON}{ \"chipFamily\": \"$FAMILY-4MB\", \"parts\": [ { \"path\": \"https://chromabay.app/${PREFIX}firmware/esp32/$VER/$CHIP/chromabay-factory-4mb.bin\", \"offset\": 0 } ] },"
+          fi
         done
         jq '.' "$REGISTRY_FILE" > "$REGISTRY_FILE.tmp" && mv "$REGISTRY_FILE.tmp" "$REGISTRY_FILE"
         BUILDS_JSON="${BUILDS_JSON%,}"   # strip trailing comma

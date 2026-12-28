@@ -1410,15 +1410,15 @@ export const scenarios = [
       const manifest = await (await fetchOk(url)).json();
       const dir = path.join(OUT_DIR, 'release', manifest.version);
       fs.mkdirSync(dir, { recursive: true });
-      const chips = { 'ESP32': 'esp32', 'ESP32-S3': 's3', 'ESP32-C3': 'c3' };
+      const chips = { 'ESP32': 'esp32', 'ESP32-S3': 's3', 'ESP32-S3-4MB': 's3', 'ESP32-C3': 'c3' };
       const seen = [];
       for (const b of manifest.builds) {
         const chip = chips[b.chipFamily];
         if (!chip) throw new TestFailure(`manifest has a chip family this test does not know: ${b.chipFamily}`);
         const part = b.parts.find((p) => p.offset === 0);
-        const file = path.join(dir, `${chip}-factory.bin`);
+        const file = path.join(dir, `${b.chipFamily}-factory.bin`);
         if (!fs.existsSync(file)) fs.writeFileSync(file, Buffer.from(await (await fetchOk(part.path)).arrayBuffer()));
-        const run = await runEmu({ name: `${this.name}-${chip}`, chip, images: { flashImage: file }, seconds: 4,
+        const run = await runEmu({ name: `${this.name}-${b.chipFamily}`, chip, images: { flashImage: file }, seconds: 4,
                                    extra: chip === 'esp32' ? ['--no-reboot'] : [] });
         check(run.has(`ChromaBay ${manifest.version} starting`), `${b.chipFamily} factory image did not print "ChromaBay ${manifest.version} starting"`, run);
         if (chip === 'esp32') checkClassicToBleInit(run, `${manifest.version} factory image`);
@@ -1429,7 +1429,9 @@ export const scenarios = [
         }
         seen.push(b.chipFamily);
       }
-      check(seen.length === 3, `manifest lists ${seen.join(', ')}; expected ESP32, ESP32-S3 and ESP32-C3`);
+      // Releases before the 4MB S3 image list three.
+      const missing = ['ESP32', 'ESP32-S3', 'ESP32-C3'].filter((f) => !seen.includes(f));
+      check(!missing.length, `manifest lists ${seen.join(', ')}; missing ${missing.join(', ')}`);
     },
   },
 

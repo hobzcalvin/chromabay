@@ -16,6 +16,8 @@ export interface ChipVariant {
   examples: string;  // representative boards
   which: string;     // "which one do I need" guidance
   recommended?: boolean;
+  /** Also has a USB image for boards with 4 MB of flash (see $lib/usbFlashSize.ts). */
+  factory4mb?: boolean;
 }
 
 export const CHIP_VARIANTS: ChipVariant[] = [
@@ -31,7 +33,8 @@ export const CHIP_VARIANTS: ChipVariant[] = [
     chip: 'esp32s3',
     family: 'ESP32-S3',
     label: 'ESP32-S3',
-    examples: 'M5 AtomS3 / AtomS3-Lite, Seeed XIAO ESP32-S3, ESP32-S3 devkits',
+    examples: 'M5 AtomS3 / AtomS3-Lite, Seeed XIAO ESP32-S3, ESP32-S3 super-mini, ESP32-S3 devkits',
+    factory4mb: true,
     which: 'Newer dual-core with native USB. Choose this only if the board is explicitly labelled “S3”.',
   },
   {
@@ -49,6 +52,7 @@ export function firmwareUrls(version: string, chip: string, channel = get(firmwa
   const base = `https://chromabay.app${channel ? `/x/${channel}` : ''}/firmware/esp32/${version}/${chip}`;
   return {
     factory: `${base}/chromabay-factory.bin`, // full merged image (USB / esptool)
+    factory4mb: `${base}/chromabay-factory-4mb.bin`, // the same for a 4 MB S3 (factory4mb chips only)
     app: `${base}/firmware.bin`,              // app image (BLE OTA / WLED manual upload)
     sig: `${base}/firmware.sig`,              // ECDSA signature for the app image
   };

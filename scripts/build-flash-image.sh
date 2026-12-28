@@ -19,10 +19,12 @@ mkdir -p "$OUT"
 
 # One row per chip:  pio env | esptool --chip | esp-web-tools chipFamily | bootloader offset | flash size
 # Classic ESP32 keeps its bootloader at 0x1000; ESP32-S3/C3 (and other newer parts) at 0x0.
-# S3 boards here are N8 (8MB) and use the 8MB partition table — the merged image must match.
+# The S3 has two: 8MB and up, and 4MB. An image for more flash than the board has boot-loops;
+# the app's installer picks by flash size (src/lib/usbFlashSize.ts).
 VARIANTS=(
   "esp32dev|esp32|ESP32|0x1000|4MB"
   "esp32-s3|esp32s3|ESP32-S3|0x0|8MB"
+  "esp32-s3-4mb|esp32s3|ESP32-S3-4MB|0x0|4MB"
   "esp32-c3|esp32c3|ESP32-C3|0x0|4MB"
 )
 
@@ -30,7 +32,7 @@ BUILDS_JSON=""
 for row in "${VARIANTS[@]}"; do
   IFS='|' read -r ENV CHIP FAMILY BOOTOFF FLASHSZ <<< "$row"
   B="esp32/.pio/build/$ENV"
-  IMG="chromabay-$CHIP.bin"
+  IMG="chromabay-$(tr A-Z a-z <<< "$FAMILY").bin"
   echo "▶ merging $FAMILY image ($IMG)…"
   # USB flashing a blank board needs bootloader + partition table + boot_app0 + app in one
   # image at offset 0. Merge them from THIS build so the USB flasher and OTA are always the

@@ -7,6 +7,7 @@
   import { onMount } from 'svelte';
   import { firmwareManifestUrl } from '$lib/channel';
   import { CHIP_VARIANTS, firmwareUrls } from '$lib/firmwareVariants';
+  import { S3_4MB_FAMILY } from '$lib/usbFlashSize';
 
   let { kind = 'factory' }: { kind?: 'factory' | 'app' } = $props();
 
@@ -14,6 +15,7 @@
   const MANIFEST_URL = firmwareManifestUrl();
   let phase = $state<'loading' | 'ready' | 'error'>('loading');
   let version = $state<string | null>(null);
+  let has4mb = $state(false); // releases before the 4 MB S3 image don't list it
 
   onMount(async () => {
     try {
@@ -21,6 +23,7 @@
       if (!r.ok) throw new Error(String(r.status));
       const m = await r.json();
       version = m?.version ?? null;
+      has4mb = !!m?.builds?.some((b: { chipFamily?: string }) => b.chipFamily === S3_4MB_FAMILY);
       phase = version ? 'ready' : 'error';
     } catch {
       phase = 'error';
@@ -47,6 +50,11 @@
         </div>
         <p class="fd-which">{v.which}</p>
         <p class="fd-eg">e.g. {v.examples}</p>
+        {#if kind === 'factory' && v.factory4mb && has4mb}
+          <p class="fd-which">Super-mini and other tiny boards often have only 4 MB of flash, and the
+            normal installer won't start on those.
+            <a class="fd-dl" href={urls.factory4mb} download>Download the 4 MB installer .bin</a></p>
+        {/if}
         {#if kind === 'app'}
           <a class="fd-sig" href={urls.sig} download>signature (.sig)</a>
         {/if}
