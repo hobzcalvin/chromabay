@@ -3,6 +3,7 @@
 #include "led_types.h"
 #include <NeoPixelBusLg.h> // Needs to be in library path
 #include "net_output.h"     // network strips (DDP / Art-Net / sACN over WiFi)
+#include "usb_matrix.h"     // a LED matrix on the S3's USB port
 
 // ESP32 RMT uses 1 channel per strip by default with NeoPixelBusLg
 // For more advanced RMT channel management, refer to NeoPixelBus examples.
@@ -168,6 +169,7 @@ public:
                 break;
             case ITYPE_ESP32_RMT_SM16825_RGBCW: static_cast<Esp32RmtSm16825RgbcwBus*>(busPtr)->Begin(); break;
             case ITYPE_NET_OUTPUT:              static_cast<NetOutputBus*>(busPtr)->Begin(); break;
+            case ITYPE_USB_MATRIX:              static_cast<UsbMatrixBus*>(busPtr)->Begin(); break;
             case ITYPE_NONE:
             default:
                 break;
@@ -194,6 +196,7 @@ public:
             case ITYPE_ESP32_RMT_TM1914_RGB:    static_cast<Esp32RmtTm1914RgbBus*>(busPtr)->Show(consistent); break;
             case ITYPE_ESP32_RMT_SM16825_RGBCW: static_cast<Esp32RmtSm16825RgbcwBus*>(busPtr)->Show(consistent); break;
             case ITYPE_NET_OUTPUT:              static_cast<NetOutputBus*>(busPtr)->Show(consistent); break;
+            case ITYPE_USB_MATRIX:              static_cast<UsbMatrixBus*>(busPtr)->Show(consistent); break;
             case ITYPE_NONE:
             default:
                 break;
@@ -245,6 +248,7 @@ public:
             case ITYPE_ESP32_RMT_TM1914_RGB:    return static_cast<Esp32RmtTm1914RgbBus*>(busPtr)->CanShow();
             case ITYPE_ESP32_RMT_SM16825_RGBCW: return static_cast<Esp32RmtSm16825RgbcwBus*>(busPtr)->CanShow();
             case ITYPE_NET_OUTPUT:              return static_cast<NetOutputBus*>(busPtr)->CanShow();
+            case ITYPE_USB_MATRIX:              return static_cast<UsbMatrixBus*>(busPtr)->CanShow();
             case ITYPE_NONE:
             default:
                 return true;
@@ -272,6 +276,7 @@ public:
             case ITYPE_ESP32_RMT_TM1914_RGB:    static_cast<Esp32RmtTm1914RgbBus*>(busPtr)->SetLuminance(b); break;
             case ITYPE_ESP32_RMT_SM16825_RGBCW: static_cast<Esp32RmtSm16825RgbcwBus*>(busPtr)->SetLuminance(b); break;
             case ITYPE_NET_OUTPUT:              static_cast<NetOutputBus*>(busPtr)->SetLuminance(b); break;
+            case ITYPE_USB_MATRIX:              static_cast<UsbMatrixBus*>(busPtr)->SetLuminance(b); break;
             case ITYPE_NONE:
             default:
                 break;
@@ -365,6 +370,9 @@ public:
             case ITYPE_NET_OUTPUT:
                 static_cast<NetOutputBus*>(busPtr)->SetPixelColor(pix, RgbColor(ordered_r, ordered_g, ordered_b));
                 break;
+            case ITYPE_USB_MATRIX:
+                static_cast<UsbMatrixBus*>(busPtr)->SetPixelColor(pix, RgbColor(ordered_r, ordered_g, ordered_b));
+                break;
             case ITYPE_NONE:
             default:
                 break;
@@ -432,6 +440,7 @@ public:
             }
             case ITYPE_ESP32_RMT_TM1914_RGB:    rawColor = static_cast<Esp32RmtTm1914RgbBus*>(busPtr)->GetPixelColor(pix); break;
             case ITYPE_NET_OUTPUT:              rawColor = RgbwColor(static_cast<NetOutputBus*>(busPtr)->GetPixelColor(pix)); break;
+            case ITYPE_USB_MATRIX:              rawColor = RgbwColor(static_cast<UsbMatrixBus*>(busPtr)->GetPixelColor(pix)); break;
             case ITYPE_ESP32_RMT_SM16825_RGBCW: {
                 Rgbww80Color c80 = static_cast<Esp32RmtSm16825RgbcwBus*>(busPtr)->GetPixelColor(pix); 
                 rawColor = RgbwColor(c80.R >> 8, c80.G >> 8, c80.B >> 8, (((c80.WW) > (c80.CW) ? (c80.WW) : (c80.CW))) >> 8);
@@ -469,6 +478,7 @@ public:
             case ITYPE_ESP32_RMT_TM1914_RGB:    delete static_cast<Esp32RmtTm1914RgbBus*>(busPtr); break;
             case ITYPE_ESP32_RMT_SM16825_RGBCW: delete static_cast<Esp32RmtSm16825RgbcwBus*>(busPtr); break;
             case ITYPE_NET_OUTPUT:              delete static_cast<NetOutputBus*>(busPtr); break;
+            case ITYPE_USB_MATRIX:              delete static_cast<UsbMatrixBus*>(busPtr); break;
             case ITYPE_NONE:
             default:
                 break;
@@ -495,6 +505,7 @@ public:
             case ITYPE_ESP32_RMT_TM1914_RGB:    return static_cast<Esp32RmtTm1914RgbBus*>(busPtr)->PixelsSize();
             case ITYPE_ESP32_RMT_SM16825_RGBCW: return static_cast<Esp32RmtSm16825RgbcwBus*>(busPtr)->PixelsSize();
             case ITYPE_NET_OUTPUT:              return static_cast<NetOutputBus*>(busPtr)->PixelsSize();
+            case ITYPE_USB_MATRIX:              return static_cast<UsbMatrixBus*>(busPtr)->PixelsSize();
             case ITYPE_NONE:
             default:
                 return 0;

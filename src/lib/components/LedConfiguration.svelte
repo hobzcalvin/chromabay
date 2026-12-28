@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { LedConfiguration, LedStripConfig } from '$lib/ble';
-  import { LedChipsets, ColorOrders, isFourWireChipset, isSingleCoreChip, uploadStripLayout, getStripLayout, defaultSpiKhz, outputPinProblem, isNetworkChipset, validNetHost, NETWORK_OUTPUT_FEAT, shapeFromTarget, networkSendFps, type TargetShape, type TargetStrip } from '$lib/ble';
+  import { LedChipsets, ColorOrders, isFourWireChipset, isSingleCoreChip, uploadStripLayout, getStripLayout, defaultSpiKhz, outputPinProblem, isNetworkChipset, validNetHost, NETWORK_OUTPUT_FEAT, shapeFromTarget, networkSendFps, type TargetShape, type TargetStrip, isUsbMatrixChipset, makeUsbMatrix, usbMatrixNote, USB_MATRIX_FEAT } from '$lib/ble';
   import { isWifiId } from '$lib/transport';
   import NetworkStripTarget from './NetworkStripTarget.svelte';
   import { getRotation, getFlipH, getSerpentine, setRotation, setFlipH, setSerpentine } from '$lib/ble';
@@ -175,7 +175,7 @@
   let lastSent = '';
   let applyTimer: ReturnType<typeof setTimeout> | undefined;
   // What the device reports back (the sending status) isn't an edit, so it isn't compared.
-  const REPORTED = new Set(['netStatus', 'netFrames', 'netFps']);
+  const REPORTED = new Set(['netStatus', 'netFrames', 'netFps', 'usbStatus', 'usbFps']);
   const snapshot = (cfg: any) => JSON.stringify(cfg?.strips ?? [], (k, v) => (REPORTED.has(k) ? undefined : v));
 
   function problem(): string | null {
@@ -187,6 +187,7 @@
         if (!validNetHost(strip.host)) return `${n} needs a target: a name like lights.local, or an IP address.`;
         continue;
       }
+      if (isUsbMatrixChipset(strip.chipset)) continue;
       if (!Number.isInteger(strip.pin) || strip.pin < 0 || strip.pin > 48) return `${n} needs a data pin (0–48).`;
       const dp = outputPinProblem(chip, strip.pin);
       if (dp) return `${n}: GPIO ${strip.pin} ${dp}.`;
@@ -259,6 +260,13 @@
   // size: every device lays its strips out in the same coordinate space, so a target the same
   // size as a strip here shows the same picture.
   const canNetwork = $derived((settings.deviceInfo?.feat ?? 0) >= NETWORK_OUTPUT_FEAT);
+  // One USB port, so one matrix.
+  const canUsbMatrix = $derived((settings.deviceInfo?.feat ?? 0) >= USB_MATRIX_FEAT && settings.deviceInfo?.chip === 'esp32s3');
+  const usbMatrixAt = $derived((settings.ledConfig?.strips ?? []).findIndex((s: LedStripConfig) => isUsbMatrixChipset(s.chipset)));
+  function pickChipset(strip: LedStripConfig, chipset: number) {
+    if (isUsbMatrixChipset(chipset)) makeUsbMatrix(strip);
+    else strip.chipset = chipset;
+  }
   const onWifi = $derived(isWifiId(deviceId) || (settings.deviceInfo?.mode ?? settings.mode_active) === 'wifi');
   // What the networked strips put on the air, at the rate the device will send them (it holds
   // them to a shared budget: networkSendFps). Assumes ~40 fps when within it.
@@ -477,6 +485,7 @@
           {@const pl = parsedLayout(index)}
           {@const mode = modeOf(index, strip)}
           {@const net = isNetworkChipset(strip.chipset)}
+          {@const usb = isUsbMatrixChipset(strip.chipset)}
           <div class="strip-card">
             <div class="strip-header">
               <h6>Strip {index + 1}{net ? ' · Networked' : ''}</h6>
@@ -490,7 +499,8 @@
               <div class="control-row">
                 <label class="full">
                   Chipset:
-                  <select id={buildId('chipset', index)} name="chipset" bind:value={strip.chipset}>
+                  <select id={buildId('chipset', index)} name="chipset" value={strip.chipset}
+                    onchange={(e) => pickChipset(strip, parseInt(e.currentTarget.value))}>
                     <option value={LedChipsets.WS2812_RGB}>WS2812 RGB</option>
                     <option value={LedChipsets.SK6812_RGBW}>SK6812 RGBW</option>
                     <option value={LedChipsets.TM1814_RGBW}>TM1814 RGBW</option>
@@ -505,9 +515,17 @@
                     <option value={LedChipsets.SM16825_RGBCW}>SM16825 RGBCW</option>
                     <option value={LedChipsets.APA102_SPI}>APA102 / DotStar (4-wire)</option>
                     <option value={LedChipsets.SK9822_SPI}>SK9822 (4-wire)</option>
+                    {#if usb || (canUsbMatrix && usbMatrixAt < 0)}
+                      <option value={LedChipsets.USB_MATRIX}>LOY SPACE 32×32 matrix (USB)</option>
+                    {/if}
                   </select>
                 </label>
               </div>
+              {#if usb}
+                {@const note = usbMatrixNote(strip.usbStatus, strip.usbFps)}
+                <p class={note.ok ? 'layout-hint' : 'chipset-warn'}>{note.text}</p>
+                <p class="layout-hint">The matrix uses the device's USB port, so firmware updates go over WiFi or Bluetooth.</p>
+              {/if}
               {#if isSingleCoreChip(settings.deviceInfo?.chip) && !isFourWireChipset(strip.chipset)}
                 <p class="chipset-warn">
                   ⚠ This device is single-core, so Bluetooth can interrupt the LED signal and make
@@ -515,6 +533,7 @@
                   chipset (<strong>APA102</strong> / <strong>SK9822</strong>) wired with clock + data.
                 </p>
               {/if}
+              {#if !usb}
               <div class="control-row">
                 <label>
                   Color Order:
@@ -532,6 +551,7 @@
                   <input id={buildId('pin', index)} name="pin" type="number" min="0" max="48" bind:value={strip.pin} />
                 </label>
               </div>
+              {/if}
               {#if isFourWireChipset(strip.chipset)}
                 <!-- 4-wire strips: the clock pin and its speed, side by side like color order + pin. -->
                 <div class="control-row">
@@ -555,6 +575,7 @@
                 {/if}
               {/if}
               {/if}
+              {#if !usb}
               <div class="shape-choice" role="radiogroup" aria-label="Strip shape">
                 {#each (layoutSupported ? ['strip', 'matrix', 'custom'] : ['strip', 'matrix']) as m}
                   <button type="button" role="radio" aria-checked={mode === m} class:selected={mode === m}
@@ -563,12 +584,15 @@
                   </button>
                 {/each}
               </div>
+              {/if}
               <div class="control-row">
+                {#if !usb}
                 <label>
                   LEDs:
                   <input id={buildId('numleds', index)} name="numleds" type="number" min="1" max="1000"
                     placeholder="count" value={strip.numLeds ?? ''} oninput={(e) => onNumLeds(strip, e.currentTarget.value, mode)} />
                 </label>
+                {/if}
                 {#if mode === 'matrix'}
                   <label>
                     Rotation:
@@ -592,6 +616,7 @@
                 {/if}
               </div>
               {#if mode === 'matrix'}
+              {#if !usb}
               <div class="control-row">
                 <label>
                   Width:
@@ -604,15 +629,18 @@
                     placeholder="auto" value={strip.height ?? ''} oninput={(e) => onHeight(strip, e.currentTarget.value)} />
                 </label>
               </div>
+              {/if}
               <div class="control-row">
                 <label class="checkbox-label">
                   <input id={buildId('flip', index)} name="flip" type="checkbox" checked={getFlipH(strip.orientation)} onchange={(e) => { strip.orientation = setFlipH(strip.orientation, e.currentTarget.checked); }} />
                   Flip Horizontally
                 </label>
+                {#if !usb}
                 <label class="checkbox-label">
                   <input id={buildId('serpentine', index)} name="serpentine" type="checkbox" checked={getSerpentine(strip.orientation)} onchange={(e) => { strip.orientation = setSerpentine(strip.orientation, e.currentTarget.checked); }} />
                   Serpentine Layout
                 </label>
+                {/if}
               </div>
               {/if}
               {#if mode === 'custom'}
@@ -681,11 +709,13 @@
                       </span>
                     </span>
                   </label>
+                  {#if !usb}
                   <label class="checkbox-label">
                     <input id={buildId('dither', index)} name="dither" type="checkbox"
                       checked={strip.dither ?? true} onchange={(e) => { strip.dither = e.currentTarget.checked; }} />
                     Temporal dithering (smoother low brightness; auto-enables only on small/fast strips)
                   </label>
+                  {/if}
                 </div>
               </details>
               {/if}

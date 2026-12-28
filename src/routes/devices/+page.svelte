@@ -37,7 +37,7 @@
     // LED Configuration Imports
     setLedConfiguration,
     getLedConfiguration,
-    isNetworkChipset,
+    isUsbMatrixChipset, isNetworkChipset,
     sendBrightnessToDevice,
     setDeviceName,
     getButtonPin,
@@ -753,14 +753,14 @@
       throw error;
     }
   }
-  // After a save, ask the device how its networked strips are doing (sending, can't find the
+  // After a save, ask the device how its networked strips and USB matrix are doing (sending, can't find the
   // target, no memory for it) and show that; the status read on connect is about the old
   // settings. It takes a moment to look the target up, so ask again while it's resolving.
   const netStatusRun: Record<string, number> = {};
   async function refreshNetStatus(deviceId: string) {
     const run = (netStatusRun[deviceId] = (netStatusRun[deviceId] ?? 0) + 1);
     const settings = getDeviceSettings(deviceId);
-    const networked = () => (settings.ledConfig?.strips ?? []).some((s: any) => isNetworkChipset(s.chipset));
+    const networked = () => (settings.ledConfig?.strips ?? []).some((s: any) => isNetworkChipset(s.chipset) || isUsbMatrixChipset(s.chipset));
     for (let i = 0; i < 6 && networked(); i++) {
       await new Promise((r) => setTimeout(r, 1500));
       if (netStatusRun[deviceId] !== run || !settings.showSettings) return; // a newer save, or closed
@@ -770,8 +770,9 @@
       if (netStatusRun[deviceId] !== run || now.strips.length !== strips.length) return;
       now.strips.forEach((s, k) => {
         strips[k].netStatus = s.netStatus; strips[k].netFrames = s.netFrames; strips[k].netFps = s.netFps;
+        strips[k].usbStatus = s.usbStatus; strips[k].usbFps = s.usbFps;
       });
-      if (!now.strips.some((s) => s.netStatus === 'resolving')) return;
+      if (!now.strips.some((s) => s.netStatus === 'resolving' || s.usbStatus === 'starting' || (s.usbStatus === 'connected' && !s.usbFps))) return;
     }
   }
 

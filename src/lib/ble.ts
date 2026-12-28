@@ -2054,6 +2054,9 @@ export interface LedStripConfig {
   // 'nolink' (no WiFi this boot); and how many frames it has sent. Never sent back.
   netStatus?: string;
   netFrames?: number;
+  // The same for a USB matrix: what is on the USB port, and the frames a second it's getting.
+  usbStatus?: string;
+  usbFps?: number;
   netFps?: number;      // frames a second the device holds networked strips to (0 = every frame)
 }
 
@@ -2108,12 +2111,39 @@ export const LedChipsets = {
   // Network output: no pin, the strip's pixels go over WiFi (led_types.h NET_*).
   NET_DDP: 70,
   NET_ARTNET: 71,
-  NET_SACN: 72
+  NET_SACN: 72,
+  // A LOY SPACE 32x32 LED matrix on the ESP32-S3's USB port (led_types.h USB_MATRIX).
+  USB_MATRIX: 75
 } as const;
 
 /** A strip whose pixels go over the network instead of a data pin. Mirrors led_types.h isNetwork(). */
 export function isNetworkChipset(chipset: number): boolean {
   return chipset === LedChipsets.NET_DDP || chipset === LedChipsets.NET_ARTNET || chipset === LedChipsets.NET_SACN;
+}
+
+/** A 32x32 LED matrix on the ESP32-S3's own USB port: no pins, and its size is fixed. */
+export function isUsbMatrixChipset(chipset: number): boolean {
+  return chipset === LedChipsets.USB_MATRIX;
+}
+
+/** Turn a strip into the USB matrix, whatever it was. */
+export function makeUsbMatrix(strip: LedStripConfig): void {
+  Object.assign(strip, {
+    chipset: LedChipsets.USB_MATRIX, pin: 0, clockPin: 0, numLeds: 1024, width: 32, height: 32,
+    orientation: 0, colorOrder: ColorOrders.RGB, usbStatus: undefined, usbFps: undefined,
+  });
+}
+
+/** What the device's USB matrix status (LED config "ust") means, for the strip's card. */
+export function usbMatrixNote(status: string | undefined, fps = 0): { text: string; ok: boolean } {
+  switch (status) {
+    case 'connected': return { ok: true, text: fps ? `Matrix connected, ${fps} frames a second.` : 'Matrix connected.' };
+    case 'computer': return { ok: false, text: 'The device’s USB port is on a computer. Plug it into the matrix instead, and it switches over by itself.' };
+    case 'waiting': return { ok: false, text: 'No matrix on the device’s USB port. Check the cable, and that the matrix has power.' };
+    case 'other': return { ok: false, text: 'Something is on the device’s USB port, but it isn’t a matrix this can drive.' };
+    case 'error': return { ok: false, text: 'The matrix stopped answering. The device keeps trying; if it stays like this, unplug the matrix’s power and plug it back in.' };
+    default: return { ok: false, text: 'Starting…' };
+  }
 }
 
 /** The network protocols a strip can send, in the order the picker shows them. */
@@ -2266,6 +2296,8 @@ export async function getLedConfiguration(deviceId: string): Promise<LedConfigur
           ...(typeof strip.host === 'string' ? { host: strip.host } : {}),
           ...(typeof strip.port === 'number' ? { netPort: strip.port } : {}),
           ...(typeof strip.noff === 'number' ? { netOffset: strip.noff } : {}),
+          ...(typeof strip.ust === 'string' ? { usbStatus: strip.ust } : {}),
+          ...(typeof strip.ufps === 'number' ? { usbFps: strip.ufps } : {}),
           ...(typeof strip.nst === 'string' ? { netStatus: strip.nst } : {}),
           ...(typeof strip.nfr === 'number' ? { netFrames: strip.nfr } : {}),
           ...(typeof strip.nfps === 'number' ? { netFps: strip.nfps } : {}),
@@ -2297,6 +2329,7 @@ export function encodeLedConfig(config: LedConfiguration): Uint8Array {
       if (!validNetHost(strip.host)) throw new Error(`${which}enter where to send it: a name like lights.local, or an IP address.`);
       return;
     }
+    if (isUsbMatrixChipset(strip.chipset)) return; // no pins
     if (!validPin(strip.pin)) throw new Error(`${which}enter a data pin (a GPIO number from 0 to 48).`);
     if (isFourWireChipset(strip.chipset) && !validPin(strip.clockPin)) {
       throw new Error(`${which}enter a clock pin (a GPIO number from 0 to 48).`);
@@ -2510,6 +2543,9 @@ const WLED_FILE_MORE = 0xfb, WLED_TAKE_WIFI = 0xfc, WLED_PART_SIZE = 8192;
 
 /** Firmware that has network strips, Find and Play together. */
 export const NETWORK_OUTPUT_FEAT = 12;
+
+/** Firmware that can drive a USB matrix (on an ESP32-S3). */
+export const USB_MATRIX_FEAT = 16;
 
 /** Firmware that answers LAYOUT_GET 0xF8 with the layout document, and reports its group. */
 export const LAYOUT_DOC_FEAT = 13;

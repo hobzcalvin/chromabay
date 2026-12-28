@@ -1451,6 +1451,20 @@ export const scenarios = [
   },
 
   {
+    name: 'usb-matrix',
+    what: 'host unit test of the USB matrix encoder (esp32/test/usb_matrix_test.cpp)',
+    async run() {
+      fs.mkdirSync(OUT_DIR, { recursive: true });
+      const exe = path.join(OUT_DIR, 'usb_matrix_test');
+      const cc = spawnSync(process.env.CXX || 'c++', ['-std=c++17', '-O1', '-Wall', path.join(ROOT, 'esp32/test/usb_matrix_test.cpp'), '-o', exe], { encoding: 'utf8' });
+      check(cc.status === 0, `usb_matrix_test.cpp did not compile:\n${cc.stderr}`);
+      const r = spawnSync(exe, { encoding: 'utf8' });
+      fs.writeFileSync(path.join(OUT_DIR, 'usb-matrix.log'), r.stdout + r.stderr);
+      check(r.status === 0, `usb_matrix_test failed:\n${r.stdout.slice(-2000)}`);
+    },
+  },
+
+  {
     name: 'audio',
     what: 'host unit test of the audio analyzer and audio automation (esp32/test/audio_test.cpp)',
     async run() {

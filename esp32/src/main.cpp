@@ -1054,7 +1054,21 @@ uint8_t* serializeLedConfigMpack(size_t* outLen) {
         // white point and dither to defaults whenever any LED setting was saved.
         const bool net = strip.isNetwork();
         const size_t si = stripIdx;
-        mpack_start_map(&writer, net ? 22 : 16);
+        const bool usb = USB_MATRIX_ENABLED && strip.chipset == LedConfig::LedChipset::USB_MATRIX;
+        mpack_start_map(&writer, net ? 22 : usb ? 20 : 16);
+#if USB_MATRIX_ENABLED
+        if (usb) {
+            // Read-only status: "starting", "computer" (one is on the USB port, so it stays a
+            // serial port), "waiting" (nothing plugged in), "connected", "other" (something that
+            // isn't the matrix), "error", "stopped"; pictures sent, a second and in all; packets
+            // the matrix refused.
+            const auto& um = UsbMatrix::Driver::get();
+            mpack_write_cstr(&writer, "ust");  mpack_write_cstr(&writer, um.status());
+            mpack_write_cstr(&writer, "ufps"); mpack_write_u8(&writer, um.fps());
+            mpack_write_cstr(&writer, "ufr");  mpack_write_u32(&writer, um.frames());
+            mpack_write_cstr(&writer, "uerr"); mpack_write_u32(&writer, um.refused());
+        }
+#endif
         if (net) {
             mpack_write_cstr(&writer, LedConfig::ConfigKeys::NET_HOST);   mpack_write_cstr(&writer, strip.host);
             mpack_write_cstr(&writer, LedConfig::ConfigKeys::NET_PORT);   mpack_write_u16(&writer, strip.netPort);
@@ -1931,7 +1945,7 @@ static bool pinUsedByStrip(int pin) {
         const LedConfig::LedBus* b = ledMgr.getStrip(i);
         if (!b) continue;
         const LedConfig::LedStripConfig& c = b->getConfig();
-        if (c.isNetwork()) continue; // no pins
+        if (c.isPinless()) continue;
         if ((int)c.pin == pin) return true;
         if (LedConfig::isFourWire(c.chipset) && (int)c.clockPin == pin) return true;
     }
@@ -3292,7 +3306,7 @@ static void startBlink() {
         if (std::find(blinkPins.begin(), blinkPins.end(), p) == blinkPins.end()) blinkPins.push_back(p);
     };
     for (const auto& s : blinkSaved.strips) {
-        if (s.isNetwork()) continue; // nothing to blink: its pixels go over WiFi
+        if (s.isPinless()) continue; // nothing to blink
         addPin(s.pin);
         if (LedConfig::isFourWire(s.chipset)) addPin(s.clockPin);
     }
@@ -3648,7 +3662,7 @@ static int audioPinConflict(const AudioInput::Settings& a) {
         if (p < 0) continue;
         if (p == buttonPin) return p;
         for (const auto& st : cfg.strips) {
-            if (st.isNetwork()) continue;
+            if (st.isPinless()) continue;
             if (p == (int)st.pin) return p;
             if (LedConfig::isFourWire(st.chipset) && p == (int)st.clockPin) return p;
         }
@@ -5757,6 +5771,9 @@ static void earlyBatteryCheck() {
 }
 
 void setup() {
+#if USB_MATRIX_ENABLED
+    UsbMatrix::serialPortBack();
+#endif
     Serial.begin(115200);
     earlyBatteryCheck();
     delay(1000);

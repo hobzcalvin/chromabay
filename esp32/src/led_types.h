@@ -34,12 +34,19 @@ enum class LedChipset : uint8_t {
     NET_DDP = 70,
     NET_ARTNET = 71,
     NET_SACN = 72,
+
+    // A "LOY SPACE" 32x32 LED matrix on the ESP32-S3's USB port (usb_matrix.h). No pins.
+    USB_MATRIX = 75,
 };
 
 // True for strips that send their pixels over the network instead of driving a pin.
 inline bool isNetwork(LedChipset cs) {
     return cs == LedChipset::NET_DDP || cs == LedChipset::NET_ARTNET || cs == LedChipset::NET_SACN;
 }
+
+// True for outputs that drive no GPIO and whose LEDs this device doesn't power: they take no
+// RMT lane, own no pins, and stay out of the power estimate and its limit.
+inline bool isPinless(LedChipset cs) { return isNetwork(cs) || cs == LedChipset::USB_MATRIX; }
 
 // True for chipsets that need a clock pin in addition to the data pin (4-wire SPI LEDs).
 inline bool isFourWire(LedChipset cs) {
@@ -136,6 +143,8 @@ enum InternalLedType : uint8_t {
 
     // A network strip (NetOutputBus in net_output.h): DDP / Art-Net / sACN over WiFi.
     ITYPE_NET_OUTPUT = 110,
+    // A USB matrix (UsbMatrixBus in usb_matrix.h).
+    ITYPE_USB_MATRIX = 111,
 };
 
 } // namespace LedConfig

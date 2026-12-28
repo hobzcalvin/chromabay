@@ -51,6 +51,7 @@ what happened, including the ring's colors over time for LED checks.
 | `esp32-boot` | Classic ESP32 (`esp32dev`, the release env) boots through LittleFS, config, LEDs and the renderer to `NimBLEDevice::init`, cleanly. See the limits below for what happens next |
 | `release-images` | The factory images listed in the published manifest (`https://chromabay.app/firmware/esp32/chromabay-manifest.json`, i.e. gh-pages) boot to the NimBLE init on S3, C3 and ESP32, and report the manifest's version. No ELF, so no BLE |
 | `lane-repack` | `esp32/test/lane_repack_test.cpp`, the host test of the lane re-packer, compiled with the host C++ compiler and run |
+| `usb-matrix` | `esp32/test/usb_matrix_test.cpp`, the host test of the USB matrix encoder: its packets, drawn by a model of the matrix, must give the frame back |
 
 Every regression was checked against the unfixed code:
 

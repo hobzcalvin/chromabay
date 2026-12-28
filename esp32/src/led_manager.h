@@ -68,6 +68,7 @@ struct LedStripConfig {
     bool netRuntime = false;
 
     bool isNetwork() const { return LedConfig::isNetwork(chipset); }
+    bool isPinless() const { return LedConfig::isPinless(chipset); }
     bool isMatrix() const { return width > 0 && height > 0; }
     uint8_t getRotation() const { return orientation & 0x03; }
     bool getFlipH() const { return (orientation & 0x04) != 0; }
@@ -121,7 +122,15 @@ public:
     LedBus(const LedStripConfig& config) : _config(config), _busPtr(nullptr), _internalType(ITYPE_NONE), _brightness(255) {
         buildLut();
         _internalType = mapChipsetToInternalType(_config.chipset);
-        if (_internalType == ITYPE_NET_OUTPUT) {
+        if (_internalType == ITYPE_USB_MATRIX) {
+            // One fixed panel, wired straight: only rotation and flip are the user's to choose.
+            _config.numLeds = UsbMatrixBus::PIXELS;
+            _config.width = _config.height = 32;
+            _config.orientation &= 0x07;
+            _config.colorOrder = ColorOrderValue::CO_RGB;
+            _config.ditherEnable = false;
+            _busPtr = new (std::nothrow) UsbMatrixBus();
+        } else if (_internalType == ITYPE_NET_OUTPUT) {
             // Receivers expect RGB in RGB order; their own correction applies on their side.
             _config.colorOrder = ColorOrderValue::CO_RGB;
             _config.ditherEnable = false;
@@ -335,6 +344,7 @@ public:
             case ITYPE_ESP32_APA102_BGR:
             case ITYPE_ESP32_SK9822_HD_BITBANG: return "bitbang";
             case ITYPE_NET_OUTPUT: return "net";
+            case ITYPE_USB_MATRIX: return "usb";
             default: return "rmt";
         }
     }
@@ -643,7 +653,7 @@ private:
 
     // Largest N in 1..3 keeping the slowest dither component (rate/2^N) above ~70 Hz.
     uint8_t chooseDitherBits() const {
-        if (!_config.ditherEnable || _internalType == ITYPE_NONE || _internalType == ITYPE_NET_OUTPUT || _config.numLeds == 0) return 0;
+        if (!_config.ditherEnable || _internalType == ITYPE_NONE || _internalType == ITYPE_NET_OUTPUT || _internalType == ITYPE_USB_MATRIX || _config.numLeds == 0) return 0;
         // The dither pipeline carries only 3 (RGB) channels; auto-white sets a 4th. Rather
         // than clobber W, don't dither RGBW strips (they're slower anyway, so headroom is low).
         if (_hasWhite && _config.autoWhiteMode != static_cast<uint8_t>(AutoWhiteMode::Off)) return 0;
@@ -680,6 +690,9 @@ private:
             case LedChipset::NET_DDP:
             case LedChipset::NET_ARTNET:
             case LedChipset::NET_SACN:       return ITYPE_NET_OUTPUT;
+#if USB_MATRIX_ENABLED
+            case LedChipset::USB_MATRIX:     return ITYPE_USB_MATRIX;
+#endif
             case LedChipset::NONE:
             default:                    return ITYPE_NONE;
         }
@@ -701,8 +714,8 @@ public:
         if (config.chipset == LedChipset::NONE || config.numLeds == 0) {
             return false; 
         }
-        if (!config.isNetwork() && config.rmtChannel >= RMT_CHANNEL_MAX) {
-            return false; // network strips use no RMT channel
+        if (!config.isPinless() && config.rmtChannel >= RMT_CHANNEL_MAX) {
+            return false; // pinless strips use no RMT channel
         }
 
         // ESP-IDF toolchain is C++11, so use explicit std::unique_ptr construction
@@ -904,16 +917,16 @@ private:
         }
     }
 
-    // A network strip takes the user's brightness but not the power limiter's cap: the
-    // limiter budgets THIS device's supply, and a network strip's LEDs are powered elsewhere.
+    // A network strip or USB matrix takes the user's brightness but not the power limiter's cap:
+    // the limiter budgets THIS device's supply, and their LEDs are powered elsewhere.
     uint8_t brightnessFor(const LedBus& strip) const {
-        return strip.getConfig().isNetwork() ? _globalBrightness : getOutputBrightness();
+        return strip.getConfig().isPinless() ? _globalBrightness : getOutputBrightness();
     }
 
     // Number of strips that drive pins on this device (network strips don't).
     size_t wiredStripCount() const {
         size_t n = 0;
-        for (const auto& s : _strips) if (s && !s->getConfig().isNetwork()) n++;
+        for (const auto& s : _strips) if (s && !s->getConfig().isPinless()) n++;
         return n;
     }
 };

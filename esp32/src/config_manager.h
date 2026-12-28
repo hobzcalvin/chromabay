@@ -362,7 +362,7 @@ public:
             // needs its own hardware lane, so just assign sequentially. This ignores
             // whatever the app sent (which defaulted every strip to 0 and made them
             // collide). Network strips drive no pin and take no lane.
-            stripConfig.rmtChannel = stripConfig.isNetwork() ? 0 : nextRmt++;
+            stripConfig.rmtChannel = stripConfig.isPinless() ? 0 : nextRmt++;
             Serial.printf("Strip %d:\n", i);
             Serial.printf("  Chipset: %d\n", static_cast<int>(stripConfig.chipset));
             Serial.printf("  Pin: %d\n", stripConfig.pin);
