@@ -4350,6 +4350,23 @@ static void groupTxt() {
 // WebSocket, and iOS's webview does too with no native plugin). Each WS binary message is
 // [u8 channel][payload]; WS gives message boundaries so there's no length prefix. The channel
 // dispatch is identical to the old raw-TCP version.
+// The Arduino core starts the WiFi driver itself, with no way to change the settings, so its call
+// comes through here (link-time --wrap, see platformio.ini). Sending in batches (A-MPDU) is off
+// unless we drive LEDs over the network. With it on, an eero mesh acknowledged our packets but
+// didn't deliver half or more of them to other WiFi devices for several seconds, ending about 12 s
+// after we joined, on 43 of 90 software restarts; with it off, on 0 of 39. Off, we send about half
+// as fast (1.4-2 Mbit/s there): plenty for the app, not for a big network strip. Receiving is
+// unaffected. Read when WiFi starts, so adding a first network strip takes effect at a restart.
+extern "C" esp_err_t __real_esp_wifi_init(const wifi_init_config_t* config);
+extern "C" esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t* config) {
+    wifi_init_config_t c = *config;
+    bool net = false;
+    for (size_t i = 0; i < ledMgr.getNumStrips(); i++) { auto* st = ledMgr.getStrip(i); if (st && st->getConfig().isNetwork()) net = true; }
+    if (!net) c.ampdu_tx_enable = 0;
+    Serial.printf("[WiFi] sending in batches: %s\n", c.ampdu_tx_enable ? "on" : "off");
+    return __real_esp_wifi_init(&c);
+}
+
 namespace WifiLink {
     static WiFiServer server(CHROMABAY_TCP_PORT);
     static WiFiClient client;
