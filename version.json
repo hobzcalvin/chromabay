@@ -1,7 +1,7 @@
 {
-  "version": "1.3.479",
-  "downloadUrl": "https://chromabay.app/live-update-1.3.479.zip",
-  "buildDate": "2026-12-28T07:49:45Z",
-  "commitHash": "b70fbfbe8a360599730e661f9d7e63355c5de5fe",
-  "commitMessage": "USB matrix output on the ESP32-S3: drive a LOY SPACE 32x32 LED matrix from the S3's USB port"
+  "version": "1.3.480",
+  "downloadUrl": "https://chromabay.app/live-update-1.3.480.zip",
+  "buildDate": "2026-12-28T08:00:45Z",
+  "commitHash": "8a2694a9d93bad4724af8e636df20c12e63aace8",
+  "commitMessage": "USB matrix: say when the data wires are swapped or touching"
 }
