@@ -1,7 +1,7 @@
 {
-  "version": "1.3.483",
-  "downloadUrl": "https://chromabay.app/live-update-1.3.483.zip",
-  "buildDate": "2026-12-28T16:29:48Z",
-  "commitHash": "440fdb934f97d44aee238e2617b880baa65043bb",
-  "commitMessage": "WiFi: join the strongest access point, and don't stay at low power"
+  "version": "1.3.484",
+  "downloadUrl": "https://chromabay.app/live-update-1.3.484.zip",
+  "buildDate": "2026-12-28T21:58:25Z",
+  "commitHash": "872aef2d55a02dd7e874a7b2ab70277f498280ad",
+  "commitMessage": "WiFi: don't send in batches, which an eero loses after a restart"
 }
