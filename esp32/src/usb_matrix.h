@@ -6,9 +6,9 @@
 // Show() hands the frame to a task that owns the USB side. If the link is slower than the
 // renderer, frames are skipped, never queued, and rendering never waits for USB.
 //
-// The S3 has one USB port, shared with its serial / flashing port. While a computer is on it, it
-// stays a serial port and the matrix waits; without one, the task takes it over as host, and it
-// stays that way until a restart. (With USB taken, firmware updates go over WiFi or Bluetooth;
+// The S3 has one USB port, shared with its serial / flashing port. At boot the task lets go of the
+// wires and looks for the matrix's D+ pull-up. With the matrix there, or nothing at all, it takes
+// the port over as host until a restart; with a computer there, it stays a serial port and waits. (With USB taken, firmware updates go over WiFi or Bluetooth;
 // holding BOOT through a reset always gets USB flashing back.)
 #include <Arduino.h>
 #include <NeoPixelBus.h>
@@ -71,8 +71,12 @@ public:
     uint32_t frames() const { return _frames; }
     uint32_t refused() const { return _refused; }
     // The USB port's own register (HPRT), for finding wiring faults: bit 0 something attached,
-    // bit 10 D+ high, bit 11 D- high, bit 12 power on. 0 while it isn't a host.
-    uint32_t port() const { return _client ? USB0.hprt : 0; }
+    // bit 10 D+ high, bit 11 D- high, bit 12 power on. While it isn't a host: bit 31; how often
+    // the last look at the bare wires saw D+ (bits 16-23) and D- (8-15) high; and the frames a
+    // computer sent in the last 100 ms (0-7).
+    uint32_t port() const { return _client ? USB0.hprt : 0x80000000u | _probe | _sofs; }
+    // Why it last failed: the step, and what the USB transfers said.
+    const char* why() const { return _why; }
     uint8_t fps() const { return _streaming ? _fps : 0; }
 
 private:
@@ -116,12 +120,22 @@ private:
     bool _lastOk = false;
     uint8_t _misses = 0;
     uint32_t _lost = 0;
+    char _why[96] = "";
+    int _ctlStatus = -1, _inStatus = -1, _outStatus = -1;  // usb_transfer_status_t; -1 none yet
+    uint32_t _heard = 0;                                   // bytes from the matrix
+    volatile uint32_t _sofs = 0, _probe = 0;
     uint8_t _addr = 0;
 
     void say(const char* s) {
         if (_status == s) return;
         _status = s;
         Serial.printf("[USB matrix] %s\n", s);
+    }
+
+    void failed(const char* step, int code) {
+        snprintf(_why, sizeof(_why), "%s %d, ctl %d, in %d, out %d, heard %u, lost %u, refused %u", step, code,
+                 _ctlStatus, _inStatus, _outStatus, (unsigned)_heard, (unsigned)_lost, (unsigned)_refused);
+        Serial.printf("[USB matrix] failed: %s\n", _why);
     }
 
     // ---- USB events ----------------------------------------------------------------------
@@ -138,13 +152,20 @@ private:
     static void onOut(usb_transfer_t* t) {
         Driver* d = static_cast<Driver*>(t->context);
         for (Slot& s : d->_slot) if (s.t == t) s.onWire = false;
+        d->_outStatus = t->status;
         if (t->status != USB_TRANSFER_STATUS_COMPLETED) d->_failed = true;
     }
-    static void onCtl(usb_transfer_t* t) { static_cast<Driver*>(t->context)->_ctlBusy = false; }
+    static void onCtl(usb_transfer_t* t) {
+        Driver* d = static_cast<Driver*>(t->context);
+        d->_ctlBusy = false;
+        d->_ctlStatus = t->status;
+    }
     static void onIn(usb_transfer_t* t) {
         Driver* d = static_cast<Driver*>(t->context);
         d->_inBusy = false;
+        d->_inStatus = t->status;
         if (t->status != USB_TRANSFER_STATUS_COMPLETED) { d->_failed = true; return; }
+        d->_heard += t->actual_num_bytes;
         d->_mem->replies.feed(t->data_buffer, t->actual_num_bytes, [d](uint16_t seq, bool ok) {
             for (Slot& s : d->_slot) {
                 if (!s.waiting || s.seq != seq) continue;
@@ -244,12 +265,15 @@ private:
     }
 
     bool open(uint8_t addr) {
-        if (usb_host_device_open(_client, addr, &_dev) != ESP_OK) { _dev = nullptr; return false; }
+        if (usb_host_device_open(_client, addr, &_dev) != ESP_OK) { _dev = nullptr; failed("open", 0); return false; }
         const usb_device_desc_t* d;
         usb_host_get_device_descriptor(_dev, &d);
         Serial.printf("[USB matrix] device %04x:%04x\n", d->idVendor, d->idProduct);
         const bool ours = d->idVendor == 0xEEEE && d->idProduct == 0x3333;
-        if (!ours || !findEndpoints() || usb_host_interface_claim(_client, _dev, _intf, 0) != ESP_OK) {
+        const bool found = ours && findEndpoints();
+        const esp_err_t claimed = found ? usb_host_interface_claim(_client, _dev, _intf, 0) : ESP_FAIL;
+        if (claimed != ESP_OK) {
+            failed(found ? "claim" : "endpoints", claimed);
             usb_host_device_close(_client, _dev);
             _dev = nullptr;
             say(ours ? "error" : "other");
@@ -293,7 +317,7 @@ private:
     // Draw on the matrix until it's unplugged, fails, or nobody wants it any more.
     void stream() {
         for (int tries = 0; !command(DRAW_MODE_ON, sizeof(DRAW_MODE_ON)); tries++) {
-            if (broken() || tries == 5) { _failed = true; return; }
+            if (broken() || tries == 5) { failed("draw mode", tries); _failed = true; return; }
             delay(200);
         }
         say("connected");
@@ -325,6 +349,7 @@ private:
             if (_seq != before) lastSend = millis();
             else pump(1);
         }
+        if (broken()) failed(_gone ? "unplugged" : "stream", _misses);
         if (!broken()) { command(DRAW_MODE_OFF, sizeof(DRAW_MODE_OFF)); say("stopped"); }
     }
 
@@ -342,16 +367,53 @@ private:
         for (Slot& s : _slot) if (e == ESP_OK) e = usb_host_transfer_alloc(MAX_PACKET + 16, 0, &s.t);
         if (e == ESP_OK) e = usb_host_transfer_alloc(64, 0, &_in);
         if (e == ESP_OK) e = usb_host_transfer_alloc(64, 0, &_ctl);
-        if (e != ESP_OK) Serial.printf("[USB matrix] couldn't start USB host: %s\n", esp_err_to_name(e));
+        if (e != ESP_OK) failed("host", e);
         return e == ESP_OK;
     }
 
+    // Is a USB device on the wires? As a serial port we are a device ourselves, and the matrix,
+    // which can be either side, then plays the computer to us. So let go of the wires, and see
+    // if it pulls D+ up. (A computer pulls both down.)
+    bool deviceThere() {
+        USB_SERIAL_JTAG.conf0.usb_pad_enable = 0;
+        for (gpio_num_t pin : {GPIO_NUM_19, GPIO_NUM_20}) {
+            gpio_set_direction(pin, GPIO_MODE_INPUT);
+            gpio_set_pull_mode(pin, GPIO_PULLDOWN_ONLY);
+        }
+        int steady = 0, dp = 0, dm = 0;
+        for (int i = 0; i < 400 && steady < 30; i++, delay(10)) {
+            const bool p = gpio_get_level(GPIO_NUM_20), m = gpio_get_level(GPIO_NUM_19);
+            dp += p; dm += m;
+            steady = p && !m ? steady + 1 : 0;
+        }
+        _probe = (uint32_t)min(dp, 255) << 16 | (uint32_t)min(dm, 255) << 8;
+        for (gpio_num_t pin : {GPIO_NUM_19, GPIO_NUM_20}) gpio_set_pull_mode(pin, GPIO_FLOATING);
+        if (steady < 30) USB_SERIAL_JTAG.conf0.usb_pad_enable = 1;
+        return steady >= 30;
+    }
+    // A computer notices a serial port within a second or two.
+    bool computerSoon() {
+        for (int i = 0; i < 30; i++) if (computerThere()) return true;
+        return false;
+    }
+
+    // A computer numbers a frame every millisecond, so over 100 ms the count moves by 100.
+    // (Not HWCDC::isPlugged(): with a matrix on the wires, its single stray "start of frame"s
+    // read as a computer, for good.)
+    bool computerThere() {
+        const uint32_t t0 = millis(), f0 = USB_SERIAL_JTAG.fram_num.sof_frame_index;
+        delay(100);
+        const uint32_t moved = (USB_SERIAL_JTAG.fram_num.sof_frame_index - f0) & 0x7FF, ms = millis() - t0;
+        _sofs = min<uint32_t>(moved, 255);
+        return moved + 10 >= ms && moved <= ms + 10;
+    }
+
     void run() {
-        // isPlugged() starts out true and needs a moment without a computer to turn false.
-        for (uint32_t since = millis(); millis() - since < 3000; delay(50)) {
-            if (_wanted && !HWCDC::isPlugged()) continue;
-            since = millis();
-            if (_wanted && since > 5000) say("computer");
+        // Take the port when the matrix is on it, or when nothing is. Otherwise a computer is.
+        for (int quiet = 30; !(_wanted && quiet >= 30 && (deviceThere() || !computerSoon()));) {
+            if (quiet >= 30) say("computer");
+            quiet = _wanted && computerThere() ? 0 : quiet >= 30 ? 0 : quiet + 1;
+            if (!_wanted) delay(100);
         }
         say("waiting");
         if (!install()) { say("error"); vTaskSuspend(nullptr); }

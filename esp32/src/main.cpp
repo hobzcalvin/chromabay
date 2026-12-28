@@ -1055,7 +1055,7 @@ uint8_t* serializeLedConfigMpack(size_t* outLen) {
         const bool net = strip.isNetwork();
         const size_t si = stripIdx;
         const bool usb = USB_MATRIX_ENABLED && strip.chipset == LedConfig::LedChipset::USB_MATRIX;
-        mpack_start_map(&writer, net ? 22 : usb ? 21 : 16);
+        mpack_start_map(&writer, net ? 22 : usb ? 22 : 16);
 #if USB_MATRIX_ENABLED
         if (usb) {
             // Read-only status: "starting", "computer" (one is on the USB port, so it stays a
@@ -1067,6 +1067,7 @@ uint8_t* serializeLedConfigMpack(size_t* outLen) {
             mpack_write_cstr(&writer, "ust");  mpack_write_cstr(&writer, um.status());
             mpack_write_cstr(&writer, "ufps"); mpack_write_u8(&writer, um.fps());
             mpack_write_cstr(&writer, "ufr");  mpack_write_u32(&writer, um.frames());
+            mpack_write_cstr(&writer, "uwhy"); mpack_write_cstr(&writer, um.why());
             mpack_write_cstr(&writer, "uprt"); mpack_write_u32(&writer, um.port());
             mpack_write_cstr(&writer, "uerr"); mpack_write_u32(&writer, um.refused());
         }
