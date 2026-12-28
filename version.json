@@ -1,7 +1,7 @@
 {
-  "version": "1.3.481",
-  "downloadUrl": "https://chromabay.app/live-update-1.3.481.zip",
-  "buildDate": "2026-12-28T08:17:15Z",
-  "commitHash": "527e9063faa8ed957f81d90f64167d6ce3968313",
-  "commitMessage": "USB matrix: find the matrix by its pull-up, and say which step failed"
+  "version": "1.3.482",
+  "downloadUrl": "https://chromabay.app/live-update-1.3.482.zip",
+  "buildDate": "2026-12-28T09:02:39Z",
+  "commitHash": "22d3e21253c806386271ad666358a3972726f2f7",
+  "commitMessage": "wifi-device.mjs: set the brightness"
 }
