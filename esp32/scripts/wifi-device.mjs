@@ -5,6 +5,7 @@
 //
 //   node esp32/scripts/wifi-device.mjs <host> info               device info
 //   node esp32/scripts/wifi-device.mjs <host> leds               LED strips, with their status
+//   node esp32/scripts/wifi-device.mjs <host> brightness <0-255>  0 = LEDs off
 //   node esp32/scripts/wifi-device.mjs <host> usb-matrix         make a USB matrix its one strip
 //   node esp32/scripts/wifi-device.mjs <host> ota <firmware.bin> update it (unsigned build)
 //
@@ -13,9 +14,9 @@ import fs from 'node:fs';
 import { encode, decode } from '@msgpack/msgpack';
 
 const [host, cmd, file] = process.argv.slice(2);
-if (!host || !cmd) { console.error('usage: wifi-device.mjs <host> info|leds|usb-matrix|ota [firmware.bin]'); process.exit(2); }
+if (!host || !cmd) { console.error('usage: wifi-device.mjs <host> info|leds|brightness|usb-matrix|ota [value|firmware.bin]'); process.exit(2); }
 // A characteristic's channel is the last byte of its UUID's first group (endpoints.h).
-const CH = { INFO: 0xe7, OTA_CONTROL: 0xe8, OTA_DATA: 0xe9, OTA_STATUS: 0xea, LEDS_GET: 0xed, LEDS_SET: 0xee };
+const CH = { INFO: 0xe7, OTA_CONTROL: 0xe8, OTA_DATA: 0xe9, OTA_STATUS: 0xea, LEDS_GET: 0xed, LEDS_SET: 0xee, BRIGHTNESS: 0xf1 };
 const WRITE = 0, READ = 1, VALUE = 2;
 
 const ws = new WebSocket(`ws://${host}:8080`);
@@ -45,7 +46,13 @@ const text = (b) => new TextDecoder().decode(b);
 
 if (cmd === 'info') console.log(text(await read(CH.INFO)));
 else if (cmd === 'leds') console.log(decode(await read(CH.LEDS_GET)));
-else if (cmd === 'usb-matrix') {
+else if (cmd === 'brightness') {
+  const v = Number(file);
+  if (!Number.isInteger(v) || v < 0 || v > 255 || !file) die('brightness: 0 to 255');
+  send(CH.BRIGHTNESS, WRITE, new Uint8Array([v]));
+  await new Promise((r) => setTimeout(r, 500));
+  console.log('brightness is now', JSON.parse(text(await read(CH.INFO))).bri);
+} else if (cmd === 'usb-matrix') {
   const { gb } = decode(await read(CH.LEDS_GET));
   send(CH.LEDS_SET, WRITE, encode({ gb, strips: [{ cs: 75, pin: 0, clk: 0, num: 1024, co: 0, rmt: 0, w: 32, h: 32, ort: 0, gm: 100, wp: 0xffffff, de: false }] }));
   await new Promise((r) => setTimeout(r, 1500));
