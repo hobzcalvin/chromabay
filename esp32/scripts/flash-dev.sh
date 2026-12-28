@@ -6,6 +6,8 @@
 #
 #   bash esp32/scripts/flash-dev.sh              # auto-detect the one connected board
 #   bash esp32/scripts/flash-dev.sh esp32-c3     # force an env when several are connected
+#
+# An S3 with 4MB of flash gets the esp32-s3-4mb env.
 set -euo pipefail
 cd "$(dirname "$0")/.."   # -> esp32/
 
@@ -19,8 +21,11 @@ PORT=""; ENV=""
 shopt -s nullglob
 for p in /dev/cu.usbmodem* /dev/cu.usbserial* /dev/cu.wchusbserial* /dev/ttyUSB* /dev/ttyACM*; do
   [ -e "$p" ] || continue
-  chip="$("$PIOPY" "$ESPTOOL" --port "$p" --connect-attempts 1 chip_id 2>/dev/null | grep 'Chip is' | grep -oE 'ESP32(-[SC][0-9])?' | head -1 || true)"
+  info="$("$PIOPY" "$ESPTOOL" --port "$p" --connect-attempts 1 flash_id 2>/dev/null || true)"
+  chip="$(grep 'Chip is' <<< "$info" | grep -oE 'ESP32(-[SC][0-9])?' | head -1 || true)"
   env="$(chip_to_env "$chip")"
+  # The normal S3 image is for 8MB boards; on 4MB of flash it only boot-loops.
+  if [ "$env" = esp32-s3 ] && grep -q 'Detected flash size: 4MB' <<< "$info"; then env=esp32-s3-4mb; fi
   [ -z "$env" ] && continue
   echo "  found $chip ($env) on $p"
   if [ -n "$FORCE_ENV" ]; then

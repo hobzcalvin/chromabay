@@ -98,7 +98,8 @@ jobs:
           # published or run by anyone, so there are no crashes to symbolicate; building
           # them here would only add release jobs and Sentry uploads for nothing.
           # esp32dev-small has no Sentry in it: it gets its own build-small job.
-          skip-environments: esp32-s3-emu,esp32-c3-emu,esp32dev-small
+          # esp32-s3-4mb is for flashing a 4MB S3 from this repo; it isn't published yet.
+          skip-environments: esp32-s3-emu,esp32-c3-emu,esp32dev-small,esp32-s3-4mb
 
       - name: Determine firmware version
         id: version
