@@ -557,6 +557,7 @@ jobs:
         prerelease: false
 
     - name: Update firmware registry on GitHub Pages
+      id: pages
       env:
         # '' on main; "x/<channel>/" for an experimental channel.
         PREFIX: ${{ inputs.channel && format('x/{0}/', inputs.channel) || '' }}
@@ -575,6 +576,19 @@ jobs:
         # Clone gh-pages branch to get existing registry
         git clone --depth=1 --branch=gh-pages "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh_pages_temp
 
+        # Runs can finish out of order (one hung for half an hour, then published fwv0.1.209 over
+        # .211). The app offers whatever was published last, so an older build must not be it.
+        # A tag is a deliberate choice of version, and is published whatever is out.
+        VER="${{ needs.plan.outputs.version }}"
+        CURRENT=$(jq -r '.version // empty' "gh_pages_temp/${PREFIX}firmware/esp32/chromabay-manifest.json" 2>/dev/null || true)
+        if [ "$GITHUB_REF_TYPE" != "tag" ] && [ -n "$CURRENT" ] && [ "$CURRENT" != "$VER" ] \
+           && [ "$(printf '%s\n' "$CURRENT" "$VER" | sort -V | tail -1)" = "$CURRENT" ]; then
+          echo "::warning::$CURRENT is already published and newer than $VER, so $VER was not published."
+          echo "superseded=true" >> "$GITHUB_OUTPUT"
+          rm -rf gh_pages_temp
+          exit 0
+        fi
+
         # Create firmware directory structure
         FW_DIR="gh_pages_temp/${PREFIX}firmware/esp32"
         mkdir -p "$FW_DIR"
@@ -585,7 +599,6 @@ jobs:
           echo "[]" > "$REGISTRY_FILE"
         fi
 
-        VER="${{ needs.plan.outputs.version }}"
         # Publish one set of files per chip under <version>/<chip>/, add one registry entry
         # per chip (with a `chip` field so the app picks the matching architecture), and build
         # a single esp-web-tools manifest listing all chip families (the USB flasher
@@ -693,7 +706,7 @@ jobs:
     # every issue in it shows "unknown" for suspect commits — the one thing that turns a
     # crash into "this is the change that caused it". `--auto` uses the repo integration.
     - name: Register the release in Sentry
-      if: env.SENTRY_AUTH_TOKEN != ''
+      if: env.SENTRY_AUTH_TOKEN != '' && steps.pages.outputs.superseded != 'true'
       env:
         SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT_FW || vars.SENTRY_PROJECT }}
