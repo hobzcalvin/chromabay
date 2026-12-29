@@ -55,6 +55,7 @@
 #include "audio_input.h"     // I2S/PDM microphone → Audio::g_features (audio reactivity)
 #include "motion_input.h"    // I2C motion sensor → Motion::g_features (motion reactivity)
 #include "power.h"           // battery monitor + status LED
+#include "buttons.h"         // push buttons: gestures, actions, settings format
 #include "driver/rtc_io.h"   // rtc_gpio_is_valid_gpio (deep-sleep wake on USB power)
 #include "esp_sleep.h"
 
@@ -144,13 +145,16 @@ PatternRendererBase* patternRenderer = nullptr;
 // Device Name Characteristic - read/write the user-facing BLE device name
 #define CHARACTERISTIC_UUID_DEVICE_NAME "a0be83f2-8dc9-47f0-ab40-b19721d20ed1"
 
-// Button Pin Characteristic - read/write the GPIO for the physical control button
-// (decimal string; "-1" = none). First pass: single click steps brightness.
+// Button Pin Characteristic - read/write the first button's GPIO (decimal string; "-1" = none).
+// Only for apps from before several buttons (feat < 17); BUTTONS_CONFIG has the whole setup.
 #define CHARACTERISTIC_UUID_BUTTON_PIN "a0be83f3-8dc9-47f0-ab40-b19721d20ed1"
 
-// Button Event Characteristic - NOTIFY a button gesture the app must act on (the app
-// owns the pattern library). Payload is a short string, e.g. "next" (next pattern).
+// Button Event Characteristic - NOTIFY that a button changed what this device plays, so the
+// app can follow: "next", "prev", "random" or "cycle". (Brightness has its own notify.)
 #define CHARACTERISTIC_UUID_BUTTON_EVENT "a0be83f4-8dc9-47f0-ab40-b19721d20ed1"
+// Buttons (feat >= 17): every button's pin and its three actions, and the double-click speed.
+// Write: the bytes in buttons.h, always the whole setup. Read: JSON, see onButtonsConfigRead.
+#define CHARACTERISTIC_UUID_BUTTONS_CONFIG "a0be83df-8dc9-47f0-ab40-b19721d20ed1"
 
 // Library Command Characteristic - WRITE ops on the on-device pattern set:
 //   [0x00]                = clear the whole library
@@ -315,22 +319,18 @@ static void endBlink();
 static String deviceName;
 static const char* DEVICE_NAME_FILE = "/device_name.txt";
 
-// Button (physical control). First pass: a single, debounced click steps brightness.
-// Polled in loop() (no ISR yet) to stay clear of the BLE host task. -1 = no button.
-static const char* BUTTON_PIN_FILE = "/button_pin.txt";
-static int buttonPin = -1;
-static int buttonLastReading = HIGH;   // INPUT_PULLUP idle = HIGH
-static int buttonStableState = HIGH;
-static uint32_t buttonDebounceAtMs = 0;
-static const uint32_t BUTTON_DEBOUNCE_MS = 30;
-// Click gesture detection: a lone click resolves after the double-click window;
-// a second press within it is a double click.
-static uint8_t buttonClickCount = 0;
-static uint32_t buttonLastPressMs = 0;
-static uint32_t buttonLastReleaseMs = 0;
-static bool buttonLongFired = false;      // this press already counted as a long press
-static const uint32_t BUTTON_DOUBLE_GAP_MS = 300;
-static const uint32_t BUTTON_LONG_PRESS_MS = 800; // held this long: turn cycling on/off
+// Buttons (see buttons.h). Polled in loop() (no ISR) to stay clear of the BLE host task. A fixed
+// array, so a settings read on the BLE task never meets a list being reallocated.
+static const char* BUTTONS_FILE = "/buttons.bin";       // the settings, in the wire format
+static const char* BUTTON_PIN_FILE = "/button_pin.txt"; // the first button's pin; all there was before feat 17
+static Buttons::Config gButtons;
+static Buttons::Gesture gButtonState[Buttons::MAX];
+static bool gButtonActive[Buttons::MAX] = {};           // false: a strip has its pin
+static char gButtonsNote[72] = "";                      // what was wrong with the last write, if anything
+static bool isButtonPin(int pin) {
+    for (size_t i = 0; i < gButtons.count; i++) if (gButtonActive[i] && gButtons.b[i].pin == pin) return true;
+    return false;
+}
 
 // Name / button writes arrive on the BLE host task but touch flash + advertising, so
 // (like patterns/config) they're staged here and applied on the loop task. Doing the
@@ -339,6 +339,10 @@ static volatile bool deviceNamePending = false;
 static String pendingDeviceName;
 static volatile bool buttonPinPending = false;
 static volatile int pendingButtonPin = -1;
+static volatile bool buttonsPending = false;   // a whole setup (BUTTONS_CONFIG), under buttonsMux
+static volatile bool buttonsApplying = false;
+static Buttons::Config pendingButtons;
+static portMUX_TYPE buttonsMux = portMUX_INITIALIZER_UNLOCKED;
 
 // Pattern Storage — every fully-reassembled pattern push, oldest first, on its way from the
 // BLE host task (onWrite) to the Arduino loop task (processReceivedPattern). A queue, not one
@@ -405,7 +409,7 @@ static uint32_t cycleCrossfadeMs = 0;    // 0 = cut between patterns (the behavi
 static bool cyclingActive = false;
 // The cycle runs on real time (cycleNowMs): slot = now / interval, the same on every device that
 // knows the time, whichever phone set it. lastCycleSlot is the slot last applied (-1 = apply on
-// the next tick); cycleSkip is how many patterns this device's button has moved it on (this
+// the next tick); cycleSkip is how many patterns this device's buttons have moved it on (this
 // device only; cleared whenever the app sets the cycle, which lines devices up again).
 static int64_t lastCycleSlot = -1;
 static int32_t cycleSkip = 0;
@@ -1968,7 +1972,7 @@ static bool pinUsedByStrip(int pin) {
 static int resolveRelayPin() {
     int p = gSettings.relayPin;
     if (p == DeviceSettings::RELAY_DEFAULT) p = boardDefaultPinsSafe() ? CHROMABAY_DEFAULT_RELAY_PIN : -1;
-    if (p < 0 || !GPIO_IS_VALID_OUTPUT_GPIO(p) || p == buttonPin || pinUsedByStrip(p)) return -1;
+    if (p < 0 || !GPIO_IS_VALID_OUTPUT_GPIO(p) || isButtonPin(p) || pinUsedByStrip(p)) return -1;
     return p;
 }
 
@@ -2013,12 +2017,14 @@ static bool ledPowerReady() {
     return gRelayPin < 0 || (gRelayOn && millis() - gRelayOnAtMs >= RELAY_SETTLE_MS);
 }
 
-// Call after anything that changes the strips, the button pin or the relay setting.
+// Call after anything that changes the strips, the buttons or the relay setting.
+static void refreshButtonPins();
 static void applyBoardPinDefaults() {
+    refreshButtonPins();
     int relay = resolveRelayPin();
     // GPIO36 = the board's shifter /OE. Claimed first, and HIGH (outputs off) until the relay
     // has settled; with no relay it just goes low.
-    bool oe = boardDefaultPinsSafe() && 36 != buttonPin && 36 != relay && !pinUsedByStrip(36);
+    bool oe = boardDefaultPinsSafe() && !isButtonPin(36) && 36 != relay && !pinUsedByStrip(36);
     if (oe && !gOeManaged) {
         gOeManaged = true;
         gOeLevel = -1;
@@ -2029,7 +2035,7 @@ static void applyBoardPinDefaults() {
     }
     if (relay != gRelayPin) {
         // Hand the old pin back unless a strip or the button has taken it over.
-        if (gRelayPin >= 0 && gRelayPin != buttonPin && !pinUsedByStrip(gRelayPin)) pinMode(gRelayPin, INPUT);
+        if (gRelayPin >= 0 && !isButtonPin(gRelayPin) && !pinUsedByStrip(gRelayPin)) pinMode(gRelayPin, INPUT);
         gRelayPin = relay;
         gRelayLevel = -1;
         gRelayOn = false;
@@ -2038,178 +2044,317 @@ static void applyBoardPinDefaults() {
     updateRelay(true);
 }
 
-// --- Physical button (first pass: single click steps brightness) ---
+// --- Push buttons (buttons.h has the gestures and the settings format) ---
 
 static void saveCycleState(); // with the pattern library, below
+static int libFind(const String& name);
 
-static void configureButtonPin() {
-    if (buttonPin >= 0) {
-        pinMode(buttonPin, INPUT_PULLUP); // button to GND, pressed = LOW
-        buttonLastReading = HIGH;
-        buttonStableState = HIGH;
+static int firstButtonPin() { return gButtons.count ? gButtons.b[0].pin : -1; }
+
+// On modules with octal flash GPIO33-37 are its data lines; reading one as a button stops the board.
+static bool pinIsMemoryBus(int p) {
+#if CONFIG_IDF_TARGET_ESP32S3
+    if (p >= 33 && p <= 37 && !boardDefaultPinsSafe()) return true;
+#endif
+    return AudioInput::isFlashPin(p);
+}
+
+// The USB matrix output has no pins in its settings but drives the S3's USB data pins.
+static bool pinUsedByUsbMatrix(int p) {
+    if (p != 19 && p != 20) return false;
+    for (size_t i = 0; i < ledMgr.getNumStrips(); i++) {
+        const LedConfig::LedBus* b = ledMgr.getStrip(i);
+        if (b && b->getConfig().chipset == LedConfig::LedChipset::USB_MATRIX) return true;
+    }
+    return false;
+}
+
+// Set up the pins of buttons whose GPIO is free, and leave alone those a strip has taken (a
+// strip's data would read as presses). Called whenever the buttons or the strips change.
+static void refreshButtonPins() {
+    for (size_t i = 0; i < gButtons.count; i++) {
+        const int p = gButtons.b[i].pin;
+        const bool ok = !pinUsedByStrip(p) && !pinUsedByUsbMatrix(p);
+        if (ok && !gButtonActive[i]) {
+            pinMode(p, INPUT_PULLUP); // button to GND, pressed = LOW
+            delayMicroseconds(20);    // let the pull-up charge the wire
+            gButtonState[i].reset(digitalRead(p) == HIGH, millis());
+        }
+        gButtonActive[i] = ok;
     }
 }
 
-static void loadButtonPin() {
-    buttonPin = -1;
-    if (!LittleFS.exists(BUTTON_PIN_FILE)) {
-        // Never configured: use the board default (an explicit "-1" in the file still means none).
-        if (CHROMABAY_DEFAULT_BUTTON_PIN >= 0 && !pinUsedByStrip(CHROMABAY_DEFAULT_BUTTON_PIN))
-            buttonPin = CHROMABAY_DEFAULT_BUTTON_PIN;
-    } else {
-        File f = LittleFS.open(BUTTON_PIN_FILE, FILE_READ);
+// Take on a setup, dropping what can't work and saying why in gButtonsNote. Loop task only.
+static void applyButtons(const Buttons::Config& want) {
+    Buttons::Config c;
+    c.gapMs = want.gapMs;
+    gButtonsNote[0] = 0;
+    for (size_t i = 0; i < want.count; i++) {
+        const int p = want.b[i].pin;
+        bool dup = false;
+        for (size_t k = 0; k < c.count; k++) dup = dup || c.b[k].pin == p;
+        const char* why = nullptr;
+        if (p < 0 || !GPIO_IS_VALID_GPIO(p) || pinIsMemoryBus(p)) why = "can't be used for a button";
+        else if (dup) why = "already has a button";
+        else if (pinUsedByStrip(p) || pinUsedByUsbMatrix(p)) why = "is used by the LEDs";
+        else if (AudioInput::usesPin(p)) why = "is used by the microphone";
+        else if (MotionInput::usesPin(p)) why = "is used by the motion sensor";
+        else if (Power::usesPin(p)) why = "is used by the battery or status light";
+        else if (gSettings.relayPin == p) why = "is used by the relay";
+        if (why) {
+            snprintf(gButtonsNote, sizeof(gButtonsNote), "GPIO %d %s", p, why);
+            Serial.printf("Buttons: %s\n", gButtonsNote);
+            continue;
+        }
+        c.b[c.count++] = want.b[i];
+    }
+    // Hand back the pins no longer used, then start the rest afresh.
+    for (size_t i = 0; i < gButtons.count; i++) {
+        if (!gButtonActive[i]) continue;
+        bool kept = false;
+        for (size_t k = 0; k < c.count; k++) kept = kept || c.b[k].pin == gButtons.b[i].pin;
+        if (!kept) pinMode(gButtons.b[i].pin, INPUT);
+    }
+    gButtons = c;
+    for (bool& a : gButtonActive) a = false;
+    refreshButtonPins();
+}
+
+static void logButtons() {
+    for (size_t i = 0; i < gButtons.count; i++) {
+        const Buttons::Button& b = gButtons.b[i];
+        Serial.printf("Button pin: %d (click %u, double %u, long %u)\n", b.pin, b.act[0], b.act[1], b.act[2]);
+    }
+    if (!gButtons.count) Serial.println("Button pin: none");
+}
+
+static void loadButtons() {
+    Buttons::Config c;
+    bool have = false;
+    if (LittleFS.exists(BUTTONS_FILE)) {
+        File f = LittleFS.open(BUTTONS_FILE, FILE_READ);
         if (f) {
-            String s = f.readString();
+            uint8_t d[Buttons::BYTES_MAX + 1];
+            const size_t n = f.read(d, sizeof(d));
             f.close();
-            s.trim();
-            if (s.length() > 0) {
-                int p = s.toInt();
-                if (p >= 0 && GPIO_IS_VALID_GPIO(p)) buttonPin = p;
+            have = Buttons::parse(d, n, c);
+        }
+    }
+    if (!have) {
+        // From before several buttons: one pin, with the actions every button had (the defaults).
+        int p = -1;
+        if (LittleFS.exists(BUTTON_PIN_FILE)) {
+            File f = LittleFS.open(BUTTON_PIN_FILE, FILE_READ);
+            if (f) {
+                String s = f.readString();
+                f.close();
+                s.trim();
+                if (s.length() > 0) p = s.toInt();
             }
+        } else if (!pinUsedByStrip(CHROMABAY_DEFAULT_BUTTON_PIN)) {
+            p = CHROMABAY_DEFAULT_BUTTON_PIN; // never configured (an explicit "-1" in the file means none)
         }
+        if (p >= 0) { c.b[0].pin = (int8_t)p; c.count = 1; }
     }
-    configureButtonPin();
-    Serial.printf("Button pin: %d\n", buttonPin);
+    // Only what could never work is dropped here: at boot nothing else has claimed its pins yet,
+    // and a button whose pin a strip has just stays off (refreshButtonPins).
+    gButtons = Buttons::Config();
+    gButtons.gapMs = c.gapMs;
+    for (size_t i = 0; i < c.count; i++) {
+        const int p = c.b[i].pin;
+        if (p >= 0 && GPIO_IS_VALID_GPIO(p) && !pinIsMemoryBus(p)) gButtons.b[gButtons.count++] = c.b[i];
+    }
+    refreshButtonPins();
+    logButtons();
 }
 
-static void saveButtonPin(int pin) {
-    File f = LittleFS.open(BUTTON_PIN_FILE, FILE_WRITE);
-    if (!f) { Serial.println("Button pin: failed to open for write"); return; }
-    f.print(pin);
+static void saveButtons() {
+    uint8_t d[Buttons::BYTES_MAX];
+    const size_t n = Buttons::serialize(gButtons, d);
+    File f = LittleFS.open(BUTTONS_FILE, FILE_WRITE);
+    if (!f) { Serial.println("Buttons: failed to open for write"); return; }
+    f.write(d, n);
     f.close();
-    Serial.printf("Button pin saved: %d\n", pin);
+    // The first one where older firmware looks, in case this device goes back to it.
+    f = LittleFS.open(BUTTON_PIN_FILE, FILE_WRITE);
+    if (f) { f.print(firstButtonPin()); f.close(); }
 }
 
-// Single click action: dim one step down a perceptual (power-of-2) ladder
-// 255 -> 128 -> 64 -> 32 -> 16 -> 8 -> 4 -> 2 -> 1 -> 0, then 0 -> 255. Linear -32
-// steps barely changed the top end and skipped the visible low levels; powers of 2
-// track perceived brightness far better. Off-ladder values snap to the next rung below.
-static void onButtonSingleClick() {
-    uint8_t b = ledMgr.getGlobalBrightness();
-    static const uint8_t rungs[] = { 255, 128, 64, 32, 16, 8, 4, 2, 1, 0 };
-    uint8_t nb;
-    if (b == 0) {
-        nb = 255; // any press from off -> full
-    } else {
-        nb = 0;
-        for (uint8_t i = 0; i < sizeof(rungs); i++) {
-            if (rungs[i] < b) { nb = rungs[i]; break; } // largest rung strictly below b
-        }
-    }
+static void setBrightnessByButton(uint8_t nb) {
+    const uint8_t b = ledMgr.getGlobalBrightness();
+    if (nb == b) return;
     ledMgr.setGlobalBrightness(nb);
     brightnessDirty = true;
     brightnessChangedAtMs = millis();
     Serial.printf("Button: brightness %u -> %u\n", b, nb);
 }
 
-// Double click -> next pattern. Not cycling: the next pattern in the name-sorted library,
-// shown now. Cycling: the cycle moves on one pattern and stays moved on (cycleSkip), and keeps
-// cycling from there; only this device moves. Runs on the loop task, so it may read flash.
-// Notifies the app ("next") so it can follow along.
-static void onButtonDoubleClick() {
-    Serial.println("Button: double click -> next pattern");
+// Move `by` patterns on (0 = a random other one). Not cycling: through the name-sorted library,
+// shown now. Cycling: the cycle itself moves and stays moved (cycleSkip), and keeps cycling from
+// there; only this device moves. Loop task: reads flash. Tells the app, so it can follow.
+static void stepPattern(int by, const char* ev) {
+    Serial.printf("Button: %s pattern\n", ev);
     if (cyclingActive && cycleIntervalMs > 0) {
-        cycleSkip++;
+        const long count = (long)(cycleList.empty() ? libOrder.size() : cycleList.size());
+        if (by == 0) by = count > 1 ? (int)random(1, count) : 0;
+        cycleSkip += by;
         lastCycleSlot = -1; // show the new position now
         saveCycleState();
     } else if (!libOrder.empty()) {
-        // Find the current pattern's sorted position by name, then advance past it.
-        String cur = patternRenderer ? String(patternRenderer->getCurrentPatternName()) : String();
-        int pos = 0; // default: if current isn't found, this lands on the first pattern
-        for (size_t p = 0; p < libOrder.size(); p++) {
-            if (libNames[libOrder[p]] == cur) { pos = (int)p + 1; break; }
-        }
-        libSetActiveByOrderPos(pos); // wraps
+        // Where the current pattern is, by name. If it isn't in the library: next = the first,
+        // previous = the last.
+        const int count = (int)libOrder.size();
+        const String cur = patternRenderer ? String(patternRenderer->getCurrentPatternName()) : String();
+        int pos = by > 0 ? -1 : 0;
+        bool found = false;
+        for (int p = 0; p < count && !found; p++) if (libNames[libOrder[p]] == cur) { pos = p; found = true; }
+        if (by == 0) by = !found ? (int)random(0, count) : count > 1 ? (int)random(1, count) : 0;
+        libSetActiveByOrderPos(pos + by); // wraps
     }
-    const char* ev = "next";
-    Endpoints::notify(CHARACTERISTIC_UUID_BUTTON_EVENT, (const uint8_t*)ev, 4);
+    Endpoints::notify(CHARACTERISTIC_UUID_BUTTON_EVENT, (const uint8_t*)ev, strlen(ev));
 }
 
-// Long press -> cycling on/off, at the interval and crossfade last set (saved with the cycle
-// state). Turning it off leaves the current pattern showing. Notifies the app ("cycle").
-static void onButtonLongPress() {
+// Cycling on/off, at the interval and crossfade last set (saved with the cycle state). Turning
+// it off leaves the current pattern showing.
+static void toggleCycle() {
     cyclingActive = !cyclingActive;
     lastCycleSlot = -1;
     saveCycleState();
     DiagLog::note("button cycle %s", cyclingActive ? "on" : "off");
-    Serial.printf("Button: long press -> cycling %s\n", cyclingActive ? "ON" : "OFF");
+    Serial.printf("Button: cycling %s\n", cyclingActive ? "ON" : "OFF");
     const char* ev = "cycle";
-    Endpoints::notify(CHARACTERISTIC_UUID_BUTTON_EVENT, (const uint8_t*)ev, 5);
+    Endpoints::notify(CHARACTERISTIC_UUID_BUTTON_EVENT, (const uint8_t*)ev, strlen(ev));
 }
 
-// Poll + debounce the button on the loop task, then classify: a second press within
-// BUTTON_DOUBLE_GAP_MS of the first is a double click (fires on that press); a press held
-// BUTTON_LONG_PRESS_MS is a long press (fires while held); otherwise a single click resolves once
-// the button is up and the double-click window has passed.
-static void processButton() {
-    if (buttonPin < 0) return;
-    uint32_t now = millis();
-    int reading = digitalRead(buttonPin);
-    if (reading != buttonLastReading) {
-        buttonDebounceAtMs = now;
-        buttonLastReading = reading;
+static void toggleOnOff() {
+    static uint8_t before = 0; // the brightness this turned off from
+    const uint8_t b = ledMgr.getGlobalBrightness();
+    if (b > 0) { before = b; setBrightnessByButton(0); return; }
+    // Turned off some other way (the app, a schedule, before a reboot): the last level it settled at.
+    setBrightnessByButton(before ? before : gSettings.lastNonZeroBright ? gSettings.lastNonZeroBright : 255);
+    before = 0;
+}
+
+static void runButtonAction(uint8_t action) {
+    const uint8_t b = ledMgr.getGlobalBrightness();
+    switch (action) {
+        case Buttons::ACT_BRI_DOWN_CYCLE: setBrightnessByButton(Buttons::stepBrightness(b, false, true)); break;
+        case Buttons::ACT_BRI_UP_CYCLE:   setBrightnessByButton(Buttons::stepBrightness(b, true, true)); break;
+        case Buttons::ACT_BRI_DOWN:       setBrightnessByButton(Buttons::stepBrightness(b, false, false)); break;
+        case Buttons::ACT_BRI_UP:         setBrightnessByButton(Buttons::stepBrightness(b, true, false)); break;
+        case Buttons::ACT_NEXT_PATTERN:   stepPattern(1, "next"); break;
+        case Buttons::ACT_PREV_PATTERN:   stepPattern(-1, "prev"); break;
+        case Buttons::ACT_RANDOM_PATTERN: stepPattern(0, "random"); break;
+        case Buttons::ACT_TOGGLE_CYCLE:   toggleCycle(); break;
+        case Buttons::ACT_ON_OFF:         toggleOnOff(); break;
+        default: break;
     }
-    if ((now - buttonDebounceAtMs) > BUTTON_DEBOUNCE_MS && reading != buttonStableState) {
-        buttonStableState = reading;
-        if (buttonStableState == LOW) { // a debounced press
+}
+
+// What a tap on the device does: the first button's action, or a new button's without one.
+static uint8_t tapAction(Buttons::Slot s) {
+    return gButtons.count ? gButtons.b[0].act[s] : Buttons::Button().act[s];
+}
+
+static void processButtons() {
+    const uint32_t now = millis();
+    for (size_t i = 0; i < gButtons.count; i++) {
+        if (!gButtonActive[i]) continue;
+        const Buttons::Button b = gButtons.b[i];
+        const Buttons::Event ev = gButtonState[i].poll(digitalRead(b.pin) == HIGH, now, b, gButtons.gapMs);
+        if (gButtonState[i].pressed) {
             blinkCancel = true; // a press means the user wants the lights back
-            buttonLongFired = false;
-            buttonClickCount++;
-            buttonLastPressMs = now;
-            if (buttonClickCount >= 2) {
-                DiagLog::note("button double");
-                Power::event(Power::EV_BUTTON, 2);
-                onButtonDoubleClick();
-                buttonClickCount = 0;
-            }
-        } else {
-            buttonLastReleaseMs = now;
+            const bool wasAsleep = gAsleep;
+            noteActivity();
+            if (wasAsleep) { gButtonState[i].swallow(); continue; } // this press only wakes it
         }
-    }
-    // Held long enough: a long press, instead of a click.
-    if (buttonStableState == LOW && buttonClickCount == 1 && !buttonLongFired
-        && (now - buttonLastPressMs) >= BUTTON_LONG_PRESS_MS) {
-        buttonLongFired = true;
-        buttonClickCount = 0;
-        DiagLog::note("button long");
-        Power::event(Power::EV_BUTTON, 3);
-        onButtonLongPress();
-    }
-    // A single click: released, and no second press within the window.
-    if (buttonClickCount == 1 && buttonStableState == HIGH && (now - buttonLastReleaseMs) > BUTTON_DOUBLE_GAP_MS
-        && (now - buttonLastPressMs) > BUTTON_DOUBLE_GAP_MS) {
-        buttonClickCount = 0;
-        DiagLog::note("button single");
-        Power::event(Power::EV_BUTTON, 1);
-        onButtonSingleClick();
+        if (ev == Buttons::EV_NONE) continue;
+        if (ev == Buttons::EV_REPEAT) {
+            const uint8_t a = b.act[Buttons::LONG];
+            if (a == Buttons::ACT_BRI_DOWN || a == Buttons::ACT_BRI_UP) { noteActivity(); runButtonAction(a); }
+            continue;
+        }
+        const int slot = ev == Buttons::EV_SINGLE ? Buttons::SINGLE : ev == Buttons::EV_DOUBLE ? Buttons::DOUBLE : Buttons::LONG;
+        static const char* const NAMES[] = { "single", "double", "long" };
+        DiagLog::note("button %s gpio%d", NAMES[slot], b.pin);
+        Power::event(Power::EV_BUTTON, slot + 1);
+        runButtonAction(b.act[slot]);
     }
 }
 
-static void onButtonPinRead(Endpoints::Link& link) {
-    (void)link;
-        String s = String(buttonPin);
-        link.send((const uint8_t*)s.c_str(), s.length());
-    }
+static void onButtonPinRead(Endpoints::Link& link) { link.send(String(firstButtonPin())); }
 
+// The first button's pin, from an app that knows only one. Its actions stay; -1 removes it.
 static void onButtonPinWrite(const uint8_t* data, size_t len, Endpoints::Link& link) {
-    (void)data; (void)len; (void)link;
-        // Stage only; persist + (re)configure the pin on the loop task.
-        std::string value((const char*)data, len);
-        String s = String(value.c_str());
-        s.trim();
-        int p = s.length() > 0 ? s.toInt() : -1;
-        pendingButtonPin = (p >= 0 && GPIO_IS_VALID_GPIO(p)) ? p : -1;
-        buttonPinPending = true;
-    }
+    (void)link;
+    std::string value((const char*)data, len);
+    String s = String(value.c_str());
+    s.trim();
+    const int p = s.length() > 0 ? s.toInt() : -1;
+    pendingButtonPin = (p >= 0 && GPIO_IS_VALID_GPIO(p)) ? p : -1;
+    buttonPinPending = true; // persisted and set up on the loop task
+}
 
-// Apply a staged button-pin change from the loop task (persist + reconfigure GPIO).
-void processButtonPinUpdate() {
-    if (!buttonPinPending) return;
-    buttonPinPending = false;
-    buttonPin = pendingButtonPin;
-    saveButtonPin(buttonPin);
-    configureButtonPin();
+// {"gap":300,"max":24,"b":[[pin,click,double,long],...],"off":[pins a strip has taken],
+//  "pend":1 while a write is still to be applied,"note":"why part of the last write was dropped"}
+static void onButtonsConfigRead(Endpoints::Link& link) {
+    String j = "{\"gap\":" + String(gButtons.gapMs) + ",\"max\":" + String((unsigned)Buttons::MAX) + ",\"b\":[";
+    String off;
+    for (size_t i = 0; i < gButtons.count; i++) {
+        const Buttons::Button& b = gButtons.b[i];
+        char t[24];
+        snprintf(t, sizeof(t), "%s[%d,%u,%u,%u]", i ? "," : "", b.pin, b.act[0], b.act[1], b.act[2]);
+        j += t;
+        if (!gButtonActive[i]) { if (off.length()) off += ","; off += String((int)b.pin); }
+    }
+    j += "],\"off\":[" + off + "],\"pend\":" + String(buttonsPending || buttonPinPending || buttonsApplying ? 1 : 0) +
+         ",\"note\":\"" + String(gButtonsNote) + "\"}";
+    link.send(j);
+}
+
+static void onButtonsConfigWrite(const uint8_t* data, size_t len, Endpoints::Link& link) {
+    (void)link;
+    Buttons::Config c;
+    if (!Buttons::parse(data, len, c)) { Serial.println("Buttons: bad settings, ignored"); return; }
+    noteActivity();
+    portENTER_CRITICAL(&buttonsMux);
+    pendingButtons = c;
+    buttonsPending = true;
+    portEXIT_CRITICAL(&buttonsMux);
+}
+
+// Apply staged button changes from the loop task (persist + set up the pins).
+void processButtonUpdates() {
+    if (!buttonPinPending && !buttonsPending) return;
+    // Up before the pending flags go down, so a read never misses that a change is under way; and
+    // those go down before the work, so a write that arrives meanwhile gets its own turn.
+    buttonsApplying = true;
+    Buttons::Config c = gButtons;
+    if (buttonPinPending) {
+        buttonPinPending = false;
+        const int p = pendingButtonPin;
+        Buttons::Config one;
+        one.gapMs = c.gapMs;
+        if (p >= 0) {
+            one.b[0] = c.count ? c.b[0] : Buttons::Button();
+            one.b[0].pin = (int8_t)p;
+            one.count = 1;
+        }
+        for (size_t i = 1; i < c.count; i++) if (c.b[i].pin != p) one.b[one.count++] = c.b[i];
+        c = one;
+    }
+    if (buttonsPending) {
+        portENTER_CRITICAL(&buttonsMux);
+        c = pendingButtons;
+        buttonsPending = false;
+        portEXIT_CRITICAL(&buttonsMux);
+    }
+    applyButtons(c);
+    saveButtons();
     applyBoardPinDefaults();
+    buttonsApplying = false;
+    logButtons();
+    DiagLog::note("buttons cfg %u", (unsigned)gButtons.count);
 }
 
 // --- On-device pattern library ---
@@ -3314,7 +3459,7 @@ static void startBlink() {
     blinkSaved = configMgr.getCurrentConfigurationFromManager();
     blinkPins.clear();
     auto addPin = [](uint8_t p) {
-        if ((int)p == buttonPin || !GPIO_IS_VALID_OUTPUT_GPIO(p)) return;
+        if (isButtonPin(p) || !GPIO_IS_VALID_OUTPUT_GPIO(p)) return;
         if (std::find(blinkPins.begin(), blinkPins.end(), p) == blinkPins.end()) blinkPins.push_back(p);
     };
     for (const auto& s : blinkSaved.strips) {
@@ -3672,7 +3817,7 @@ static int audioPinConflict(const AudioInput::Settings& a) {
     auto cfg = configMgr.getCurrentConfigurationFromManager();
     for (int p : pins) {
         if (p < 0) continue;
-        if (p == buttonPin) return p;
+        if (isButtonPin(p)) return p;
         for (const auto& st : cfg.strips) {
             if (st.isPinless()) continue;
             if (p == (int)st.pin) return p;
@@ -3868,7 +4013,7 @@ static const int BOARD_BAT = 10, BOARD_PG = 12, BOARD_STATUS_LED = 41;
 static void detectBoard() {
 #if CONFIG_IDF_TARGET_ESP32S3
     if (!boardDefaultPinsSafe()) return;
-    for (int p : { BOARD_SDA, BOARD_SCL }) if (p == buttonPin || pinUsedByStrip(p)) return;
+    for (int p : { BOARD_SDA, BOARD_SCL }) if (isButtonPin(p) || pinUsedByStrip(p)) return;
     uint8_t addr = 0;
     uint8_t who = MotionInput::probe(BOARD_SDA, BOARD_SCL, addr);
     if (MotionInput::isMpu(who)) who = 0; // the board carries an ST part; an MPU-6050 there is someone else's wiring
@@ -3912,7 +4057,7 @@ static Power::Settings powerDefaults() {
 
 // Is `pin` taken by the LEDs, the button or the relay (things configured before the inputs)?
 static bool pinTakenByOutputs(int pin) {
-    return pin >= 0 && (pin == buttonPin || pin == gRelayPin || pinUsedByStrip(pin));
+    return pin >= 0 && (isButtonPin(pin) || pin == gRelayPin || pinUsedByStrip(pin));
 }
 
 // ---- motion sensor ----
@@ -4048,7 +4193,7 @@ static void processMotionConfig() {
 }
 
 // Taps: the status light answers, and with "tap = button" a tap / double tap act like a click /
-// double click. The sensor reports a single tap at once and a double tap ~0.3 s later, so a
+// double click of the first button. The sensor reports a single tap at once and a double tap ~0.3 s later, so a
 // single only counts once the double-tap window has passed without one.
 static uint32_t gTapSingleAt = 0;
 static void processTaps() {
@@ -4059,14 +4204,14 @@ static void processTaps() {
     if (t & 2) {
         gTapSingleAt = 0;
         DiagLog::note("tap double");
-        onButtonDoubleClick();
+        runButtonAction(tapAction(Buttons::DOUBLE));
     } else if (t & 1) {
         gTapSingleAt = millis() | 1;
     }
     if (gTapSingleAt && millis() - gTapSingleAt > 550) {
         gTapSingleAt = 0;
         DiagLog::note("tap single");
-        onButtonSingleClick();
+        runButtonAction(tapAction(Buttons::SINGLE));
     }
 }
 
@@ -5745,6 +5890,7 @@ static const Endpoints::Endpoint ENDPOINTS[] = {
                                           NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY,                 onBrightnessWrite,     onBrightnessRead },
     { CHARACTERISTIC_UUID_DEVICE_NAME,    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onDeviceNameWrite,     onDeviceNameRead },
     { CHARACTERISTIC_UUID_BUTTON_PIN,     NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onButtonPinWrite,      onButtonPinRead },
+    { CHARACTERISTIC_UUID_BUTTONS_CONFIG, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE,                  onButtonsConfigWrite,  onButtonsConfigRead },
     { CHARACTERISTIC_UUID_BUTTON_EVENT,   NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY,                 nullptr,               nullptr },
     { CHARACTERISTIC_UUID_LAYOUT_SET,     NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY,              onLayoutSetWrite,      nullptr },
     { CHARACTERISTIC_UUID_LAYOUT_GET,     NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY,                onLayoutGetWrite,      nullptr },
@@ -5836,7 +5982,7 @@ static bool startBle() {
 
     // A few endpoints answer BLE reads from a stored value, so seed them.
     Endpoints::setValue(CHARACTERISTIC_UUID_DEVICE_NAME, deviceName);
-    Endpoints::setValue(CHARACTERISTIC_UUID_BUTTON_PIN, String(buttonPin));
+    Endpoints::setValue(CHARACTERISTIC_UUID_BUTTON_PIN, String(firstButtonPin()));
     Endpoints::setValue(CHARACTERISTIC_UUID_BUTTON_EVENT, String(""));
 
     // The crash relay pushes frames with its own pacing, so it holds the
@@ -6084,7 +6230,7 @@ void setup() {
     // Button + board pins before the power-on test, so the test is visible on boards whose LED
     // power is switched by a GPIO.
     HeapLedger::mark("pattern");
-    loadButtonPin();
+    loadButtons();
     // Recognise the ChromaBay controller board (its motion sensor) before any input starts (and
     // before the LED power comes on, so an empty battery is caught first), so
     // never-saved settings can default to its wiring. Then the status LED + battery monitor.
@@ -6364,9 +6510,9 @@ void loop() {
     TIMED("libdump", processLibraryDumpRequest());
     TIMED("libcmd", processLibraryCommand());
     processReceivedBrightness();
-    processButton();
+    processButtons();
     processDeviceName();
-    processButtonPinUpdate();
+    processButtonUpdates();
     TIMED("commcfg", processCommConfig());
     processAudioConfig();
     watchAudioStatus();

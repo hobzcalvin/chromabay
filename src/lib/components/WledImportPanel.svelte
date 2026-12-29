@@ -64,6 +64,7 @@
     const failed = await applyWledImport(deviceId, full, {
       rename: false, info, configDone: true, clearLayouts: true, onLayout: (i, l) => recordStripLayout(deviceId, i, l),
     });
+    settings.buttonsRev = (settings.buttonsRev ?? 0) + 1; // the Buttons section above reads them again
     wledWarnings = [...r.warnings, ...failed];
     wledMsg = `Imported from ${from} and saved to the device: ${describeWledImport(r)}.`;
   }

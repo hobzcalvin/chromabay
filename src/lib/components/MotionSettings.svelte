@@ -229,7 +229,7 @@
       </div>
       <label class="switch">
         <input type="checkbox" checked={tapbtn} onchange={(e) => { tapbtn = e.currentTarget.checked; send({ tapbtn: tapbtn ? 1 : 0 }); }} />
-        <span>Tapping the device works like its button <i>tap = click, double tap = double click</i></span>
+        <span>Tapping the device works like its first button <i>tap = click, double tap = double click</i></span>
       </label>
     {:else}
       <p class="hint">With a motion sensor, patterns can react to how the display is tipped, turned, shaken and tapped: the 📳 Motion choices under a parameter's 🔄, and the Motion, Sand and Fluid nodes. Choose “Simulated” to try them without one.</p>

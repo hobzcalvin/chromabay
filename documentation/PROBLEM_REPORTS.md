@@ -38,7 +38,7 @@ The device's event ring records, among others:
 - `blink`, `calib`
 - `sched on/off`, `sleep`, `wake`
 - `stream on`
-- `button single/double`
+- `button single/double/long gpio<pin>`, `button cycle on/off`, `buttons cfg <count>`
 - `comm -> wifi`
 - `boot ok`
 

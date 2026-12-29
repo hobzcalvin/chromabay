@@ -4,6 +4,7 @@ import { test, expect, vi, beforeEach } from 'vitest';
 
 const calls: any[] = [];
 const more: Record<number, string> = {}; // WLED's other files, by number
+let moreButtons: any[] = [];
 let cfgExtra: any = {};
 let info: any;
 vi.mock('$lib/ble', () => ({
@@ -19,7 +20,7 @@ vi.mock('$lib/ble', () => ({
   getDeviceInfo: vi.fn(async () => info),
   readWledFile: vi.fn(async (_id: string, code: number) => {
     calls.push(['read', code]);
-    if (code === 0xf0) return JSON.stringify({ ...cfgExtra, id: { name: 'Desk' }, hw: { led: { ins: [{ len: 64, pin: [16], type: 22, order: 0 }], matrix: { panels: [{ w: 8, h: 8, s: true }] } }, btn: { ins: [{ type: 2, pin: [0] }] }, relay: { pin: 12, rev: true } }, def: { bri: 77, ...cfgExtra.def } });
+    if (code === 0xf0) return JSON.stringify({ ...cfgExtra, id: { name: 'Desk' }, hw: { led: { ins: [{ len: 64, pin: [16], type: 22, order: 0 }], matrix: { panels: [{ w: 8, h: 8, s: true }] } }, btn: { ins: [{ type: 2, pin: [0] }, ...moreButtons] }, relay: { pin: 12, rev: true } }, def: { bri: 77, ...cfgExtra.def } });
     if (code === 0xf1) return JSON.stringify({ map: Array.from({ length: 64 }, (_, i) => 63 - i) });
     return null;
   }),
@@ -27,6 +28,8 @@ vi.mock('$lib/ble', () => ({
   setLedConfiguration: vi.fn(async (_id: string, c: any) => { calls.push(['config', c.strips[0].numLeds, c.strips[0].pin, c.globalBrightness]); }),
   setDeviceName: vi.fn(async (_id: string, n: string) => { calls.push(['name', n]); }),
   setButtonPin: vi.fn(async (_id: string, p: number) => { calls.push(['button', p]); }),
+  BUTTONS_FEAT: 17,
+  writeButtons: vi.fn(async (_id: string, c: any) => { calls.push(['buttons', ...c.buttons.map((b: any) => [b.pin, ...b.act])]); return { ...c, max: 24, off: [], note: '' }; }),
   writeDeviceSettings: vi.fn(async (_id: string, p: any) => { calls.push(['settings', p]); }),
   uploadStripLayout: vi.fn(async (_id: string, i: number, l: any) => { calls.push(['layout', i, l.width, l.height, l.map[0]]); }),
 }));
@@ -34,7 +37,7 @@ vi.mock('$lib/ble', () => ({
 const { migrateFromWledIfNeeded } = await import('../wledMigration');
 const { saveWledImport } = await import('../wledImport');
 beforeEach(() => {
-  calls.length = 0; cfgExtra = {}; localStorage.clear();
+  calls.length = 0; cfgExtra = {}; moreButtons = []; localStorage.clear();
   for (const k of Object.keys(more)) delete more[+k];
 });
 
@@ -50,6 +53,18 @@ test('applies the settings WLED left on the device, once, then retires them', as
   calls.length = 0;
   expect(await migrateFromWledIfNeeded('dev1', info)).toBeNull();
   expect(calls).toEqual([]);
+});
+
+test('every WLED button comes along on firmware that takes several, and older firmware says so', async () => {
+  moreButtons = [{ type: 2, pin: [33] }];
+  info = { feat: 17, wled: 1, name: 'ChromaBay_1B44' };
+  await migrateFromWledIfNeeded('devB', info);
+  expect(calls.filter((c) => c[0].startsWith('button'))).toEqual([['buttons', [0, 1, 5, 7], [33, 5, 6, 7]]]);
+  calls.length = 0;
+  info = { feat: 16, wled: 1, name: 'ChromaBay_1B44' };
+  const r = await migrateFromWledIfNeeded('devC', info);
+  expect(calls.filter((c) => c[0].startsWith('button'))).toEqual([['button', 0]]);
+  expect(r?.warnings.join(' ')).toMatch(/one button.*GPIO 33/);
 });
 
 test('keeps a name the user already gave the device', async () => {

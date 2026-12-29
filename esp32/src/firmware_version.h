@@ -57,7 +57,10 @@
 //     and 2d-gaps.json (1) in 8 KB parts; 0xFC keeps WLED's WiFi
 //     network and password as the device's own, if it has none, and answers one byte (1 = kept)
 //  16 USB matrix output on the ESP32-S3 (chipset 75; read-only "ust", "ufps", "ufr", "uerr")
-#define FIRMWARE_FEATURES 16
+//  17 any number of buttons (BUTTONS_CONFIG a0be83df, see buttons.h), each on its own pin with
+//     its own click / double-click / long-press action, and the double-click speed;
+//     BUTTON_EVENT also says "prev" and "random". BUTTON_PIN stays as the first button's pin
+#define FIRMWARE_FEATURES 17
 
 // --- Firmware Signature Verification ---
 // ECDSA P-256 Public Key (Raw 64-byte format: 32-byte X + 32-byte Y coordinates)

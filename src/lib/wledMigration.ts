@@ -14,9 +14,10 @@
 // what the light shows starts fresh.
 import {
   getDeviceInfo, readWledFile, readWledFileInParts, keepWledWifi, retireWledFiles, setLedConfiguration, setDeviceName,
-  setButtonPin, writeDeviceSettings, writePowerSettings, uploadStripLayout, writeAudioSettings,
+  setButtonPin, writeButtons, BUTTONS_FEAT, writeDeviceSettings, writePowerSettings, uploadStripLayout, writeAudioSettings,
   WLED_FILES, WLED_MORE_FILES, WLED_IMPORT_FEAT, WLED_FULL_IMPORT_FEAT, NETWORK_OUTPUT_FEAT, type DeviceInfo,
 } from './ble';
+import { defaultActions, GAP_DEFAULT } from './buttons';
 import {
   wledConfigToChromaBay, describeWledImport, hasWledTimers, loadSavedWledFiles, clearSavedWledImport, withoutNetworkStrips,
   type WledFiles, type WledImport,
@@ -107,7 +108,7 @@ async function readMoreWledFiles(deviceId: string, cfg: string): Promise<WledFil
 export interface ApplyWledOptions {
   rename: boolean;
   info?: DeviceInfo | null;
-  /** The LED config, name and button pin are already written (the Import panel does that). */
+  /** The LED config, name and (firmware with only one button) its pin are already written (the Import panel does that). */
   configDone?: boolean;
   /** Take away custom layouts of strips that no longer need one. */
   clearLayouts?: boolean;
@@ -126,13 +127,23 @@ export async function applyWledImport(deviceId: string, full: WledImport, opts: 
   const info = opts.info;
   const imp = (info?.feat ?? 1) >= NETWORK_OUTPUT_FEAT ? full : withoutNetworkStrips(full);
   if (imp !== full) failed.push('This firmware is too old for outputs to other devices; update it and import again.');
+  const manyButtons = (info?.feat ?? 1) >= BUTTONS_FEAT;
   if (!opts.configDone) {
     if (!imp.config.strips.length) throw new Error('nothing this firmware can drive');
     await setLedConfiguration(deviceId, imp.config);
     if (opts.rename && imp.name) await attempt('name', () => setDeviceName(deviceId, imp.name!.slice(0, 31)));
-    if (imp.buttonPin !== undefined && imp.buttonPin >= 0 && imp.buttonPin <= 48) {
+    if (!manyButtons && imp.buttonPin !== undefined && imp.buttonPin >= 0 && imp.buttonPin <= 48) {
       await attempt('button pin', () => setButtonPin(deviceId, imp.buttonPin!));
     }
+  }
+  const pins = [...new Set(imp.buttonPins ?? [])].filter((p) => p >= 0 && p <= 48);
+  if (manyButtons && pins.length) {
+    await attempt('buttons', async () => {
+      const r = await writeButtons(deviceId, { gap: GAP_DEFAULT, buttons: pins.map((pin, i) => ({ pin, act: defaultActions(i) })) });
+      if (r.note) failed.push(`One of WLED's buttons was left out: ${r.note}.`);
+    });
+  } else if (pins.length > 1) {
+    failed.push(`This firmware takes one button; update it to use the one${pins.length > 2 ? 's' : ''} on GPIO ${pins.slice(1).join(', ')} too.`);
   }
   // Firmware before feat 10 ignores the relay's keys, so they're safe to send unconditionally.
   const settings = { ...imp.settings, ...(imp.relay && imp.relay.pin <= 48 ? { rly: imp.relay.pin, rlyinv: imp.relay.inverted } : {}) };

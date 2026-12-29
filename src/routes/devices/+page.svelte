@@ -41,6 +41,7 @@
     sendBrightnessToDevice,
     setDeviceName,
     getButtonPin,
+    BUTTONS_FEAT,
     setButtonPin,
     type LedConfiguration,
     type LedStripConfig,
@@ -64,6 +65,7 @@
   import UsbFlash from '$lib/components/UsbFlash.svelte';
   import WledConvert from '$lib/components/WledConvert.svelte';
   import DeviceSettingsPanel from '$lib/components/DeviceSettingsPanel.svelte';
+  import ButtonSettings from '$lib/components/ButtonSettings.svelte';
   import { firmwareChannel, setFirmwareChannel, firmwareRegistryUrl, firmwareVersionChannel, fetchChannels, MAIN_CHANNEL, type Channel } from '$lib/channel';
   import WifiDevices from '$lib/components/WifiDevices.svelte';
   import WledImportPanel from '$lib/components/WledImportPanel.svelte';
@@ -622,7 +624,9 @@
 
     // Core loaded → reveal the full card. Remaining loads refine it in place (best-effort).
     settings.phase = 'ready';
-    try { settings.buttonPin = await getButtonPin(deviceId); } catch (e) { console.error('getButtonPin failed', e); }
+    if ((settings.deviceInfo?.feat ?? 1) < BUTTONS_FEAT) { // newer: ButtonSettings reads them when opened
+      try { settings.buttonPin = await getButtonPin(deviceId); } catch (e) { console.error('getButtonPin failed', e); }
+    }
     try {
       // Device-initiated brightness changes (button, schedule→0/restore) → keep the slider
       // in sync. Also mirror into the loaded ledConfig so a later Save persists the same value.
@@ -690,6 +694,7 @@
   // button pin; put them in the form fields, and the import's full write sends them too.
   function applyWledExtras(deviceId: string, r: { name?: string; buttonPin?: number }) {
     if (r.name) renameValue[deviceId] = r.name.slice(0, 31);
+    if ((getDeviceSettings(deviceId).deviceInfo?.feat ?? 1) >= BUTTONS_FEAT) return; // applyWledImport writes them all
     if (r.buttonPin !== undefined && r.buttonPin >= 0 && r.buttonPin <= 48) buttonPinValue[deviceId] = String(r.buttonPin);
   }
 
@@ -1262,13 +1267,17 @@
             onchange={() => applyIdentity(device.deviceId)} />
         </label>
       {/snippet}
+      {#snippet buttons()}
+        <ButtonSettings deviceId={device.deviceId} chip={settings.deviceInfo?.chip}
+          strips={settings.ledConfig?.strips ?? []} rev={settings.buttonsRev ?? 0} />
+      {/snippet}
       {#snippet firmware()}
         {@render firmwareSection(device, settings)}
         <WledImportPanel {settings} deviceId={device.deviceId} onSaveConfig={saveConfiguration} onWledImport={applyWledExtras} />
       {/snippet}
       <div class="device-settings">
         <DeviceSettingsPanel deviceId={device.deviceId} deviceInfo={settings.deviceInfo}
-          {leds} {nameField} {buttonPinField} {firmware} showFirmware={fwJump[device.deviceId] ?? 0} />
+          {leds} {nameField} {buttonPinField} {buttons} {firmware} showFirmware={fwJump[device.deviceId] ?? 0} />
       </div>
     {/if}
   </div>

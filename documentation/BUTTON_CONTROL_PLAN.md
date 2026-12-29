@@ -1,16 +1,47 @@
 # Physical Button Control — Implementation Plan
 
-Status: **Partly implemented (firmware feat 11).** What the button does today:
+Status: **Partly implemented (firmware feat 17).** What there is today:
 
-| Gesture | Action |
+A device takes any number of push buttons (up to 24), each between its own GPIO and ground.
+**Settings → Hardware → Buttons → Add Button.** Each has an action for a **click**, a **double
+click** and a **long press** (held 800 ms):
+
+| Action | What it does |
 |---|---|
-| **Single click** | Brightness down one rung (255 → 128 → … → 1 → 0); from 0, back to 255. |
-| **Double click** | **Next pattern.** Not cycling: the next pattern in the device's library. Cycling: skip to the next pattern in the cycle and keep cycling (the skip is kept as an offset, so the device stays on the shared clock). |
-| **Long press (≥ 800 ms)** | Turn **cycling on/off**, with the last interval and crossfade. |
+| Brightness down / cycle | One rung down (255 → 128 → … → 1 → 0); from 0, back to 255 |
+| Brightness up / cycle | One rung up; from 255, to 0 |
+| Brightness down, Brightness up | The same rungs, stopping at 0 / 255. As a long press, repeats every 0.3 s while held |
+| Next, Previous, Random pattern | Not cycling: in the device's library, by name. Cycling: moves the cycle and keeps cycling (kept as an offset, so the device stays on the shared clock) |
+| Cycle mode on / off | With the last interval and crossfade |
+| Lights on / off | Brightness 0, or back to what it was |
+| Nothing | |
 
-A press only affects **that device**. The app hears it (BUTTON_EVENT notify: `next` /
-`cycle`) and, if that device is the only one connected, follows it (shows the new pattern,
-or turns Cycle on/off). With several devices connected the app just reports the press.
+The first button starts as Brightness down / cycle, Next pattern, Cycle mode: what the single
+button did before. An S3 that was never set up has that one on GPIO 42.
+
+- **Double-click speed** (0.15–1 s, default 0.3) is one setting for all buttons. A click has to
+  wait that long, unless the button's double click is Nothing: then it counts on release, and with
+  no long press either, on the press.
+- **Pins**: the device refuses one that the LEDs, microphone, motion sensor, battery / status
+  light or relay use, and flash pins, and says why. If a strip is later moved onto a button's pin,
+  the strip wins and the button is off. A button held or shorted when it's set up (or at power-on)
+  does nothing until it's released.
+- A press while the device is asleep (sleep timer) only wakes it.
+- With "Tapping the device works like its first button" (Motion), taps do the first button's click
+  and double click.
+
+A press only affects **that device**. The app hears it (BUTTON_EVENT notify: `next` / `prev` /
+`random` / `cycle`; brightness has its own) and, if that device is the only one connected, follows
+it (shows the new pattern, or turns Cycle on/off).
+
+**Protocol**: BUTTONS_CONFIG `a0be83df`. Write, always the whole setup:
+`[1][u16 gap ms LE]` then `[pin][click][double][long]` per button; action numbers are in
+`esp32/src/buttons.h` (append only). Read: JSON `gap`, `max`, `b`, `off`, `note`, and `pend` while
+a write is still being applied. BUTTON_PIN (`a0be83f3`) remains as the first button's pin for older
+apps. Saved in `/buttons.bin`, in the write format.
+
+**Not built**, that WLED has: playing one particular pattern, a nightlight (timed fade to off),
+switches, PIR, touch and analog inputs, and buttons wired to 3.3 V.
 
 > **Idea, not built:** one press during cycle mode could advance *every* device (the app
 > relays the skip to the others, or devices hear each other's adverts). It means agreeing on a

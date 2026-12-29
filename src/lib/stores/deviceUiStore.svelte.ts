@@ -21,7 +21,8 @@ export type DeviceSettings = {
   showUpdateConfirmation: boolean;
   latestFirmware: FirmwareRegistryEntry | null;
   firmwareChoice: FirmwareChoice | null; // variant resolution (wifi/no-wifi + fit) for the UI
-  buttonPin: number | null;
+  buttonPin: number | null; // firmware with only one button (feat < 17)
+  buttonsRev?: number;      // counts up when something else rewrote the buttons (a WLED import)
 };
 
 export const deviceSettings = $state<Record<string, DeviceSettings>>({});

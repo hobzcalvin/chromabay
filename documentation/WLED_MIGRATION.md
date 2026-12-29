@@ -24,8 +24,9 @@ configuration and ledmap; the rest then comes from the converter's copy, or by h
   `ledmap.json`. WLED draws one picture across all outputs. ChromaBay gives each strip its own
   canvas, so with several outputs each gets a custom layout of the whole picture that holds only its
   own LEDs. Clear a strip's custom layout to have it play the whole pattern by itself.
-- **Brightness, gamma, current limit** (per-output limits are added up), **device name**, **button**
-  (one push button), **relay**, **microphone** (AudioReactive).
+- **Brightness, gamma, current limit** (per-output limits are added up), **device name**, **push
+  buttons** (their pins; the first gets the usual actions, the rest next / previous pattern),
+  **relay**, **microphone** (AudioReactive).
 - **Schedule**: a timer that turns the light on and one that turns it off, with the first one's days. A WLED
   timer runs a preset, so `presets.json` is read for this, and only for this.
 - **Network streaming**: protocol, first universe, timeout.
@@ -42,7 +43,7 @@ The import says so when one of these was in use:
 - MQTT, Alexa, Philips Hue, infrared and ESP-NOW remotes, other usermods. WLED sync has a
   counterpart to set up by hand: Play together.
 - Timers beyond one on and one off a day, sunrise and sunset, and date ranges.
-- More than one button, and switches, PIR and touch inputs.
+- Switches, PIR, touch and analog inputs, and buttons wired to 3.3 V.
 - PWM and on/off outputs, and a few chipsets (WS2801, LPD8806, P9813...).
 - The white channel swap, and layouts over 8188 cells.
 

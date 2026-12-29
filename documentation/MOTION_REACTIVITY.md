@@ -48,7 +48,7 @@ Set up under **Devices → (device) → Motion**. It applies as you change it.
   - *Not yet checked on a board:* which physical direction the sensor's axes point. From the
     footprint (unrotated, pin 1 toward the USB end) and ST's drawing, +Y should point toward the
     USB end and +Z out of the component side. The live view settles it either way.
-- **Taps**: sensitivity, and **Tapping the device works like its button** (tap = click, double
+- **Taps**: sensitivity, and **Tapping the device works like its first button** (tap = click, double
   tap = double click; off by default so bumps don't change things). The sensor's own tap engine
   is used on the LSM6DS3 / DSL; other parts (the MPU-6050 included) fall back to a software
   detector.

@@ -196,12 +196,13 @@ test('timers that turn the light on and off become the schedule; streaming setti
   expect(wledConfigToChromaBay({ ...c, timers: { ins: [{ en: 1, hour: 255, min: 0, macro: 1 }] } }, { presets }).warnings.join(' ')).toMatch(/schedule wasn't set/);
 });
 
-test('only a push button to ground is taken as the button', () => {
+test('every push button to ground is taken as a button, other inputs are not', () => {
   const c = structuredClone(cfg) as any;
-  c.hw.btn.ins = [{ type: 5, pin: [27] }, { type: 2, pin: [14] }];
+  c.hw.btn.ins = [{ type: 5, pin: [27] }, { type: 2, pin: [14] }, { type: 2, pin: [-1] }, { type: 2, pin: [33] }];
   const r = wledConfigToChromaBay(c);
   expect(r.buttonPin).toBe(14);
-  expect(r.warnings.join(' ')).toMatch(/GPIO 27/);
+  expect(r.buttonPins).toEqual([14, 33]);
+  expect(r.warnings.join(' ')).toMatch(/GPIO 27 isn't used/);
 });
 
 test('sorts files by what is in them', async () => {

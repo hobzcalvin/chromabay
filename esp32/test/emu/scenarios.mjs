@@ -301,7 +301,7 @@ export const scenarios = [
       const h = await handles(S3);
       const run = h.run;
       const table = endpointTable();
-      check(table.length === 31, `ENDPOINTS has ${table.length} rows; this test (and the notes) expect 31 — update both if that changed on purpose`, run);
+      check(table.length === 32, `ENDPOINTS has ${table.length} rows; this test (and the notes) expect 32 — update both if that changed on purpose`, run);
       const ours = [...h.found.values()].filter((c) => c.service === SERVICE_UUID);
       const problems = [];
       // Two rows on one UUID share a Wi-Fi channel and NimBLE serves both, so a client sees whichever it finds first.
@@ -660,7 +660,7 @@ export const scenarios = [
       const story = () => `ring:\n${describeTimeline(timeline(run, 5.0, 9.5, 2))}`;
       checkRing(run, ringMean(run, 5.5, 5.9, 'before the double click'), Array(RING_LEDS).fill(ca), 2, 'cycling, before the button (A)', 5.5, 5.9);
       checkRing(run, ringMean(run, 6.6, 7.4, 'after the double click'), Array(RING_LEDS).fill(cb), 2, 'after a double click while cycling (B)', 6.6, 7.4);
-      check(run.has('Button: long press -> cycling OFF'), () => `the long press did not turn cycling off\n${story()}`, run);
+      check(run.has('Button: cycling OFF'), () => `the long press did not turn cycling off\n${story()}`, run);
       const info = json(run, oneRead(run, I, 9.0), 'device info');
       check(info.cyc === 0 && info.pat === 'Btn_B', () => `device info after the long press: ${JSON.stringify(info)}`, run);
       check(!run.has('Button: brightness'), 'a click was also taken as a single click (brightness step)', run);
@@ -979,6 +979,61 @@ export const scenarios = [
       // Leader gone (beacons stop at 16, the stream too): its own pattern again within ~2 s of the stream.
       const pattern = await expectedRing(shown, GROUP_BRI);
       checkRing(run, ringMean(run, 18.6, 19.4, 'after the leader left'), pattern, 1.5, 'its own pattern once the leader\'s stream stops', 18.6, 19.4);
+    },
+  },
+
+  {
+    name: 'buttons',
+    what: 'BUTTONS_CONFIG: two buttons on their own pins do different things (previous / next pattern, brightness, on/off, hold to dim), at the set double-click speed; a pin the LEDs use and a repeated pin are refused with a reason; the old BUTTON_PIN still moves the first button; all of it survives a reboot',
+    async run() {
+      const h = await handles(S3);
+      const C = need(h, 'BUTTONS_CONFIG').handle, P = need(h, 'BUTTON_PIN').handle, B = need(h, 'BRIGHTNESS').handle;
+      const ps = need(h, 'PATTERN_SYNC'), E = need(h, 'BUTTON_EVENT'), I = need(h, 'DEVICE_INFO').handle;
+      // [format 1][gap ms u16][pin, click, double, long]...  Actions: see esp32/src/buttons.h.
+      const cfg = (gap, ...b) => Buffer.from([1, gap & 255, gap >> 8, ...b.flat()]);
+      const press = (sc, pin, t, ms = 80) => sc.at(t, `gpio ${pin} 0`).at(t + ms / 1000, `gpio ${pin} 1`);
+      const REBOOT = 13.6, BACK = 17.5;
+      const sc = new Script().at(0.5, 'gpio 42 1').at(0.5, 'gpio 17 1').at(0.5, 'gpio 18 1').at(0.5, 'gpio 21 1')
+        .connect(CONNECT).mtu(3.05, 517).subscribe(3.1, ps.ccc).subscribe(3.1, E.ccc).write(3.1, B, [255]).readLong(3.12, C);
+      for (const n of ['P_A', 'P_B', 'P_C']) pushPattern(sc, 3.2, h, solid(n, 0), true);
+      sc.awaitNotify(3.2, ps.handle, 3)
+        // 17: click previous, double random, hold dim. 18: click on/off, nothing else. 8 is the LED pin; 17 again.
+        .write(5.0, C, cfg(500, [17, 6, 9, 3], [18, 8, 0, 0], [8, 1, 1, 1], [17, 5, 5, 5])).readLong(5.3, C);
+      press(sc, 17, 5.5);                                    // click: with a 500 ms window
+      sc.readLong(6.4, I);
+      press(sc, 17, 6.6); press(sc, 17, 7.0);                // 320 ms apart: a double click at this speed
+      sc.readLong(7.6, I);
+      press(sc, 18, 7.8, 1500); sc.readLong(8.0, B);         // on/off, on the press; holding does nothing more
+      press(sc, 18, 9.5); sc.readLong(9.7, B);
+      press(sc, 17, 10.0, 1300); sc.readLong(11.5, B);       // hold 1.3 s: one step at 0.8 s, then a repeat
+      press(sc, 42, 11.6); press(sc, 21, 11.8);              // not buttons (any more)
+      sc.write(12.4, P, '21').readLong(12.7, C).reboot(REBOOT).connect(BACK).mtu(BACK + 0.05, 517).readLong(BACK + 0.3, C).readLong(BACK + 0.35, P);
+      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: BACK + 0.8 });
+      checkHealthy(run, { expectedResets: 1 });
+      const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+      const fresh = json(run, oneRead(run, C, 3.12), 'buttons (fresh)');
+      check(eq(fresh.b, [[42, 1, 5, 7]]) && fresh.gap === 300 && fresh.max === 24, () => `a fresh S3 should have its one button with the usual actions: ${JSON.stringify(fresh)}`, run);
+      const set = json(run, oneRead(run, C, 5.3), 'buttons (set)');
+      check(eq(set.b, [[17, 6, 9, 3], [18, 8, 0, 0]]) && set.gap === 500 && set.pend === 0 && /GPIO 17 already has a button/.test(set.note), () => `buttons as set: ${JSON.stringify(set)}`, run);
+      check(run.has('Buttons: GPIO 8 is used by the LEDs'), 'a button on the LED pin was not refused', run);
+
+      const before = run.console(0).filter((l) => l.startsWith('Button: ') && l.endsWith(' pattern'));
+      check(eq(before, ['Button: prev pattern', 'Button: random pattern']), () => `pattern steps: ${before.join(' | ')}`, run);
+      const events = run.bleOf('notify').filter((n) => n.handle === E.handle).map((n) => n.value.toString('utf8'));
+      check(events.join(' ') === 'prev random', `BUTTON_EVENT notifications: ${events.join(' ') || 'none'} (want "prev random")`, run);
+      const p1 = json(run, oneRead(run, I, 6.4), 'device info').pat, p2 = json(run, oneRead(run, I, 7.6), 'device info').pat;
+      check(p1 === 'P_C', `previous from a pattern outside the library should be its last one, got ${p1}`, run);
+      check(p2 === 'P_A' || p2 === 'P_B', `random should be another library pattern, got ${p2}`, run);
+
+      const bri = [8.0, 9.7, 11.5].map((t) => oneRead(run, B, t)[0]);
+      check(eq(bri, [0, 255, 64]), `brightness after off, on, and a held dim: ${bri.join(', ')} (want 0, 255, 64)`, run);
+
+      const moved = json(run, oneRead(run, C, 12.7), 'buttons after BUTTON_PIN');
+      check(eq(moved.b, [[21, 6, 9, 3], [18, 8, 0, 0]]), () => `BUTTON_PIN should move the first button only: ${JSON.stringify(moved)}`, run);
+      const again = json(run, oneRead(run, C, BACK + 0.3), 'buttons after reboot');
+      check(eq(again.b, moved.b) && again.gap === 500, () => `buttons after reboot: ${JSON.stringify(again)}`, run);
+      check(oneRead(run, P, BACK + 0.35).toString() === '21', 'BUTTON_PIN after reboot', run);
     },
   },
 
@@ -1447,6 +1502,21 @@ export const scenarios = [
       fs.writeFileSync(path.join(OUT_DIR, 'lane-repack.log'), r.stdout + r.stderr);
       const fails = r.stdout.split('\n').filter((l) => l.startsWith('FAIL'));
       check(r.status === 0, `lane_repack_test failed (${fails.length} checks):\n${fails.join('\n') || r.stdout.slice(-2000)}`);
+    },
+  },
+
+  {
+    name: 'buttons-host',
+    what: 'host unit test of button gestures, brightness steps and the settings format (esp32/test/buttons_test.cpp)',
+    async run() {
+      fs.mkdirSync(OUT_DIR, { recursive: true });
+      const exe = path.join(OUT_DIR, 'buttons_test');
+      const cc = spawnSync(process.env.CXX || 'c++', ['-std=c++17', '-O1', '-Wall', path.join(ROOT, 'esp32/test/buttons_test.cpp'), '-o', exe], { encoding: 'utf8' });
+      check(cc.status === 0, `buttons_test.cpp did not compile:\n${cc.stderr}`);
+      const r = spawnSync(exe, { encoding: 'utf8' });
+      fs.writeFileSync(path.join(OUT_DIR, 'buttons-host.log'), r.stdout + r.stderr);
+      const fails = r.stdout.split('\n').filter((l) => l.startsWith('FAIL'));
+      check(r.status === 0, `buttons_test failed (${fails.length} checks):\n${fails.join('\n') || r.stdout.slice(-2000)}`);
     },
   },
 

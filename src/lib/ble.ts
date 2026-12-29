@@ -10,6 +10,7 @@ const msgpackDecode = msgpack.decode;
 import { serializeCurrentPattern } from './flowStore';
 import { bleEvent, noteBrightnessWrite, noteBrightnessFromDevice } from './telemetry';
 import { getFirmware, putFirmware } from './firmwareCache';
+import { encodeButtons, parseButtons, type ButtonsConfig, type ButtonsStatus } from './buttons';
 import { noteDeviceInfo, invalidate as invalidateDeviceCache } from './deviceCache';
 import {
   getTransport, setBleTransportFactory, unregisterTransport, isWifiId, hostFromWifiId,
@@ -127,6 +128,7 @@ const CHARACTERISTIC_UUID_BRIGHTNESS = "a0be83f1-8dc9-47f0-ab40-b19721d20ed1";
 const CHARACTERISTIC_UUID_DEVICE_NAME = "a0be83f2-8dc9-47f0-ab40-b19721d20ed1";
 
 // Button Pin Characteristic - read/write the control-button GPIO (decimal string; -1 = none)
+const CHARACTERISTIC_UUID_BUTTONS_CONFIG = "a0be83df-8dc9-47f0-ab40-b19721d20ed1"; // every button: pin + actions (feat>=17)
 const CHARACTERISTIC_UUID_BUTTON_PIN = "a0be83f3-8dc9-47f0-ab40-b19721d20ed1";
 
 // Button Event Characteristic - NOTIFY a button gesture the app must act on (e.g. "next")
@@ -1981,23 +1983,44 @@ export async function setDeviceName(deviceId: string, name: string): Promise<voi
   await writeCharacteristic(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_DEVICE_NAME, trimmed);
 }
 
-/** Read the device's control-button GPIO. Returns null if no button is configured. */
+/** Firmware with any number of buttons, each with its own actions (see buttons.ts). */
+export const BUTTONS_FEAT = 17;
+
+/** The device's buttons. Waits for a write it is still applying. */
+export async function readButtons(deviceId: string): Promise<ButtonsStatus> {
+  for (let i = 0; i < 20; i++) {
+    const r = parseButtons(await readCharacteristic(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_BUTTONS_CONFIG));
+    if (r) return r;
+    await new Promise((res) => setTimeout(res, 100));
+  }
+  throw new Error('the device is busy');
+}
+
+/**
+ * Set all of the device's buttons, and return what it took on: a button on a pin it can't use is
+ * left out, with the reason in `note`.
+ */
+export async function writeButtons(deviceId: string, config: ButtonsConfig): Promise<ButtonsStatus> {
+  await writeCharacteristicBinary(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_BUTTONS_CONFIG, new DataView(encodeButtons(config).buffer as ArrayBuffer));
+  return readButtons(deviceId);
+}
+
+/** (Firmware before BUTTONS_FEAT) Read the device's control-button GPIO. Returns null if no button is configured. */
 export async function getButtonPin(deviceId: string): Promise<number | null> {
   const s = await readCharacteristic(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_BUTTON_PIN);
   const p = parseInt(s, 10);
   return (isNaN(p) || p < 0) ? null : p;
 }
 
-/** Set the control-button GPIO (null/none disables the button). */
+/** (Firmware before BUTTONS_FEAT) Set the control-button GPIO (null/none disables the button). */
 export async function setButtonPin(deviceId: string, pin: number | null): Promise<void> {
   const v = (pin == null || pin < 0) ? '-1' : String(pin);
   await writeCharacteristic(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_BUTTON_PIN, v);
 }
 
 /**
- * Subscribe to button gesture events from a device (e.g. "next" = next pattern). The
- * device can't switch patterns on its own — the app owns the library — so it notifies
- * and the app acts + farms the result out to all devices.
+ * Hear when a button changed what a device plays: "next", "prev", "random" (pattern) or
+ * "cycle". The device has already done it; this is so the app can follow (deviceSession.ts).
  */
 export async function startButtonEventNotifications(deviceId: string, callback: (event: string) => void): Promise<void> {
   await startNotifications(deviceId, LED_SERVICE_UUID, CHARACTERISTIC_UUID_BUTTON_EVENT, (value) => {

@@ -2,7 +2,7 @@
   // Every setting for a connected device, in tabs: LEDs, Connection, Behavior, Hardware
   // (+ Audio / Motion on boards that have them). Firmware is the last section of Hardware;
   // bumping `showFirmware` opens that tab and scrolls to it (the card's Upgrade button). The device page passes in the parts
-  // it owns (LED config, name, button pin, firmware update) as snippets; the rest reads/writes
+  // it owns (LED config, name, buttons, firmware update) as snippets; the rest reads/writes
   // the COMM_CONFIG characteristic (firmware feat>=2) over whatever link the device is on.
   // Everything applies as you change it (a small patch of just the changed group, a moment
   // after you stop; saveIndicator shows the spinner/check on the control) EXCEPT moving the
@@ -11,7 +11,7 @@
   import { tick, type Snippet } from 'svelte';
   import { saveStart, saveDone, saveFail, showProblem, lastTouched, type SaveToken } from '$lib/saveIndicator';
   import {
-    RT_PROTO, RT_CAPS_LEGACY, readDeviceSettings, writeDeviceSettings, blinkPins, BLINK_PINS_FEAT,
+    RT_PROTO, RT_CAPS_LEGACY, readDeviceSettings, writeDeviceSettings, blinkPins, BLINK_PINS_FEAT, BUTTONS_FEAT,
     type DeviceSettings, type DeviceSettingsPatch, type DeviceInfo,
   } from '$lib/ble';
   import { rememberWifiDevice } from '$lib/stores/wifiDeviceStore';
@@ -24,9 +24,9 @@
 
   // A device id is all this needs — the characteristic operations below go out over whatever
   // link that device is on, so there is nothing transport-shaped in this component.
-  let { deviceId, deviceInfo, leds, nameField, buttonPinField, firmware, showFirmware = 0 }: {
+  let { deviceId, deviceInfo, leds, nameField, buttonPinField, buttons, firmware, showFirmware = 0 }: {
     deviceId: string; deviceInfo: DeviceInfo | null;
-    leds: Snippet; nameField: Snippet; buttonPinField: Snippet; firmware: Snippet;
+    leds: Snippet; nameField: Snippet; buttonPinField: Snippet; buttons: Snippet; firmware: Snippet;
     /** Increment to jump to the Firmware section (Hardware tab). */
     showFirmware?: number;
   } = $props();
@@ -63,6 +63,8 @@
   // Likewise the motion sensor and battery / status light (each applies as you change it).
   const hasMotion = $derived(deviceInfo?.motion === 1);
   const hasPower = $derived(deviceInfo?.power === 1);
+  // Any number of buttons with their own actions; before that, one button's pin.
+  const manyButtons = $derived((deviceInfo?.feat ?? 1) >= BUTTONS_FEAT);
   const TABS = $derived<{ id: Tab; label: string }[]>([
     { id: 'leds', label: 'LEDs' },
     { id: 'connection', label: 'Connection' },
@@ -570,8 +572,13 @@
       {/if}
 
     {:else if tab === 'hardware'}
+      {#if manyButtons}
+        <h5 class="sub first">Buttons</h5>
+        {@render buttons()}
+        {#if supported && hasRelay}<h5 class="sub">Relay</h5>{/if}
+      {/if}
       <div class="pin-grid">
-        {@render buttonPinField()}
+        {#if !manyButtons}{@render buttonPinField()}{/if}
         {#if supported && hasRelay}
           <label class="stack">
             <span>Relay pin</span>

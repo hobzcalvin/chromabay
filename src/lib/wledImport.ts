@@ -27,8 +27,10 @@ export interface WledImport {
   /** WLED's device name (id.name), if any — offered as the ChromaBay device name. */
   name?: string;
   config: LedConfiguration;
-  /** WLED's first button's GPIO, if it had one configured. */
+  /** WLED's first push button's GPIO, if it had one configured. */
   buttonPin?: number;
+  /** All of its push buttons' GPIOs (the first is buttonPin). */
+  buttonPins?: number[];
   /** WLED's relay GPIO (hw.relay.pin) and whether it was inverted (hw.relay.rev), if set. */
   relay?: { pin: number; inverted: boolean };
   /** Custom layouts, for the strips (by index in config.strips) that aren't a plain grid. */
@@ -261,9 +263,9 @@ export function wledConfigToChromaBay(input: unknown, files: WledFiles = {}): Wl
   const bri = num(cfg?.def?.bri);
   const scale = (num(cfg?.light?.['scale-bri']) || 100) / 100;
   const buttons: any[] = (Array.isArray(cfg?.hw?.btn?.ins) ? cfg.hw.btn.ins : []).filter((x: any) => num(x?.type) && Array.isArray(x?.pin) && x.pin[0] >= 0);
-  const push = buttons.find((x) => x.type === 2); // to ground when pressed, like ChromaBay's
-  const others = buttons.filter((x) => x !== push);
-  if (others.length) warnings.push(`ChromaBay has one push button; WLED's other input${others.length > 1 ? 's' : ''} on GPIO ${others.map((x) => x.pin[0]).join(', ')} ${others.length > 1 ? "aren't" : "isn't"} used.`);
+  const push: number[] = buttons.filter((x) => x.type === 2).map((x) => x.pin[0]); // to ground when pressed, like ChromaBay's
+  const others = buttons.filter((x) => x.type !== 2);
+  if (others.length) warnings.push(`ChromaBay takes push buttons that connect a pin to ground; WLED's other input${others.length > 1 ? 's' : ''} on GPIO ${others.map((x) => x.pin[0]).join(', ')} ${others.length > 1 ? "aren't" : "isn't"} used.`);
   const rlyPin = num(cfg?.hw?.relay?.pin);
   const name = typeof cfg?.id?.name === 'string' && cfg.id.name.trim() ? cfg.id.name.trim() : undefined;
   const audio = wledAudioToChromaBay(cfg, warnings);
@@ -277,7 +279,8 @@ export function wledConfigToChromaBay(input: unknown, files: WledFiles = {}): Wl
     name,
     audio,
     config: { globalBrightness, strips },
-    buttonPin: push ? push.pin[0] : undefined,
+    buttonPin: push[0],
+    buttonPins: push.length ? push : undefined,
     relay: rlyPin !== undefined && rlyPin >= 0 ? { pin: rlyPin, inverted: !!cfg?.hw?.relay?.rev } : undefined,
     layouts,
     canvas,
