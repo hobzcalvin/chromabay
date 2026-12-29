@@ -1206,6 +1206,11 @@
 
 <!-- A connected device: name, live brightness, and (Settings ▸) every setting in tabs. -->
 {#snippet deviceCard(device: any, settings: any)}
+  <!-- `device` is a new object each time its info is read (a button press on it does that). The
+       panels read the device again when their inputs change, so they get plain values, which only
+       change when they really do; otherwise each press reloads them all, blanking the buttons. -->
+  {@const deviceId = device.deviceId}
+  {@const buttonsRev = settings.buttonsRev ?? 0}
   <div class="device-card connected">
     <div class="device-header">
       <h3 class="device-name">{device.name}</h3>
@@ -1242,7 +1247,7 @@
       {#snippet leds()}
         <LedConfigurationComponent
           {settings}
-          deviceId={device.deviceId}
+          {deviceId}
           idPrefix={isWeb ? 'web' : ''}
           onAddStrip={addLedStrip}
           onRemoveStrip={removeLedStrip}
@@ -1268,15 +1273,15 @@
         </label>
       {/snippet}
       {#snippet buttons()}
-        <ButtonSettings deviceId={device.deviceId} chip={settings.deviceInfo?.chip}
-          strips={settings.ledConfig?.strips ?? []} rev={settings.buttonsRev ?? 0} />
+        <ButtonSettings {deviceId} chip={settings.deviceInfo?.chip}
+          strips={settings.ledConfig?.strips ?? []} rev={buttonsRev} />
       {/snippet}
       {#snippet firmware()}
         {@render firmwareSection(device, settings)}
-        <WledImportPanel {settings} deviceId={device.deviceId} onSaveConfig={saveConfiguration} onWledImport={applyWledExtras} />
+        <WledImportPanel {settings} {deviceId} onSaveConfig={saveConfiguration} onWledImport={applyWledExtras} />
       {/snippet}
       <div class="device-settings">
-        <DeviceSettingsPanel deviceId={device.deviceId} deviceInfo={settings.deviceInfo}
+        <DeviceSettingsPanel {deviceId} deviceInfo={settings.deviceInfo}
           {leds} {nameField} {buttonPinField} {buttons} {firmware} showFirmware={fwJump[device.deviceId] ?? 0} />
       </div>
     {/if}
