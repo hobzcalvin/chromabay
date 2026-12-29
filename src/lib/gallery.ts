@@ -175,16 +175,19 @@ export async function moderatePattern(id: string, action: 'approve' | 'remove'):
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
-/** Names of the signed-in user's own gallery entries, however far down the gallery they sit. */
-export async function myPublishedNames(): Promise<Set<string>> {
+/**
+ * The signed-in user's own gallery entries, however far down the gallery they sit: name → what is
+ * published (contentKey), to compare with the copy in My Patterns. Null if they couldn't be read.
+ */
+export async function myPublished(): Promise<Map<string, string> | null> {
   const uid = get(authUser)?.id;
-  if (!supabase || !uid) return new Set();
-  const { data, error } = await supabase.from('patterns').select('name').eq('author', uid);
+  if (!supabase || !uid) return new Map();
+  const { data, error } = await supabase.from('patterns').select('name,blob').eq('author', uid);
   if (error) {
-    console.warn('[gallery] my published names failed:', error.message);
-    return new Set();
+    console.warn('[gallery] my published patterns failed:', error.message);
+    return null;
   }
-  return new Set((data || []).map((r: any) => r.name));
+  return new Map((data || []).map((r: any) => [r.name, contentKey(r.blob ?? {})]));
 }
 
 /** Remove one of YOUR published patterns from the gallery (RLS: author only). */

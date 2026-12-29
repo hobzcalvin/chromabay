@@ -7,13 +7,14 @@
   import PatternPreview from '$lib/components/PatternPreview.svelte';
   import type { SerializedPattern } from '$lib/patternSerializer';
   import { uniqueKeys } from '$lib/patternKey';
+  import { contentKey } from '$lib/patternHash';
   import { deletePatternOnAllDevices, sendSinglePatternToDevice, deletePatternOnDevice, clearDeviceLibrary, previewPatternOnDevices, syncPatternToAllDevices, setCycleOnDevice } from '$lib/ble';
-  import { deviceLibraries, libraryHeldBack, refreshDeviceLibraries, syncedCountFor, markSyncedLocally, markUnsyncedLocallyOn, clearDeviceLibraryLocally } from '$lib/stores/deviceLibraryStore';
+  import { deviceLibraries, libraryHeldBack, refreshDeviceLibraries, deviceStateOf, markSyncedLocally, markUnsyncedLocallyOn, clearDeviceLibraryLocally } from '$lib/stores/deviceLibraryStore';
   import { currentPattern } from '$lib/stores/patternsStore';
   import { connectedDevices, getConnectedDevicesList } from '$lib/stores/deviceStore';
   import { authUser } from '$lib/stores/authStore';
   import { cycleEnabled, cycleActive, cycleSeconds, cycleCrossfadeSeconds, applyCycle, exitCycle, normalizedCycleSettings, refreshCycleList } from '$lib/stores/cycleStore';
-  import { browseGallery, importGalleryPattern, myPublishedNames, publishPattern, unpublishPattern, reportPattern, isModerator, moderatePattern, hasAcceptedPublishTerms, acceptPublishTerms, type GalleryPattern, type GallerySort } from '$lib/gallery';
+  import { browseGallery, importGalleryPattern, myPublished, publishPattern, unpublishPattern, reportPattern, isModerator, moderatePattern, hasAcceptedPublishTerms, acceptPublishTerms, type GalleryPattern, type GallerySort } from '$lib/gallery';
   import PublishTermsDialog from '$lib/components/PublishTermsDialog.svelte';
   import { isSupabaseConfigured } from '$lib/supabase';
   import { get } from 'svelte/store';
@@ -32,7 +33,7 @@
   $: connectedList = getConnectedDevicesList($connectedDevices);
   // Cycle state is shared (cycleStore) so entering Edit/Interact auto-exits it — see below.
 
-  // Keep the per-device library snapshot fresh so the N-Synced counts are accurate: refresh
+  // Keep the per-device library snapshot fresh so the device buttons are accurate: refresh
   // whenever the set of connected devices changes (and once on mount).
   let prevConnCount = -1;
   $: if (connectedList.length !== prevConnCount) {
@@ -46,7 +47,7 @@
   let syncing: Record<string, boolean> = {};
 
   // Store a pattern in every connected device's library for cycling — it isn't shown. This is the
-  // "N synced" action. Pushes to all devices in PARALLEL and updates the count OPTIMISTICALLY
+  // "Sync to devices" action. Pushes to all devices in PARALLEL and updates the button OPTIMISTICALLY
   // (for devices that succeeded) instead of re-dumping every device's whole library, which is
   // what made this slow/unresponsive.
   async function handleSyncTap(pattern: SerializedPattern, event: Event) {
@@ -92,11 +93,11 @@
     const name = pattern.meta?.name;
     if (!name || publishing[name]) return;
     if (!get(authUser)) { alert('Sign in on the Account tab to share patterns online.'); return; }
-    const already = publishedNames.has(name);
+    const already = published?.has(name);
     // Someone who hasn't accepted the publishing terms sees them instead of the plain confirm:
     // agreeing to them is the go-ahead.
     const ok = (await hasAcceptedPublishTerms())
-      ? confirm(already ? `Update the shared version of “${name}”?` : `Share “${name}” to the public gallery?`)
+      ? confirm(already ? `Your copy of “${name}” has changed since you shared it. Update the gallery entry?` : `Share “${name}” to the public gallery?`)
       : await askPublishTerms();
     if (!ok) return;
     publishing = { ...publishing, [name]: true };
@@ -104,7 +105,10 @@
       let res = await publishPattern(pattern);
       // The terms changed since we checked (or the check failed): ask, then try once more.
       if (res.needsTerms && (await askPublishTerms())) res = await publishPattern(pattern);
-      if (res.ok) await loadGallery(); // refresh so it shows ✅ shared
+      if (res.ok) {
+        published = new Map(published).set(name, contentKey(pattern));
+        await loadGallery();
+      }
       else if (!res.needsTerms) alert('Share failed: ' + (res.error ?? 'unknown error'));
     } finally {
       const p = { ...publishing }; delete p[name]; publishing = p;
@@ -126,7 +130,7 @@
     else alert("Couldn't save that: " + (res.error ?? 'unknown error'));
   }
 
-  // 📋 Copy an IMPORTED/foreign pattern to make it your own (fork: fresh id, no author), so
+  // Copy an IMPORTED/foreign pattern to make it your own (fork: fresh id, no author), so
   // you can then Publish it. Local, no sign-in needed.
   async function handleCopy(pattern: SerializedPattern, event: Event) {
     event.stopPropagation();
@@ -193,14 +197,23 @@
     if (adoptedNames.has(`${g.author ?? ''}\u0000${g.name}`)) return 'update';
     return 'new';
   }
-  // Names I've published (gallery entries under my uid). Fetched on their own, since the
-  // gallery list is paged and mine may sit past the loaded rows; the loaded rows add to it at
-  // once so the button's ✅ state updates as soon as a publish refreshes the list.
-  let myPublished = new Set<string>();
-  $: publishedNames = new Set([
-    ...(myUid ? myPublished : []),
-    ...(myUid ? onlinePatterns.filter((g) => g.author === myUid).map((g) => g.name) : []),
-  ]);
+  // What I've published: name → content (gallery entries under my uid). Fetched on its own, since
+  // the gallery list is paged and mine may sit past the loaded rows. Null = not known (loading, or
+  // the gallery can't be reached), and then no gallery button shows.
+  let published: Map<string, string> | null = null;
+  let publishedFor: string | null | undefined = undefined;
+  $: if (myUid !== publishedFor) { publishedFor = myUid; published = null; loadPublished(); }
+  async function loadPublished() {
+    const uid = myUid;
+    const m = await myPublished().catch(() => null);
+    if (uid === myUid) published = m;
+  }
+  type ShareState = 'new' | 'changed' | 'shared' | 'unknown';
+  function shareStateOf(p: SerializedPattern, mine: Map<string, string> | null): ShareState {
+    const theirs = mine?.get(p.meta?.name ?? '');
+    if (!mine) return 'unknown';
+    return theirs === undefined ? 'new' : theirs === contentKey(p) ? 'shared' : 'changed';
+  }
 
   const galleryEnabled = isSupabaseConfigured();
   let gallerySort: GallerySort = 'top';
@@ -217,7 +230,7 @@
     const seq = ++gallerySeq; // drop responses that a newer search/sort has superseded
     galleryLoading = true;
     galleryError = '';
-    if (!more) myPublishedNames().then((n) => (myPublished = n));
+    if (!more) loadPublished();
     try {
       // A refresh (after a publish or an import) keeps as many rows as were showing.
       const limit = more ? GALLERY_PAGE : Math.max(GALLERY_PAGE, onlinePatterns.length);
@@ -289,6 +302,7 @@
     try {
       const res = await unpublishPattern(g.id);
       if (!res.ok) alert(`Couldn't unpublish: ${res.error}`);
+      else if (published) { const m = new Map(published); m.delete(g.name); published = m; }
       await loadGallery();
     } finally {
       const b = { ...galleryBusy }; delete b[g.id]; galleryBusy = b;
@@ -561,7 +575,7 @@
 <main class="patterns-page" onclick={handleDocumentClick}>
   <div class="header">
     <h1 class="page-title">Patterns</h1>
-    <p class="page-subtitle">Tap to select • 🖐️ interact • ✏️ edit • 🔗 share • 🗑️ delete</p>
+    <p class="page-subtitle">Tap to select • 🖐️ interact • ✏️ edit • 🗑️ delete</p>
     <p class="page-subtitle">Import patterns from the “New From Devices” and “Online” sections below.</p>
   </div>
 
@@ -632,60 +646,58 @@
               <h3 class="pattern-name">{shownName}</h3>
             </div>
             
-            <div class="action-buttons">
+            <div class="icon-row">
+              <button
+                class="icon-button"
+                onclick={(e) => handleInteractTap(pattern, e)}
+                aria-label="Interact with {patternName}"
+                title="Interact"
+              >🖐️</button>
+              <button
+                class="icon-button"
+                onclick={(e) => handleEditTap(pattern, e)}
+                aria-label="Edit {patternName}"
+                title="Edit pattern"
+              >✏️</button>
+              <button
+                class="icon-button delete-button-visible"
+                onclick={(e) => handleDeleteTap(pattern, e)}
+                aria-label="Delete {patternName}"
+                title="Delete pattern"
+              >🗑️</button>
+            </div>
+
+            <!-- What can be done with it on the devices and in the gallery: a button when there's
+                 something to do (amber: a copy there is behind this one), else plain text. -->
+            <div class="action-row">
               {#if connectedList.length > 0}
-                {@const synced = syncedCountFor($deviceLibraries, pattern, connectedIds)}
-                <button
-                  class="sync-button"
-                  class:allsynced={synced === connectedList.length}
-                  class:syncing={syncing[patternName]}
-                  disabled={syncing[patternName]}
-                  onclick={(e) => handleSyncTap(pattern, e)}
-                  aria-label="Sync {patternName} to all connected devices"
-                  title="Store the current version on all connected devices"
-                >
-                  {#if syncing[patternName]}Syncing…{:else}{synced === connectedList.length ? '✓ ' : ''}{synced}/{connectedList.length} synced{/if}
-                </button>
-              {/if}
-              <div class="icon-row">
-                <button
-                  class="interact-button"
-                  onclick={(e) => handleInteractTap(pattern, e)}
-                  aria-label="Interact with {patternName}"
-                  title="Interact"
-                >🖐️</button>
-                <button
-                  class="edit-button"
-                  onclick={(e) => handleEditTap(pattern, e)}
-                  aria-label="Edit {patternName}"
-                  title="Edit pattern"
-                >✏️</button>
-                {#if pattern.meta?.author}
-                  <!-- Imported/foreign pattern → Copy to make it yours (then it can be published). -->
-                  <button
-                    class="edit-button"
-                    onclick={(e) => handleCopy(pattern, e)}
-                    aria-label="Copy {patternName} to make it yours"
-                    title="Copy to make it yours"
-                  >📋</button>
+                {@const onDevices = deviceStateOf($deviceLibraries, pattern, connectedIds)}
+                {@const devices = connectedList.length === 1 ? 'device' : 'devices'}
+                {#if syncing[patternName]}
+                  <span class="action-note">Syncing…</span>
+                {:else if onDevices === 'current'}
+                  <span class="action-note">{connectedList.length === 1 ? 'On device' : 'On all devices'}</span>
                 {:else}
-                  <!-- Owned pattern → Publish (or re-publish) to the online gallery. -->
-                  <button
-                    class="edit-button"
-                    class:published={publishedNames.has(patternName)}
-                    disabled={publishing[patternName]}
-                    onclick={(e) => handlePublish(pattern, e)}
-                    aria-label="Share {patternName} online"
-                    title={publishedNames.has(patternName) ? "Shared online — tap to update" : "Share online"}
-                  >{publishing[patternName] ? "⏳" : (publishedNames.has(patternName) ? "✅" : "🔗")}</button>
+                  <button class="action-button" class:behind={onDevices === 'older'} onclick={(e) => handleSyncTap(pattern, e)}>
+                    {onDevices === 'older' ? `Update on ${devices}` : `Sync to ${devices}`}
+                  </button>
                 {/if}
-                <button
-                  class="delete-button-visible"
-                  onclick={(e) => handleDeleteTap(pattern, e)}
-                  aria-label="Delete {patternName}"
-                  title="Delete pattern"
-                >🗑️</button>
-              </div>
+              {/if}
+              {#if pattern.meta?.author}
+                <!-- Imported: a copy is your own, which can then be shared. -->
+                <button class="action-button" onclick={(e) => handleCopy(pattern, e)}>Copy to customize</button>
+              {:else if galleryEnabled}
+                {@const share = shareStateOf(pattern, published)}
+                {#if publishing[patternName]}
+                  <span class="action-note">{share === 'changed' ? 'Updating…' : 'Sharing…'}</span>
+                {:else if share === 'shared'}
+                  <span class="action-note">In gallery</span>
+                {:else if share !== 'unknown'}
+                  <button class="action-button" class:behind={share === 'changed'} onclick={(e) => handlePublish(pattern, e)}>
+                    {share === 'changed' ? 'Update gallery entry' : 'Share to gallery'}
+                  </button>
+                {/if}
+              {/if}
             </div>
           </div>
           
@@ -786,7 +798,7 @@
       {:else if galleryLoading && onlinePatterns.length === 0}
         <p class="section-empty">Loading…</p>
       {:else if onlinePatterns.length === 0}
-        <p class="section-empty">{gallerySearch.trim() ? 'No patterns match that search.' : gallerySort === 'review' ? 'No reported patterns to review.' : 'Nothing published yet. Share one of yours with 🔗 above.'}</p>
+        <p class="section-empty">{gallerySearch.trim() ? 'No patterns match that search.' : gallerySort === 'review' ? 'No reported patterns to review.' : 'Nothing published yet. Share one of yours above.'}</p>
       {/if}
       {#each onlinePatterns as g (g.id)}
         {@const st = galleryState(g)}
@@ -1016,8 +1028,9 @@
   .pattern-content {
     display: flex;
     align-items: center;
-    padding: 1rem;
-    gap: 1rem;
+    flex-wrap: wrap;
+    padding: 0.85rem 1rem;
+    gap: 0.7rem 1rem;
     transition: transform 0.3s ease;
     background: transparent;
     position: relative;
@@ -1059,49 +1072,22 @@
     font-weight: 600;
     color: #f9fafb;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    /* Up to two lines, then … */
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow-wrap: anywhere;
   }
   
   /* Removed .pattern-info as we no longer show node counts */
   
-  /* Two rows: the N-Synced pill on top, the icon actions below. Tighter than before to
-     keep the (now busier) row compact. */
-  .action-buttons {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.35rem;
-    flex-shrink: 0;
-  }
   .icon-row {
     display: flex;
     gap: 0.35rem;
-    justify-content: flex-end;
+    flex-shrink: 0;
   }
-
-  .sync-button {
-    background: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.25);
-    color: #e5e7eb;
-    padding: 0.25rem 0.5rem;
-    border-radius: 8px;
-    cursor: pointer;
-    font-size: 0.72rem;
-    font-weight: 600;
-    white-space: nowrap;
-    transition: all 0.2s ease;
-  }
-  .sync-button:hover { background: rgba(255, 255, 255, 0.2); }
-  .sync-button.allsynced {
-    background: rgba(16, 185, 129, 0.2);
-    border-color: rgba(52, 211, 153, 0.5);
-    color: #6ee7b7;
-  }
-  .sync-button.syncing { opacity: 0.6; cursor: default; }
-  .sync-button:disabled { cursor: default; }
-
-  .interact-button, .edit-button, .delete-button-visible {
+  .icon-button {
     background: rgba(255, 255, 255, 0.1);
     border: 1px solid rgba(255, 255, 255, 0.2);
     padding: 0.35rem;
@@ -1113,15 +1099,42 @@
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
     backdrop-filter: blur(8px);
   }
-
-  .interact-button:hover, .edit-button:hover, .delete-button-visible:hover {
+  .icon-button:hover {
     background: rgba(255, 255, 255, 0.2);
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
   }
-  .edit-button.published {
-    background: rgba(16, 185, 129, 0.25);
-    border-color: rgba(52, 211, 153, 0.5);
+
+  /* On its own line under the name: up to two equal halves. */
+  .action-row {
+    flex: 1 0 100%;
+    display: flex;
+    gap: 0.5rem;
   }
+  .action-row:empty { display: none; }
+  .action-button, .action-note {
+    flex: 1 1 0;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 0.45rem 0.25rem;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 0.8rem;
+    line-height: 1.2;
+    text-align: center;
+  }
+  .action-button {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.25);
+    color: #f3f4f6;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+  }
+  .action-button:hover { background: rgba(255, 255, 255, 0.2); }
+  .action-button.behind { background: #f59e0b; border-color: #f59e0b; color: #1f2937; }
+  .action-button.behind:hover { background: #fbbf24; }
+  .action-note { color: rgba(255, 255, 255, 0.65); }
 
   .delete-button-visible {
     background: rgba(239, 68, 68, 0.2);

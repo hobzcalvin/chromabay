@@ -13,7 +13,7 @@ import type { SerializedPattern } from '$lib/patternSerializer';
 import { playedKey } from '$lib/devicePattern';
 
 // deviceId -> the patterns stored on that device (may include stale entries for devices that
-// have since disconnected; consumers scope to the connected set — see syncedCountFor).
+// have since disconnected; consumers scope to the connected set — see deviceStateOf).
 export const deviceLibraries = writable<Record<string, SerializedPattern[]>>({});
 export const deviceLibrariesLoading = writable(false);
 
@@ -126,7 +126,7 @@ async function refresh(opts: { force?: boolean; only?: string[] }): Promise<void
 }
 
 // Optimistically record that `pattern` was just pushed into these devices' libraries, so the
-// "N synced" counts update INSTANTLY without a full LIBRARY_DUMP re-pull (which is slow and
+// device buttons update INSTANTLY without a full LIBRARY_DUMP re-pull (which is slow and
 // made the sync button feel unresponsive). Only call for devices whose push actually
 // succeeded. Replaces the copy with the same name, or adds it; a real re-dump later reconciles.
 export function markSyncedLocally(deviceIds: Iterable<string>, pattern: SerializedPattern): void {
@@ -172,15 +172,18 @@ export function clearDeviceLibraryLocally(deviceId: string): void {
   deviceLibraries.update((libs) => ({ ...libs, [deviceId]: [] }));
 }
 
-/** How many of the given (connected) devices hold this pattern as it is now, not an older version. */
-export function syncedCountFor(
+/** Where a pattern stands on the given (connected) devices: some hold an older version, some don't
+ *  have it, or all hold it as it is now. */
+export function deviceStateOf(
   libs: Record<string, SerializedPattern[]>,
   pattern: SerializedPattern,
   connectedIds: Iterable<string>,
-): number {
-  let n = 0;
+): 'older' | 'missing' | 'current' {
+  let missing = false;
   for (const id of connectedIds) {
-    if ((libs[id] ?? []).some((p) => p.meta?.name === pattern.meta?.name && playedKey(p) === playedKey(pattern))) n++;
+    const theirs = (libs[id] ?? []).find((p) => p.meta?.name === pattern.meta?.name);
+    if (!theirs) missing = true;
+    else if (playedKey(theirs) !== playedKey(pattern)) return 'older';
   }
-  return n;
+  return missing ? 'missing' : 'current';
 }

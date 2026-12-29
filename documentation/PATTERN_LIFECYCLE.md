@@ -40,8 +40,12 @@ Sections, top to bottom:
 
 1. **My Patterns** — the set saved locally and/or online (your library). May or may not match
    what's on connected devices (a pattern can be "0 synced"). Per-pattern buttons:
-   - **`N Synced`** — a combined **indicator + button**: shows how many connected devices
-     currently have this pattern; tapping it syncs it to *all* connected devices (count → all).
+   - **Devices button** (hidden with none connected): `Sync to devices` when one lacks the pattern,
+     amber `Update on devices` when one has an older version, plain `On all devices` when done.
+     Tapping it stores the pattern on *all* connected devices.
+   - **Gallery button**: `Share to gallery`; amber `Update gallery entry` when your copy differs
+     from what you published; plain `In gallery` when it's the same; `Copy to customize` on an
+     import. Hidden while what you've published isn't known.
    - **Interact (🖐️)**, **Edit (✏️)**.
    - **Delete (🗑️)** — deletes from your library **and from all devices**.
    - UI is crowded → **two rows** of buttons, **less padding** around text/emoji.
@@ -74,8 +78,8 @@ Sections, top to bottom:
 - **Editing edits it in your library and on connected devices.** Your other signed-in clients
   follow; an open editor reloads. A save happens only when the content changed, so looking at a
   pattern never makes that copy the newest. Disconnected devices keep the old version until the
-  pattern is selected with them connected, or synced; `N synced` counts only up-to-date copies.
-- **The gallery copy changes only when you publish again** (✅ on the pattern).
+  pattern is selected with them connected, or synced; the devices button says when a copy is older.
+- **The gallery copy changes only when you publish again** (`Update gallery entry`).
 - **Updating an import you've edited** (the author published a new version) keeps your version as
   "Name (my version)" and updates the original in place.
 - **Renaming an import** replaces it with a pattern of your own; **renaming or saving onto a name

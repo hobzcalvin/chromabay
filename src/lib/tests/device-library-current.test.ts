@@ -15,7 +15,7 @@ vi.mock('$lib/deviceSync', () => ({ syncCore: vi.fn(), syncLibrary: vi.fn(async 
 vi.mock('$lib/flowStore', () => ({ selectPattern: vi.fn(), markPatternClean: vi.fn() }));
 const { connectedDevices } = await import('../stores/deviceStore');
 const { patterns, currentPattern, renameCurrentPattern } = await import('../stores/patternsStore');
-const { deviceLibraries, syncedCountFor, refreshDeviceLibraries, markSyncedLocally } = await import('../stores/deviceLibraryStore');
+const { deviceLibraries, deviceStateOf, refreshDeviceLibraries, markSyncedLocally } = await import('../stores/deviceLibraryStore');
 const { cycleEnabled } = await import('../stores/cycleStore');
 const { get } = await import('svelte/store');
 await import('../deviceSession');
@@ -54,9 +54,12 @@ test('changing a value and changing it back leaves the device on the first value
   for (const v of [1, 2, 1]) { choose(pat('Wave', v)); await settle(); }
   expect(calls).toEqual(['lib a Wave 1', 'lib a Wave 2', 'lib a Wave 1']);
 });
-test('"N synced" counts only the current version, whatever the key order', () => {
+test('where a pattern stands on the devices, whatever the key order', () => {
   const same = { meta: { output: 0, name: 'Fire' }, nodes: [{ p: { v: 2 }, o: 0, t: 'gradient' }] } as any;
-  expect(syncedCountFor({ a: [pat('Fire', 1)], b: [same] }, pat('Fire', 2), ['a', 'b'])).toBe(1);
+  const of = (...libs: any[][]) => deviceStateOf(Object.fromEntries(libs.map((l, i) => [i, l])), pat('Fire', 2), libs.map((_, i) => String(i)));
+  expect(of([same], [pat('Fire', 2)])).toBe('current');
+  expect(of([same], [])).toBe('missing');
+  expect(of([], [pat('Fire', 1)], [same])).toBe('older');
 });
 test('a push to a device whose list was never read does not pass for its whole list', async () => {
   connect('new'); stored.list = [pat('Theirs', 1), pat('Mine', 1)];
