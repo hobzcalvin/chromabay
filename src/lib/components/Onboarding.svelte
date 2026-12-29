@@ -72,7 +72,7 @@
       target: 'patterns',
       route: '/patterns',
       title: 'Pick a pattern',
-      body: () => 'Your pattern library, with live previews. Tap one to play it on every connected device, publish your own with 🔗, or import from the online gallery. With a device connected, Cycle rotates through the patterns synced to it.',
+      body: () => 'Your pattern library, with live previews. Tap one to play it on every connected device, share your own to the gallery, or import from it. With a device connected, Cycle rotates through the patterns synced to it.',
       task: {
         prepare: async () => { otherPattern = get(patterns).length > 1; },
         target: () =>

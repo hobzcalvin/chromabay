@@ -128,7 +128,10 @@ import { get } from 'svelte/store';
       // rather than the hue alone — otherwise dragging the saturation never writes anything.
       if (knob.kind === 'color' && knob.hexParam) {
         const hex = hueSatToHex(knob.value, knob.satValue ?? 255);
-        if (previousHexValues.get(key) !== hex) {
+        // A knob's first value came from the pattern: writing it back would only re-save it (and
+        // could shift a color the wheel can't show exactly).
+        if (!previousHexValues.has(key)) previousHexValues.set(key, hex);
+        else if (previousHexValues.get(key) !== hex) {
           setNodeParameter(knob.nodeId, knob.paramName, hex);
           previousHexValues.set(key, hex);
         }
@@ -137,7 +140,8 @@ import { get } from 'svelte/store';
       const previousValue = previousKnobValues.get(key);
 
       // Only update if the value actually changed
-      if (previousValue !== knob.value) {
+      if (!previousKnobValues.has(key)) previousKnobValues.set(key, knob.value);
+      else if (previousValue !== knob.value) {
         if (knob.kind === 'mod' && knob.modField) {
           // Drive one field of the automation live (shape is an integer index).
           const cur = getModulator(knob.nodeId, knob.paramName);
@@ -155,7 +159,8 @@ import { get } from 'svelte/store';
       // Color wheel also drives the saturation param.
       if (knob.kind === 'color' && knob.satParamName) {
         const sKey = `${knob.nodeId}-${knob.satParamName}`;
-        if (previousKnobValues.get(sKey) !== knob.satValue) {
+        if (!previousKnobValues.has(sKey)) previousKnobValues.set(sKey, knob.satValue ?? 255);
+        else if (previousKnobValues.get(sKey) !== knob.satValue) {
           setNodeParameter(knob.nodeId, knob.satParamName, knob.satValue ?? 255);
           previousKnobValues.set(sKey, knob.satValue ?? 255);
         }

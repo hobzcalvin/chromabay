@@ -75,6 +75,8 @@ export interface SerializedPattern {
     /** Content hash of the pattern as imported — if the current content still matches, it's
      *  "unchanged from the author" and isn't treated as your own copy. */
     sourceHash?: string;
+    /** canonicalHash of the content as imported from the gallery: tells whether you've edited it. */
+    baseHash?: string;
   };
 }
 

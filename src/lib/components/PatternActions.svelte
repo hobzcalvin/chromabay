@@ -186,6 +186,7 @@
     if (!renameName.trim()) return;
     
     // Check if name already exists
+    if (renameName.trim() === patternName) { showRenameDialog = false; return; }
     if (patternNameExists(renameName.trim())) {
       if (!confirm(`A pattern named "${renameName.trim()}" already exists. Do you want to overwrite it?`)) {
         return;

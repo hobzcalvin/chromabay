@@ -24,9 +24,9 @@ import {
 import { syncCore } from './deviceSync';
 import { connectedDevices, getConnectedDevicesList } from './stores/deviceStore';
 import { deviceLibraries, markSyncedLocally, markUnsyncedLocallyOn } from './stores/deviceLibraryStore';
-import { patterns, currentPattern, importLibraryPattern, loadPatterns } from './stores/patternsStore';
-import { cycleEnabled, adoptCycleState, applyCycleTo, connectedCycleList, normalizedCycleSettings } from './stores/cycleStore';
-import type { SerializedPattern } from './patternSerializer';
+import { patterns, currentPattern, importLibraryPattern, loadPatterns, setForkRenameHook } from './stores/patternsStore';
+import { cycleEnabled, adoptCycleState, applyCycleTo, connectedCycleList, normalizedCycleSettings, refreshCycleList } from './stores/cycleStore';
+import { storedKey } from './devicePattern';
 import { writable } from 'svelte/store';
 
 /** The last button gesture a device reported, for the Devices page to mention. */
@@ -115,9 +115,11 @@ const SAVE_SETTLE_MS = 3000;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let saving = false;
 let saveAgain = false;
-// What each device was last sent, so an unchanged pattern isn't written to its flash again.
-const lastSaved = new Map<string, string>();
-const fingerprint = (p: SerializedPattern) => JSON.stringify([p.meta?.name, p.meta?.output ?? 1, p.nodes]);
+// What each device was last sent, per name, so an unchanged pattern isn't written to its flash again.
+const lastSaved = new Map<string, Map<string, string>>();
+// Patterns edited since the last save, by id: moving on to another pattern before the save must
+// not leave the old version on the devices.
+const edited = new Set<string>();
 
 function scheduleLibrarySave(delayMs = SAVE_SETTLE_MS) {
   clearTimeout(saveTimer);
@@ -126,47 +128,70 @@ function scheduleLibrarySave(delayMs = SAVE_SETTLE_MS) {
 
 async function saveCurrentToLibraries() {
   if (saving) { saveAgain = true; return; }
-  const p = get(currentPattern);
-  const name = p?.meta?.name;
-  if (!p || !name || !p.nodes?.length) return;
+  const cur = get(currentPattern);
+  const todo = get(patterns).filter((p) => p.meta?.id && p.meta.id !== cur?.meta?.id && edited.has(p.meta.id));
+  if (cur) todo.push(cur);
+  edited.clear();
   saving = true;
+  let namesChanged = false;
   try {
-    const fp = fingerprint(p);
-    const libs = get(deviceLibraries);
     for (const id of connectedIds()) {
-      if (lastSaved.get(id) === fp) continue;
-      const theirs = (libs[id] ?? []).find((x) => x.meta?.name === name);
-      if (theirs && fingerprint(theirs) === fp) { lastSaved.set(id, fp); continue; }
-      try {
-        await sendSinglePatternToDevice(id, p);
-        lastSaved.set(id, fp);
-        markSyncedLocally([id], p);
-      } catch (e) {
-        console.warn('[session] saving the current pattern to', id, 'failed:', e);
+      const sent = lastSaved.get(id) ?? new Map<string, string>();
+      lastSaved.set(id, sent);
+      for (const p of todo) {
+        const name = p.meta?.name;
+        if (!name || !p.nodes?.length) continue;
+        const key = storedKey(p);
+        if (sent.get(name) === key) continue;
+        const theirs = (get(deviceLibraries)[id] ?? []).find((x) => x.meta?.name === name);
+        if (theirs && storedKey(theirs) === key) { sent.set(name, key); continue; }
+        try {
+          await sendSinglePatternToDevice(id, p);
+          sent.set(name, key);
+          markSyncedLocally([id], p);
+          if (!theirs) namesChanged = true;
+        } catch (e) {
+          console.warn('[session] saving', name, 'to', id, 'failed:', e);
+        }
       }
     }
+    if (namesChanged) await refreshCycleList();
   } finally {
     saving = false;
     if (saveAgain) { saveAgain = false; scheduleLibrarySave(); }
   }
 }
 
-// Picked or edited: save it to the devices once things settle. Renamed (same id, new name):
-// take the old name off them, or it would stay in their cycle as a separate pattern.
+// A renamed pattern's old name would stay in the devices' cycle as a separate pattern: take it off
+// (unless another pattern in My Patterns has that name).
+function removeOldName(old: string) {
+  if (get(patterns).some((p) => p.meta?.name === old)) return;
+  for (const dev of connectedIds()) {
+    lastSaved.get(dev)?.delete(old);
+    deletePatternOnDevice(dev, old)
+      .then(() => markUnsyncedLocallyOn(dev, old))
+      .catch((e) => console.warn('[session] removing renamed pattern failed', dev, e));
+  }
+}
+setForkRenameHook(removeOldName); // a renamed import gets a new id, which looks like a switch below
+
+// Picked or edited: save it to the devices once things settle. Renamed: same id, new name.
 let lastId: string | undefined;
 let lastName: string | undefined;
+let lastKey: string | undefined;
 currentPattern.subscribe((p) => {
   const id = p?.meta?.id, name = p?.meta?.name;
-  if (id && id === lastId && lastName && name && name !== lastName) {
-    const old = lastName;
-    for (const dev of connectedIds()) {
-      deletePatternOnDevice(dev, old)
-        .then(() => markUnsyncedLocallyOn(dev, old))
-        .catch((e) => console.warn('[session] removing renamed pattern failed', dev, e));
-    }
+  const key = p ? storedKey(p) : undefined;
+  const connected = connectedIds().length > 0;
+  if (id && id === lastId) {
+    if (lastName && name && name !== lastName) removeOldName(lastName);
+    if (connected && (key !== lastKey || name !== lastName)) edited.add(id);
+  } else if (name) {
+    // Newly picked: check the device's list again, it may have been removed there since.
+    for (const sent of lastSaved.values()) sent.delete(name);
   }
-  lastId = id; lastName = name;
-  if (p && connectedIds().length) scheduleLibrarySave();
+  lastId = id; lastName = name; lastKey = key;
+  if (p && connected) scheduleLibrarySave();
 });
 
 // A device that leaves may come back with its library changed by someone else.

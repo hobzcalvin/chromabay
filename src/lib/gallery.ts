@@ -1,8 +1,7 @@
 // Online pattern gallery (documentation/PATTERN_LIFECYCLE.md). Author-scoped: patterns show as
 // "Name · by author"; publishing upserts by (author, name). Importing copies into your
-// library attributed to the original author — editing it (which rebuilds meta without
-// `author`) makes it yours, so an *unchanged* import stays "by <author>" and isn't a
-// second copy you own. Adopting also registers an upvote. Public read; publish needs auth.
+// library attributed to the original author, also after you edit it; renaming or copying it
+// makes it yours. Adopting also registers an upvote. Public read; publish needs auth.
 // Moderation (reports, blocked words, publishing terms): documentation/GALLERY_MODERATION.md.
 import { get } from 'svelte/store';
 import { supabase } from './supabase';
@@ -11,7 +10,7 @@ import { importLibraryPattern, updateImportedPattern } from './stores/patternsSt
 import type { SerializedPattern } from './patternSerializer';
 
 export { contentHash } from './patternHash';
-import { contentHash } from './patternHash';
+import { canonicalHash, contentHash, contentKey } from './patternHash';
 
 export type GalleryPattern = {
   id: string;
@@ -62,10 +61,15 @@ export async function publishPattern(p: SerializedPattern): Promise<{ ok: boolea
   if (!supabase) return { ok: false, error: 'Cloud not configured' };
   const uid = get(authUser)?.id;
   if (!uid) return { ok: false, error: 'Sign in to publish' };
+  const name = p.meta?.name || 'Untitled';
+  // Publishing the same content again keeps its hash: the hash depends on key order, and a new one
+  // would offer everyone who imported it an update that changes nothing.
+  const { data: before } = await supabase.from('patterns').select('blob,content_hash').eq('author', uid).eq('name', name).maybeSingle();
+  const same = before?.content_hash && before.blob && contentKey(before.blob) === contentKey(p);
   const { error } = await supabase
     .from('patterns')
     .upsert(
-      { author: uid, name: p.meta?.name || 'Untitled', blob: p, content_hash: await contentHash(p) },
+      { author: uid, name, blob: p, content_hash: same ? before.content_hash : await contentHash(p) },
       { onConflict: 'author,name' },
     );
   if (!error) return { ok: true };
@@ -171,16 +175,19 @@ export async function moderatePattern(id: string, action: 'approve' | 'remove'):
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
-/** Names of the signed-in user's own gallery entries, however far down the gallery they sit. */
-export async function myPublishedNames(): Promise<Set<string>> {
+/**
+ * The signed-in user's own gallery entries, however far down the gallery they sit: name → what is
+ * published (contentKey), to compare with the copy in My Patterns. Null if they couldn't be read.
+ */
+export async function myPublished(): Promise<Map<string, string> | null> {
   const uid = get(authUser)?.id;
-  if (!supabase || !uid) return new Set();
-  const { data, error } = await supabase.from('patterns').select('name').eq('author', uid);
+  if (!supabase || !uid) return new Map();
+  const { data, error } = await supabase.from('patterns').select('name,blob').eq('author', uid);
   if (error) {
-    console.warn('[gallery] my published names failed:', error.message);
-    return new Set();
+    console.warn('[gallery] my published patterns failed:', error.message);
+    return null;
   }
-  return new Set((data || []).map((r: any) => r.name));
+  return new Map((data || []).map((r: any) => [r.name, contentKey(r.blob ?? {})]));
 }
 
 /** Remove one of YOUR published patterns from the gallery (RLS: author only). */
@@ -220,7 +227,7 @@ export async function upvoteSharedIfPublished(p: SerializedPattern): Promise<voi
 export async function importGalleryPattern(
   g: GalleryPattern,
   opts: { upvote?: boolean } = {},
-): Promise<{ name: string; collided: boolean }> {
+): Promise<{ name: string; collided: boolean; keptAs?: string }> {
   const incoming: SerializedPattern = {
     nodes: g.blob?.nodes ?? [],
     meta: {
@@ -230,10 +237,11 @@ export async function importGalleryPattern(
       sourceHash: g.content_hash ?? undefined,
     },
   };
-  // A newer version of something you imported (and haven't edited) replaces that copy rather
-  // than landing next to it as "Name 2".
+  incoming.meta.baseHash = await canonicalHash(incoming);
+  // A newer version of something you imported replaces that copy rather than landing next to it
+  // as "Name 2". If you had edited it, your version is kept under another name (keptAs).
   const updated = await updateImportedPattern(incoming);
-  const res = updated ? { name: updated.name, collided: false } : await importLibraryPattern(incoming);
+  const res = updated ? { ...updated, collided: false } : await importLibraryPattern(incoming);
   // Adopting a pattern is an upvote (idempotent per user).
   const uid = get(authUser)?.id;
   if (supabase && uid && opts.upvote !== false) {
