@@ -1,7 +1,7 @@
 {
-  "version": "1.3.485",
-  "downloadUrl": "https://chromabay.app/live-update-1.3.485.zip",
-  "buildDate": "2026-12-29T08:05:57Z",
-  "commitHash": "032f9d1b4df51637fd627c152008de047684d611",
-  "commitMessage": "Buttons: any number, each with its own click, double-click and long-press action"
+  "version": "1.3.486",
+  "downloadUrl": "https://chromabay.app/live-update-1.3.486.zip",
+  "buildDate": "2026-12-29T08:23:33Z",
+  "commitHash": "af9fe38105f453d41cc07519ac0a9dc1a89696ae",
+  "commitMessage": "A pattern picked with a button survives a power cycle"
 }
