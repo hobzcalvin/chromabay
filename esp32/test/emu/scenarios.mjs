@@ -635,7 +635,7 @@ export const scenarios = [
 
   {
     name: 'button-cycle',
-    what: 'the button (GPIO42 on the S3) while cycling: a double click moves the cycle on one pattern and keeps cycling; a long press turns cycling off; each notifies BUTTON_EVENT',
+    what: 'the button (GPIO42 on the S3) while cycling: a double click moves the cycle on one pattern and keeps cycling; a long press turns cycling off; each notifies BUTTON_EVENT; the pattern it stopped on is back after a reboot',
     async run() {
       const h = await handles(S3);
       const ps = need(h, 'PATTERN_SYNC'), T = need(h, 'TIMESTAMP_SYNC').handle, E = need(h, 'BUTTON_EVENT'), I = need(h, 'DEVICE_INFO').handle;
@@ -645,14 +645,16 @@ export const scenarios = [
         .write(3.1, need(h, 'BRIGHTNESS').handle, [255]);
       pushPattern(sc, 3.2, h, A, true);
       pushPattern(sc, 3.2, h, B, true);
+      pushPattern(sc, 3.2, h, solid('Btn_Live', 96), false); // what the app last showed
       sc.awaitNotify(3.2, ps.handle, 2)
         .write(5.0, T, timestampSync(1, Date.UTC(2026, 0, 1) + 1000))                 // slot 0 of a 60 s cycle: A
         .write(5.1, need(h, 'PLAYLIST_SYNC').handle, playlistSync(true, 60000, 0))
         .at(6.0, `${PIN} 0`).at(6.06, `${PIN} 1`).at(6.16, `${PIN} 0`).at(6.22, `${PIN} 1`) // double click
         .at(7.5, `${PIN} 0`).at(8.6, `${PIN} 1`)                                          // long press
-        .readLong(9.0, I);
-      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 9.5 });
-      checkHealthy(run);
+        .readLong(9.0, I).reboot(10.0).connect(14.0).mtu(14.05, 517).readLong(14.3, I);
+      const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: 14.7 });
+      checkHealthy(run, { expectedResets: 1 });
+      check(json(run, oneRead(run, I, 14.3), 'device info after reboot').pat === 'Btn_B', 'after the reboot it should play the pattern cycling stopped on', run);
       check(run.has('Button pin: 42'), 'the S3 build did not set up its default button on GPIO42', run);
       const events = run.bleOf('notify').filter((n) => n.handle === E.handle).map((n) => n.value.toString('utf8'));
       check(events.join(' ') === 'next cycle', `BUTTON_EVENT notifications: ${events.join(' ') || 'none'} (want "next cycle")`, run);
@@ -984,7 +986,7 @@ export const scenarios = [
 
   {
     name: 'buttons',
-    what: 'BUTTONS_CONFIG: two buttons on their own pins do different things (previous / next pattern, brightness, on/off, hold to dim), at the set double-click speed; a pin the LEDs use and a repeated pin are refused with a reason; the old BUTTON_PIN still moves the first button; all of it survives a reboot',
+    what: 'BUTTONS_CONFIG: two buttons on their own pins do different things (previous / next pattern, brightness, on/off, hold to dim), at the set double-click speed; a pin the LEDs use and a repeated pin are refused with a reason; the old BUTTON_PIN still moves the first button; all of it, and the pattern a button picked, survives a reboot',
     async run() {
       const h = await handles(S3);
       const C = need(h, 'BUTTONS_CONFIG').handle, P = need(h, 'BUTTON_PIN').handle, B = need(h, 'BRIGHTNESS').handle;
@@ -996,6 +998,7 @@ export const scenarios = [
       const sc = new Script().at(0.5, 'gpio 42 1').at(0.5, 'gpio 17 1').at(0.5, 'gpio 18 1').at(0.5, 'gpio 21 1')
         .connect(CONNECT).mtu(3.05, 517).subscribe(3.1, ps.ccc).subscribe(3.1, E.ccc).write(3.1, B, [255]).readLong(3.12, C);
       for (const n of ['P_A', 'P_B', 'P_C']) pushPattern(sc, 3.2, h, solid(n, 0), true);
+      pushPattern(sc, 3.2, h, solid('P_Live', 96), false); // what the app last showed
       sc.awaitNotify(3.2, ps.handle, 3)
         // 17: click previous, double random, hold dim. 18: click on/off, nothing else. 8 is the LED pin; 17 again.
         .write(5.0, C, cfg(500, [17, 6, 9, 3], [18, 8, 0, 0], [8, 1, 1, 1], [17, 5, 5, 5])).readLong(5.3, C);
@@ -1007,7 +1010,7 @@ export const scenarios = [
       press(sc, 18, 9.5); sc.readLong(9.7, B);
       press(sc, 17, 10.0, 1300); sc.readLong(11.5, B);       // hold 1.3 s: one step at 0.8 s, then a repeat
       press(sc, 42, 11.6); press(sc, 21, 11.8);              // not buttons (any more)
-      sc.write(12.4, P, '21').readLong(12.7, C).reboot(REBOOT).connect(BACK).mtu(BACK + 0.05, 517).readLong(BACK + 0.3, C).readLong(BACK + 0.35, P);
+      sc.write(12.4, P, '21').readLong(12.7, C).reboot(REBOOT).connect(BACK).mtu(BACK + 0.05, 517).readLong(BACK + 0.3, C).readLong(BACK + 0.35, P).readLong(BACK + 0.4, I);
       const run = await runEmu({ name: this.name, images: build(S3), ble: true, board: 'atech14', script: sc, seconds: BACK + 0.8 });
       checkHealthy(run, { expectedResets: 1 });
       const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -1034,6 +1037,8 @@ export const scenarios = [
       const again = json(run, oneRead(run, C, BACK + 0.3), 'buttons after reboot');
       check(eq(again.b, moved.b) && again.gap === 500, () => `buttons after reboot: ${JSON.stringify(again)}`, run);
       check(oneRead(run, P, BACK + 0.35).toString() === '21', 'BUTTON_PIN after reboot', run);
+      const back = json(run, oneRead(run, I, BACK + 0.4), 'device info after reboot').pat;
+      check(back === p2, `after the reboot it should play the pattern the button picked (${p2}), got ${back}`, run);
     },
   },
 

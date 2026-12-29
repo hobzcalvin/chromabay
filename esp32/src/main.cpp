@@ -379,6 +379,10 @@ static String patternSaveName;   // pattern name captured at receive, used to ke
 static bool patternSaveDirty = false;
 static uint32_t patternSaveChangedAtMs = 0;
 static const uint32_t PATTERN_SAVE_DEBOUNCE_MS = 2000;
+// The pattern on the LEDs was loaded from the library (a button, or the cycle) after the power-on
+// copy was last written, so that copy is of an earlier one. See processPatternFlashSave.
+static bool bootCopyStale = false;
+static uint32_t bootCopyStaleAtMs = 0;
 // false = "current only" (a Live push — persisted as the boot pattern but NOT cycled);
 // true  = shown AND added to the library — only a push from an app too old to send the
 // top-level `lib` bool. An explicit lib=true (a sync) never gets here: it is stored without
@@ -2501,6 +2505,7 @@ static bool libLoadIndex(int idx) {
     f.close();
     bool ok = (r == mpLen) && patternRenderer->loadPatternFromMessagePack(buf, mpLen);
     free(buf);
+    if (ok) { bootCopyStale = true; bootCopyStaleAtMs = millis(); }
     return ok;
 }
 
@@ -2530,6 +2535,27 @@ static void saveBootCurrent(const uint8_t* msgpack, size_t size) {
     if (!f) return;
     f.write(msgpack, size);
     f.close();
+}
+// The same, from the library's copy of the pattern on the LEDs.
+static void saveBootCurrentFromLibrary() {
+    const int idx = patternRenderer ? libFind(String(patternRenderer->getCurrentPatternName())) : -1;
+    if (idx < 0) return; // deleted since
+    File f = LittleFS.open(libPath(idx), FILE_READ);
+    if (!f) return;
+    const size_t total = f.size();
+    uint8_t h[2] = { 0, 0 };
+    f.read(h, 2);
+    const size_t skip = h[0] | ((size_t)h[1] << 8); // [u16 nameLen][name][pattern]
+    if (total <= 2 + skip || !f.seek(2 + skip)) { f.close(); return; }
+    const size_t size = total - 2 - skip;
+    uint8_t* buf = (uint8_t*)malloc(size);
+    const bool ok = buf && f.read(buf, size) == size;
+    f.close();
+    if (ok) {
+        saveBootCurrent(buf, size);
+        Serial.printf("Power-on pattern: '%s'\n", libNames[idx].c_str());
+    }
+    free(buf);
 }
 static bool loadBootCurrent() {
     if (patternRenderer == nullptr || !LittleFS.exists(BOOT_CURRENT_FILE)) return false;
@@ -2865,6 +2891,7 @@ void processReceivedPattern() {
         patternSaveSize = size;
         patternSaveName = patternRenderer->getCurrentPatternName(); // key for the library upsert
         patternSaveDirty = true;
+        bootCopyStale = false; // this is what to come back to now
         patternSaveChangedAtMs = millis();
         buf = nullptr; // ownership transferred; don't free below
     } else {
@@ -2878,6 +2905,13 @@ void processReceivedPattern() {
 // pattern is already live in the renderer; this writes only the power-on-restore copy,
 // debounced so rapid edits don't hammer LittleFS.
 void processPatternFlashSave() {
+    // A button picked a library pattern, or cycling stopped on one: come back to that one after a
+    // power cycle. Not while cycling, which picks its own pattern at power-on (and would write
+    // flash at every step).
+    if (bootCopyStale && !cyclingActive && millis() - bootCopyStaleAtMs > PATTERN_SAVE_DEBOUNCE_MS) {
+        bootCopyStale = false;
+        saveBootCurrentFromLibrary();
+    }
     if (patternSaveDirty && (millis() - patternSaveChangedAtMs > PATTERN_SAVE_DEBOUNCE_MS)) {
         patternSaveDirty = false;
         if (patternSaveBuf && patternSaveSize > 0) {

@@ -223,22 +223,22 @@ export class Run {
  *   ized
  *
  * The firmware said "Pattern renderer initialized"; the console just doesn't show it on one
- * line. Seen on the C3 and S3 release images, intermittently. Here a line that has an
- * ESP-IDF-style log header ("[  1017][E][") somewhere other than at its start is cut there,
- * and what came before it is joined to the next line.
+ * line. Seen on the C3 and S3 release images, intermittently. ESP-IDF's own components log in
+ * another style ("E (1004) esp_littlefs: ..."), and in bursts: a failed mount puts several lines,
+ * some blank, in the middle of one of ours. So a line with a log header somewhere other than at
+ * its start is cut there, and what came before it is joined to the next line that isn't a log's.
  */
-const SPLICED_LOG = /\[\s*\d+\]\[[EWIDV]\]\[/;
-function rejoinSpliced(lines) {
+const LOG_HEADER = /\[\s*\d+\]\[[EWIDV]\]\[|[EWIDV] \(\d+\) [\w.-]+: /;
+export function rejoinSpliced(lines) {
   const out = [];
+  const startsLog = (l) => LOG_HEADER.exec(l)?.index === 0;
   for (let i = 0; i < lines.length; i++) {
-    const m = SPLICED_LOG.exec(lines[i]);
-    if (m && m.index > 0 && i + 1 < lines.length) {
-      out.push(lines[i].slice(0, m.index) + lines[i + 1]);
-      out.push(lines[i].slice(m.index));
-      i++;
-    } else {
-      out.push(lines[i]);
-    }
+    const m = LOG_HEADER.exec(lines[i]);
+    if (!m || m.index === 0) { out.push(lines[i]); continue; }
+    let j = i + 1;
+    while (j < lines.length && (lines[j] === '' || startsLog(lines[j]))) j++;
+    out.push(lines[i].slice(0, m.index) + (lines[j] ?? ''), lines[i].slice(m.index), ...lines.slice(i + 1, j));
+    i = j; // the line joined on
   }
   return out;
 }
