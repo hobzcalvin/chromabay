@@ -10,12 +10,16 @@ vi.mock('$lib/ble', () => ({
   deletePatternOnDevice: vi.fn(async (id: string, n: string) => { calls.push(`delete ${id} ${n}`); }),
   startButtonEventNotifications: vi.fn(async () => {}),
 }));
-const stored = vi.hoisted(() => ({ list: [] as any[] }));
-vi.mock('$lib/deviceSync', () => ({ syncCore: vi.fn(), syncLibrary: vi.fn(async () => ({ patterns: stored.list, complete: true })) }));
+const stored = vi.hoisted(() => ({ list: [] as any[], readMs: 0 }));
+vi.mock('$lib/deviceSync', () => ({ syncCore: vi.fn(), syncLibrary: vi.fn(async () => {
+  const patterns = stored.list; // what it holds when the read starts
+  if (stored.readMs) await new Promise((r) => setTimeout(r, stored.readMs));
+  return { patterns, complete: true };
+}) }));
 vi.mock('$lib/flowStore', () => ({ selectPattern: vi.fn(), markPatternClean: vi.fn() }));
 const { connectedDevices } = await import('../stores/deviceStore');
 const { patterns, currentPattern, renameCurrentPattern } = await import('../stores/patternsStore');
-const { deviceLibraries, deviceStateOf, refreshDeviceLibraries, markSyncedLocally } = await import('../stores/deviceLibraryStore');
+const { deviceLibraries, deviceStateOf, refreshDeviceLibraries, markSyncedLocally, markUnsyncedLocallyOn, savingToDevices, deviceLibrariesLoading } = await import('../stores/deviceLibraryStore');
 const { cycleEnabled } = await import('../stores/cycleStore');
 const { get } = await import('svelte/store');
 await import('../deviceSession');
@@ -81,4 +85,25 @@ test('a renamed import takes its old name off the device', async () => {
   choose(orig); await settle();
   await renameCurrentPattern('Mine'); await settle();
   expect(calls).toEqual(['lib a Imported 1', 'delete a Imported', 'lib a Mine 1']);
+});
+
+test('picking a pattern while the device\'s list is being read: syncing, then on the device', async () => {
+  connect('slow'); stored.readMs = 5000; stored.list = [pat('Fire', 1), pat('Gone', 1)];
+  const fire = pat('Fire', 2);
+  const state = () => deviceStateOf(get(deviceLibraries), fire, ['slow'], get(deviceLibrariesLoading));
+  try {
+    const read = refreshDeviceLibraries();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(state()).toBe('unknown'); // not "missing": it hasn't been read yet
+    choose(fire);
+    expect(get(savingToDevices).has('Fire')).toBe(true);
+    markUnsyncedLocallyOn('slow', 'Gone');
+    await settle();
+    expect(calls).toEqual(['lib slow Fire 2']);
+    expect(get(savingToDevices).size).toBe(0);
+    expect(state()).toBe('current');
+    await vi.advanceTimersByTimeAsync(5000); await read; // the read ends with the older copy
+    expect(state()).toBe('current');
+    expect(get(deviceLibraries).slow.map((p) => p.meta?.name)).toEqual(['Fire']);
+  } finally { stored.readMs = 0; }
 });
