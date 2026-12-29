@@ -1,7 +1,7 @@
 {
-  "version": "1.3.487",
-  "downloadUrl": "https://chromabay.app/live-update-1.3.487.zip",
-  "buildDate": "2026-12-29T08:36:23Z",
-  "commitHash": "f83ed278a99912168ab6a79dce47d889d9882a72",
-  "commitMessage": "Small WiFi build: fit its 1.5 MB slot again, with 36 KB to spare"
+  "version": "1.3.488",
+  "downloadUrl": "https://chromabay.app/live-update-1.3.488.zip",
+  "buildDate": "2026-12-29T15:41:30Z",
+  "commitHash": "42d2508943780105ae9a2a2128a6d691a933ff9c",
+  "commitMessage": "Firmware release: an older build can't replace a newer one"
 }
