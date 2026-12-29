@@ -1,7 +1,7 @@
 {
-  "version": "1.3.484",
-  "downloadUrl": "https://chromabay.app/live-update-1.3.484.zip",
-  "buildDate": "2026-12-28T21:58:25Z",
-  "commitHash": "872aef2d55a02dd7e874a7b2ab70277f498280ad",
-  "commitMessage": "WiFi: don't send in batches, which an eero loses after a restart"
+  "version": "1.3.485",
+  "downloadUrl": "https://chromabay.app/live-update-1.3.485.zip",
+  "buildDate": "2026-12-29T08:05:57Z",
+  "commitHash": "032f9d1b4df51637fd627c152008de047684d611",
+  "commitMessage": "Buttons: any number, each with its own click, double-click and long-press action"
 }
