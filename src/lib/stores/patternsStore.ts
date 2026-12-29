@@ -2,6 +2,7 @@ import { writable, get } from 'svelte/store';
 import { Preferences } from '@capacitor/preferences';
 import { Capacitor } from '@capacitor/core';
 import type { SerializedPattern } from '$lib/patternSerializer';
+import { canonicalHash, contentHash, contentKey } from '$lib/patternHash';
 
 // Current patterns store - now just array of SerializedPattern
 export const patterns = writable<SerializedPattern[]>([]);
@@ -115,6 +116,21 @@ async function addTombstone(id: string | undefined, ms: number): Promise<void> {
 export let onLibraryChanged: () => void = () => {};
 export function setLibraryChangeHook(fn: () => void) { onLibraryChanged = fn; }
 
+/** Set by flowStore. `flushEdits` saves an edit still waiting out the autosave delay: called
+ *  before anything changes or replaces the current pattern, or that edit would be lost (or
+ *  written over the next pattern). `reloadEditor` puts a pattern that replaced the current one
+ *  from outside (cloud sync) into the editor, or the next autosave would undo it. */
+let flushEdits: () => Promise<void> = async () => {};
+let reloadEditor: (p: SerializedPattern) => void = () => {};
+export function setEditorHooks(hooks: { flush: () => Promise<void>; reload: (p: SerializedPattern) => void }) {
+  flushEdits = hooks.flush;
+  reloadEditor = hooks.reload;
+}
+
+/** Called when renaming an import forked it (new id), so its old name can leave the devices. */
+let onForkRenamed: (oldName: string) => void = () => {};
+export function setForkRenameHook(fn: (oldName: string) => void) { onForkRenamed = fn; }
+
 // Calculate seconds since 12:00AM April 19 2025
 function getSecondsSinceApril19() {
   const april19 = new Date('2025-04-19T00:00:00.000Z');
@@ -175,6 +191,7 @@ export function createEmptyPattern(name?: string): SerializedPattern {
 // Load patterns from preferences/localStorage
 export async function loadPatterns() {
   try {
+    await flushEdits();
     const { value } = await storage.get({ key: PATTERNS_KEY });
     
     if (value) {
@@ -255,6 +272,9 @@ export async function savePattern(pattern: SerializedPattern) {
     const patternName = pattern.meta?.name || 'Unnamed Pattern';
     const existingIndex = indexOfPattern(existingPatterns, arrivedWithId ? pattern : null, patternName);
     if (existingIndex >= 0) {
+      // Overwritten by name: the replaced pattern is gone, or cloud sync would bring it back.
+      const replaced = existingPatterns[existingIndex].meta?.id;
+      if (replaced !== pattern.meta.id) await addTombstone(replaced, nowMs());
       existingPatterns[existingIndex] = pattern;
     } else {
       existingPatterns.push(pattern);
@@ -320,6 +340,7 @@ export async function saveCurrentPattern(serializedPattern: SerializedPattern, n
           // Dropping it here made imported patterns reappear in Online after just selecting them.
           author: current.meta?.author,
           sourceHash: current.meta?.sourceHash,
+          baseHash: current.meta?.baseHash,
         }
       };
 
@@ -344,6 +365,7 @@ export async function saveCurrentPattern(serializedPattern: SerializedPattern, n
 // Save As - create new pattern
 export async function saveAsPattern(serializedPattern: SerializedPattern, name: string) {
   try {
+    await flushEdits();
     const newPattern: SerializedPattern = {
       nodes: serializedPattern.nodes,
       meta: {
@@ -363,9 +385,10 @@ export async function saveAsPattern(serializedPattern: SerializedPattern, name: 
   }
 }
 
-// Rename current pattern
+// Rename current pattern. Another pattern that already has the new name is replaced.
 export async function renameCurrentPattern(newName: string) {
   try {
+    await flushEdits();
     const current = getCurrentPattern();
     
     if (!current) return;
@@ -393,11 +416,17 @@ export async function renameCurrentPattern(newName: string) {
         }
       };
 
+      const forked = !!current.meta?.id && current.meta.id !== updatedPattern.meta.id;
       existingPatterns[existingIndex] = updatedPattern;
-      await writeStored(existingPatterns);
+      const kept = existingPatterns.filter((p) => p === updatedPattern || p.meta?.name !== newName);
+      // Whatever is gone (the import this was forked from, a pattern it replaced) must stay gone.
+      if (forked) await addTombstone(current.meta.id, nowMs());
+      for (const p of existingPatterns) if (!kept.includes(p)) await addTombstone(p.meta?.id, nowMs());
+      await writeStored(kept);
 
       // Update stores
-      patterns.set(existingPatterns);
+      patterns.set(kept);
+      if (forked && oldName !== newName) onForkRenamed(oldName);
       currentPattern.set(updatedPattern);
       currentPatternName.set(newName);
       // Save the current pattern name to persist selection
@@ -414,6 +443,7 @@ export async function renameCurrentPattern(newName: string) {
 // Delete current pattern
 export async function deleteCurrentPattern() {
   try {
+    await flushEdits();
     const current = getCurrentPattern();
     
     if (!current) return;
@@ -449,12 +479,13 @@ export async function deleteCurrentPattern() {
   }
 }
 
-// Switch to a different pattern
-export async function switchToPattern(patternName: string) {
+// Switch to a different pattern: by id when given (names can repeat), else by name
+export async function switchToPattern(patternName: string, id?: string) {
   try {
+    await flushEdits();
     const allPatterns = get(patterns);
     
-    const pattern = allPatterns.find(p => p.meta?.name === patternName);
+    const pattern = (id && allPatterns.find(p => p.meta?.id === id)) || allPatterns.find(p => p.meta?.name === patternName);
     if (pattern) {
       currentPattern.set(pattern);
       currentPatternName.set(pattern.meta?.name || 'Unnamed Pattern');
@@ -490,6 +521,7 @@ export function patternNameExists(name: string): boolean {
 // Delete a pattern by name (for patterns list page)
 export async function deletePatternByName(patternName: string) {
   try {
+    await flushEdits();
     // Get current patterns
     const { value } = await storage.get({ key: PATTERNS_KEY });
     const existingPatterns: SerializedPattern[] = value ? JSON.parse(value) : [];
@@ -566,6 +598,7 @@ export async function importLibraryPattern(incoming: SerializedPattern): Promise
       updatedAt: nowMs(),
       author: incoming.meta?.author,
       sourceHash: incoming.meta?.sourceHash,
+      baseHash: incoming.meta?.baseHash,
     },
   };
   list.push(p);
@@ -575,27 +608,42 @@ export async function importLibraryPattern(incoming: SerializedPattern): Promise
   return { name, collided };
 }
 
+/** Has an import been changed since it came from the gallery? When that can't be told (imported
+ *  before `baseHash` was kept, and the hash doesn't match), says yes, so nothing is lost. */
+async function importWasEdited(p: SerializedPattern): Promise<boolean> {
+  if (p.meta?.baseHash) return (await canonicalHash(p)) !== p.meta.baseHash;
+  return (await contentHash(p)) !== p.meta?.sourceHash;
+}
+
 /**
- * Update an unmodified gallery import to the author's newer published version, in place: same
- * local id and name, new nodes and pinned `sourceHash`. Matches the copy by author + name among
- * patterns that still carry a `sourceHash` (an edited copy has dropped it and is yours, so it is
- * never overwritten). Returns null when there is no such copy, so the caller can import fresh.
+ * Update a gallery import to the author's newer published version, in place: same local id and
+ * name, new nodes and pinned `sourceHash`. If you had edited it, your version is kept next to it
+ * as "Name (my version)" (`keptAs`), still credited to its author. Matches by author + name among
+ * patterns that carry a `sourceHash`. Returns null when there is none, so the caller can import
+ * fresh.
  */
-export async function updateImportedPattern(incoming: SerializedPattern): Promise<{ name: string } | null> {
+export async function updateImportedPattern(incoming: SerializedPattern): Promise<{ name: string; keptAs?: string } | null> {
+  await flushEdits();
   const list = await readStored();
   const author = incoming.meta?.author;
   const name = incoming.meta?.name;
   const i = list.findIndex((p) => p.meta?.sourceHash && p.meta?.author === author && p.meta?.name === name);
   if (i < 0 || !name) return null;
   const old = list[i];
+  let keptAs: string | undefined;
+  if (contentKey(old) !== contentKey(incoming) && await importWasEdited(old)) {
+    keptAs = `${name} (my version)`;
+    for (let n = 2; list.some((p) => p.meta?.name === keptAs); n++) keptAs = `${name} (my version ${n})`;
+    list.push({ nodes: old.nodes, meta: { output: old.meta.output, name: keptAs, id: newId(), updatedAt: nowMs(), author } });
+  }
   list[i] = {
     nodes: incoming.nodes ?? [],
-    meta: { ...old.meta, output: incoming.meta?.output ?? 1, sourceHash: incoming.meta?.sourceHash, updatedAt: nowMs() },
+    meta: { ...old.meta, output: incoming.meta?.output ?? 1, sourceHash: incoming.meta?.sourceHash, baseHash: incoming.meta?.baseHash, updatedAt: nowMs() },
   };
   await writeStored(list);
   patterns.set(list);
   onLibraryChanged();
-  return { name };
+  return { name, keptAs };
 }
 
 /**
@@ -606,6 +654,7 @@ export async function updateImportedPattern(incoming: SerializedPattern): Promis
 export async function applyRemoteLibrary(
   remote: { id: string; name: string; blob: any; deleted: boolean; updated_ms: number }[]
 ): Promise<{ changed: boolean }> {
+  await flushEdits(); // an edit made just now is the newest version: let it take part in the merge
   const local = await readStored();
   const tombs = await getTombstones();
   const tombById = new Map(tombs.map((t) => [t.id, t]));
@@ -651,11 +700,13 @@ export async function applyRemoteLibrary(
 
   // Keep the current selection valid (by id, else name, else fall back to the first).
   const cur = getCurrentPattern();
-  const still = cur ? local.find((p) => (cur.meta?.id && p.meta?.id === cur.meta?.id) || p.meta?.name === cur.meta?.name) : undefined;
+  const still = cur ? (local.find((p) => cur.meta?.id && p.meta?.id === cur.meta.id) ?? local.find((p) => p.meta?.name === cur.meta?.name)) : undefined;
   const pick = still ?? local[0];
   currentPattern.set(pick);
   currentPatternName.set(pick.meta?.name || 'Unnamed Pattern');
-  if (!still) await saveCurrentPatternName(pick.meta?.name || 'Unnamed Pattern');
+  if (!still || pick.meta?.name !== cur?.meta?.name) await saveCurrentPatternName(pick.meta?.name || 'Unnamed Pattern');
+  // The editor still holds what was current before; its next autosave would undo this.
+  if (cur && (pick.meta?.id !== cur.meta?.id || contentKey(pick) !== contentKey(cur))) reloadEditor(pick);
 
   return { changed: true };
 }

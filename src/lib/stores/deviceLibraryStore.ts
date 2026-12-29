@@ -10,6 +10,7 @@ import { getDeviceInfo } from '$lib/ble';
 import { syncLibrary } from '$lib/deviceSync';
 import { connectedDevices, getConnectedDevicesList } from './deviceStore';
 import type { SerializedPattern } from '$lib/patternSerializer';
+import { playedKey } from '$lib/devicePattern';
 
 // deviceId -> the patterns stored on that device (may include stale entries for devices that
 // have since disconnected; consumers scope to the connected set — see syncedCountFor).
@@ -31,10 +32,18 @@ async function featOf(deviceId: string): Promise<number | undefined> {
   try { return (await getDeviceInfo(deviceId)).feat ?? 1; } catch { return undefined; }
 }
 
-let inFlight = false;
+let inFlight: Promise<void> | null = null;
 // Devices whose last pull completed and was genuinely empty. Without this an empty library
 // looked like "never pulled", so every Patterns-page visit dumped that device again.
 const pulledEmpty = new Set<string>();
+// Devices whose list here holds only what we pushed: we have never read what else they store.
+const onlyPushed = new Set<string>();
+
+/** Do we know everything this device stores? */
+export function libraryKnown(deviceId: string): boolean {
+  if (pulledEmpty.has(deviceId)) return true;
+  return !onlyPushed.has(deviceId) && (get(deviceLibraries)[deviceId]?.length ?? 0) > 0;
+}
 
 // A brief reconnect blip can't have changed a device's library, but a LONGER absence might
 // (someone re-synced it, it was cleared, etc.). Track when each device dropped so refresh
@@ -55,10 +64,10 @@ async function pullWithRetry(deviceId: string, fallback: SerializedPattern[], fo
       // deviceSync answers from the saved copy when the device says its library hasn't changed
       // (firmware feat >= 9), and otherwise dumps it, queued behind the device's other reads.
       const { patterns, complete } = await syncLibrary(deviceId, { force: force || attempt > 0 });
-      if (patterns.length > 0) return patterns; // got real data
+      if (patterns.length > 0) { onlyPushed.delete(deviceId); return patterns; } // got real data
       // The device finished its listing and it was empty: that IS the answer. Retrying it
       // only asked again — three dumps and ~3 s of waiting on every Patterns-page visit.
-      if (complete) { pulledEmpty.add(deviceId); return []; }
+      if (complete) { onlyPushed.delete(deviceId); pulledEmpty.add(deviceId); return []; }
       // Heard nothing (link not ready just after a (re)connect, or a dropped sentinel).
     } catch (e) {
       console.warn('[deviceLibrary] pull attempt failed for', deviceId, e);
@@ -77,14 +86,17 @@ async function pullWithRetry(deviceId: string, fallback: SerializedPattern[], fo
  * We only pull devices we've never seen. Pass { force: true } to re-dump everything (after
  * we changed a device's library via sync/remove, or an explicit user refresh).
  */
-export async function refreshDeviceLibraries(opts: { force?: boolean; only?: string[] } = {}): Promise<void> {
-  if (inFlight) return;
-  inFlight = true;
+export function refreshDeviceLibraries(opts: { force?: boolean; only?: string[] } = {}): Promise<void> {
+  // One at a time; a caller during a refresh gets that one's result, not an unfinished list.
+  inFlight ??= refresh(opts).finally(() => { inFlight = null; });
+  return inFlight;
+}
+
+async function refresh(opts: { force?: boolean; only?: string[] }): Promise<void> {
   deviceLibrariesLoading.set(true);
   try {
     const list = getConnectedDevicesList(get(connectedDevices));
     const prev = get(deviceLibraries);
-    const next: Record<string, SerializedPattern[]> = { ...prev }; // keep snapshots across blips
     const heldBack = new Set(get(libraryHeldBack));
     for (const d of list) {
       if (opts.only && !opts.only.includes(d.deviceId)) continue;
@@ -101,32 +113,33 @@ export async function refreshDeviceLibraries(opts: { force?: boolean; only?: str
       delete disconnectedAt[d.deviceId]; // consume — it's connected now
       // Keep the cache for a device we already know, UNLESS forced or it was gone long enough
       // that its library might have changed.
-      const known = (have && have.length > 0) || pulledEmpty.has(d.deviceId);
+      const known = libraryKnown(d.deviceId);
       if (!opts.force && known && !staleReconnect) continue;
       pulledEmpty.delete(d.deviceId);
-      next[d.deviceId] = await pullWithRetry(d.deviceId, have ?? [], opts.force);
+      const lib = await pullWithRetry(d.deviceId, have ?? [], opts.force);
+      deviceLibraries.update((libs) => ({ ...libs, [d.deviceId]: lib }));
     }
-    deviceLibraries.set(next);
     libraryHeldBack.set(heldBack);
   } finally {
-    inFlight = false;
     deviceLibrariesLoading.set(false);
   }
 }
 
-/** How many of the given (connected) devices hold a pattern with this name. */
 // Optimistically record that `pattern` was just pushed into these devices' libraries, so the
 // "N synced" counts update INSTANTLY without a full LIBRARY_DUMP re-pull (which is slow and
 // made the sync button feel unresponsive). Only call for devices whose push actually
-// succeeded. Adds by name if not already present; a real re-dump later reconciles.
+// succeeded. Replaces the copy with the same name, or adds it; a real re-dump later reconciles.
 export function markSyncedLocally(deviceIds: Iterable<string>, pattern: SerializedPattern): void {
   const name = pattern.meta?.name;
   if (!name) return;
   deviceLibraries.update((libs) => {
     const next = { ...libs };
     for (const id of deviceIds) {
+      if (!next[id]?.length && !pulledEmpty.has(id)) onlyPushed.add(id);
       const lib = next[id] ?? [];
-      if (!lib.some((p) => p.meta?.name === name)) next[id] = [...lib, pattern];
+      next[id] = lib.some((p) => p.meta?.name === name)
+        ? lib.map((p) => (p.meta?.name === name ? pattern : p))
+        : [...lib, pattern];
     }
     return next;
   });
@@ -159,14 +172,15 @@ export function clearDeviceLibraryLocally(deviceId: string): void {
   deviceLibraries.update((libs) => ({ ...libs, [deviceId]: [] }));
 }
 
+/** How many of the given (connected) devices hold this pattern as it is now, not an older version. */
 export function syncedCountFor(
   libs: Record<string, SerializedPattern[]>,
-  name: string,
+  pattern: SerializedPattern,
   connectedIds: Iterable<string>,
 ): number {
   let n = 0;
   for (const id of connectedIds) {
-    if ((libs[id] ?? []).some((p) => p.meta?.name === name)) n++;
+    if ((libs[id] ?? []).some((p) => p.meta?.name === pattern.meta?.name && playedKey(p) === playedKey(pattern))) n++;
   }
   return n;
 }

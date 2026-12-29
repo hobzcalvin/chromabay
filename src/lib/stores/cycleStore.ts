@@ -11,7 +11,7 @@
 // (take on the app's cycle, or hand the app its own) is decided in deviceSession.ts.
 import { writable, derived, get } from 'svelte/store';
 import { connectedDevices, getConnectedDevicesList } from './deviceStore';
-import { deviceLibraries, refreshDeviceLibraries } from './deviceLibraryStore';
+import { deviceLibraries, libraryKnown, refreshDeviceLibraries } from './deviceLibraryStore';
 import { setCycleOnDevice, sendCycleList, PLAYING_STATE_FEAT } from '$lib/ble';
 
 const KEY = 'chromabay.cycle.v1';
@@ -55,6 +55,7 @@ export function normalizedCycleSettings() {
 export function adoptCycleState(on: boolean, intervalMs?: number, crossfadeMs?: number) {
   if (on && intervalMs && intervalMs > 0) cycleSeconds.set(Math.max(1, Math.round(intervalMs / 1000)));
   if (on && crossfadeMs !== undefined && crossfadeMs >= 0) cycleCrossfadeSeconds.set(crossfadeMs / 1000);
+  lastList = undefined; // it cycles by a list of its own
   cycleEnabled.set(on);
 }
 
@@ -81,6 +82,7 @@ export async function connectedCycleList(): Promise<string[]> {
   return [...names].sort(byteCompare);
 }
 
+let lastList: string | undefined; // the name list the devices were last sent
 const featOf = (id: string) => get(connectedDevices).get(id)?.deviceInfo?.feat ?? 1;
 
 /**
@@ -91,6 +93,7 @@ export async function applyCycleTo(deviceIds: string[], list?: string[]) {
   const { secs, fade } = normalizedCycleSettings();
   const on = get(cycleEnabled);
   if (on && list === undefined) list = await connectedCycleList();
+  if (on && list) lastList = list.join('\n');
   for (const id of deviceIds) {
     try {
       if (on && list && featOf(id) >= PLAYING_STATE_FEAT) await sendCycleList(id, list);
@@ -98,6 +101,23 @@ export async function applyCycleTo(deviceIds: string[], list?: string[]) {
     } catch (e) {
       console.error('[cycle] apply failed for', id, e);
     }
+  }
+}
+
+/**
+ * The devices' libraries changed while they cycle: send them the new name list, so a pattern
+ * added joins the cycle and one removed doesn't leave a gap. No-op when nothing cycles or the
+ * list is the same.
+ */
+export async function refreshCycleList() {
+  if (!get(cycleActive)) return;
+  const list = await connectedCycleList();
+  const ids = getConnectedDevicesList(get(connectedDevices)).map((d) => d.deviceId).filter((id) => featOf(id) >= PLAYING_STATE_FEAT);
+  // A device we couldn't read would have its own patterns dropped from its cycle: leave it be.
+  if (!get(cycleActive) || !ids.every(libraryKnown) || list.join('\n') === lastList) return;
+  lastList = list.join('\n');
+  for (const id of ids) {
+    try { await sendCycleList(id, list); } catch (e) { lastList = undefined; console.error('[cycle] list update failed for', id, e); }
   }
 }
 

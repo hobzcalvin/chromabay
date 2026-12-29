@@ -12,7 +12,7 @@
   import { currentPattern } from '$lib/stores/patternsStore';
   import { connectedDevices, getConnectedDevicesList } from '$lib/stores/deviceStore';
   import { authUser } from '$lib/stores/authStore';
-  import { cycleEnabled, cycleActive, cycleSeconds, cycleCrossfadeSeconds, applyCycle, exitCycle, normalizedCycleSettings } from '$lib/stores/cycleStore';
+  import { cycleEnabled, cycleActive, cycleSeconds, cycleCrossfadeSeconds, applyCycle, exitCycle, normalizedCycleSettings, refreshCycleList } from '$lib/stores/cycleStore';
   import { browseGallery, importGalleryPattern, myPublishedNames, publishPattern, unpublishPattern, reportPattern, isModerator, moderatePattern, hasAcceptedPublishTerms, acceptPublishTerms, type GalleryPattern, type GallerySort } from '$lib/gallery';
   import PublishTermsDialog from '$lib/components/PublishTermsDialog.svelte';
   import { isSupabaseConfigured } from '$lib/supabase';
@@ -60,6 +60,7 @@
       const okIds = ids.filter((_, i) => results[i].status === 'fulfilled');
       results.forEach((r, i) => { if (r.status === 'rejected') console.error('Sync to device failed:', ids[i], r.reason); });
       markSyncedLocally(okIds, pattern); // count updates instantly; no full re-dump
+      refreshCycleList();
     } finally {
       const s = { ...syncing }; delete s[name]; syncing = s;
     }
@@ -79,6 +80,7 @@
           } catch (e) { console.error('Sync-all failed for', device.deviceId, pattern.meta?.name, e); }
         }
       }
+      refreshCycleList();
     } finally { syncingAll = false; }
   }
 
@@ -317,7 +319,9 @@
     if (galleryBusy[g.id]) return;
     galleryBusy = { ...galleryBusy, [g.id]: true };
     try {
-      await importAndSelect(() => importGalleryPattern(g));
+      let keptAs: string | undefined;
+      await importAndSelect(async () => { const r = await importGalleryPattern(g); keptAs = r.keptAs; return r; });
+      if (keptAs) alert(`Updated “${g.name}”. You had changed your copy, so your version is kept as “${keptAs}”.`);
       await loadGallery(); // the import upvoted it: refresh the count
     } finally {
       const b = { ...galleryBusy }; delete b[g.id]; galleryBusy = b;
@@ -379,6 +383,7 @@
     markUnsyncedLocallyOn(deviceId, name); // instant feedback
     try {
       await deletePatternOnDevice(deviceId, name);
+      refreshCycleList();
     } catch (e) {
       console.error('Remove from device failed:', e);
       refreshDeviceLibraries({ force: true }); // reconcile only on failure
@@ -469,7 +474,7 @@
     const { deletePatternByName } = await import('$lib/stores/patternsStore');
     await deletePatternByName(name);
     // Propagate the delete to any connected devices so it leaves their cycle too.
-    deletePatternOnAllDevices(name).then(() => refreshDeviceLibraries({ force: true })).catch((e) => console.error('Device pattern delete failed:', e));
+    deletePatternOnAllDevices(name).then(() => refreshDeviceLibraries({ force: true })).then(refreshCycleList).catch((e) => console.error('Device pattern delete failed:', e));
     // Hide swipe state after deletion
     if (swipeStates[pattern.meta.name]) {
       swipeStates[pattern.meta.name].isSwipeRevealed = false;
@@ -629,7 +634,7 @@
             
             <div class="action-buttons">
               {#if connectedList.length > 0}
-                {@const synced = syncedCountFor($deviceLibraries, patternName, connectedIds)}
+                {@const synced = syncedCountFor($deviceLibraries, pattern, connectedIds)}
                 <button
                   class="sync-button"
                   class:allsynced={synced === connectedList.length}
@@ -637,7 +642,7 @@
                   disabled={syncing[patternName]}
                   onclick={(e) => handleSyncTap(pattern, e)}
                   aria-label="Sync {patternName} to all connected devices"
-                  title="Sync to all connected devices"
+                  title="Store the current version on all connected devices"
                 >
                   {#if syncing[patternName]}Syncing…{:else}{synced === connectedList.length ? '✓ ' : ''}{synced}/{connectedList.length} synced{/if}
                 </button>

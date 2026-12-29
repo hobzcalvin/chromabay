@@ -70,7 +70,14 @@ export function triggerAutoSave(reason: string): void {
 }
 
 let pendingAutoSaveReason: string | null = null;
-async function runAutoSave(): Promise<void> {
+// contentKey of the graph as last loaded or saved; null = unknown, so save.
+let savedGraph: string | null = null;
+let savesInFlight: Promise<void> = Promise.resolve();
+function runAutoSave(): Promise<void> {
+  savesInFlight = savesInFlight.then(autoSaveNow);
+  return savesInFlight;
+}
+async function autoSaveNow(): Promise<void> {
   autoSaveTimeout = undefined;
   const reason = pendingAutoSaveReason;
   pendingAutoSaveReason = null;
@@ -78,24 +85,29 @@ async function runAutoSave(): Promise<void> {
   // A load may have started, or the editor emptied, in the 500ms since this
   // was scheduled — don't persist over the stored pattern.
   if (patternLoading || !hasEditablePattern()) return;
+  const serialized = serializeCurrentPattern();
+  // Nothing changed (the canvas re-measured its nodes, a knob wrote back its own value): a save
+  // would only mark this copy as the newest, and cloud sync would let it win over a real edit.
+  const key = contentKey(serialized);
+  if (key === savedGraph) return;
+  savedGraph = key;
   try {
-    const { saveCurrentPattern, currentPatternName } = await import('$lib/stores/patternsStore');
-    const currentName = get(currentPatternName);
-    const serialized = serializeCurrentPattern(currentName);
     await saveCurrentPattern(serialized);
     console.log(`📊 Auto-saved pattern after ${reason}`);
   } catch (error) {
+    savedGraph = null; // not saved after all: the next change saves it
     console.error('❌ Failed to auto-save pattern:', error);
   }
 }
 
 /**
  * Save now if an autosave is waiting out its debounce. Called when the app is backgrounded or
- * the page is hidden: iOS force-quit (and a live-update reload) always comes after that, and an
- * edit made in the last half second used to be lost with the pending timer.
+ * the page is hidden (iOS force-quit, and a live-update reload, always come after that), and by
+ * patternsStore before the current pattern changes: an edit made in the last half second used to
+ * be lost with the pending timer. Resolves once a save already running is done too.
  */
 export function flushAutoSave(): Promise<void> {
-  if (!autoSaveTimeout) return Promise.resolve();
+  if (!autoSaveTimeout) return savesInFlight;
   clearTimeout(autoSaveTimeout);
   return runAutoSave();
 }
@@ -1306,7 +1318,8 @@ export function deleteNode(nodeId: string): void {
 import type { SerializedPattern } from './patternSerializer';
 import { serializePattern, deserializePattern, deserializePatternWhenReady, estimatePatternSize, compressPattern } from './patternSerializer';
 import { syncPatternToAllDevices, getConnectedDeviceCount } from './ble';
-import { currentPatternName } from './stores/patternsStore';
+import { currentPattern, currentPatternName, saveCurrentPattern, setEditorHooks, switchToPattern } from './stores/patternsStore';
+import { contentKey } from './patternHash';
 
 // Pattern serialization utilities
 export function serializeCurrentPattern(patternName?: string): SerializedPattern {
@@ -1435,19 +1448,37 @@ export function selectPattern(pattern: SerializedPattern, before?: () => Promise
     if (mine !== selectSeq || !name) return;
     if (before) await before();
     if (mine !== selectSeq) return;
-    const { switchToPattern } = await import('$lib/stores/patternsStore');
-    await switchToPattern(name);
+    await switchToPattern(name, pattern.meta?.id);
     if (mine !== selectSeq) return;
-    await loadSerializedPattern(pattern);
+    // The stored version: switching saved any pending edit, so `pattern` may be older.
+    const now = get(currentPattern);
+    await loadSerializedPattern(now?.meta?.name === name ? now : pattern);
   };
   selectChain = selectChain.then(run, run).catch((e) => { console.error('Select pattern failed:', e); });
   return selectChain;
 }
 
-export async function loadSerializedPattern(serializedPattern: SerializedPattern): Promise<void> {
+// Cloud sync replaced the current pattern: show the new version. While devices cycle they're
+// left alone (a live push would interrupt them).
+async function reloadCurrent(pattern: SerializedPattern): Promise<void> {
+  if (get(currentPattern) !== pattern) return; // something newer took over
+  const { cycleEnabled } = await import('$lib/stores/cycleStore');
+  await loadSerializedPattern(pattern, { push: !get(cycleEnabled) });
+}
+setEditorHooks({
+  flush: flushAutoSave,
+  reload: (p) => { selectChain = selectChain.then(() => reloadCurrent(p)).catch((e) => { console.error('Reloading the pattern failed:', e); }); },
+});
+
+export async function loadSerializedPattern(serializedPattern: SerializedPattern, opts: { push?: boolean } = {}): Promise<void> {
+  const pushLoaded = () => {
+    if (opts.push === false) lastPatternHash = JSON.stringify(serializeCurrentPattern());
+    else forceSyncCurrentPattern();
+  };
   // Cancel any autosave a prior edit scheduled, so it can't fire mid-load and
   // persist the wrong (about-to-be-replaced) content.
   clearTimeout(autoSaveTimeout);
+  autoSaveTimeout = undefined;
   // Set loading state to prevent syncing during loading
   patternLoading = true;
 
@@ -1473,6 +1504,7 @@ export async function loadSerializedPattern(serializedPattern: SerializedPattern
     
     // Mark pattern as clean after loading
     markPatternClean();
+    savedGraph = contentKey(serializeCurrentPattern());
     
     // Clear loading state
     patternLoading = false;
@@ -1481,12 +1513,13 @@ export async function loadSerializedPattern(serializedPattern: SerializedPattern
     // Initialize a default pattern instead
     if (nodes.length === 0) {
       console.warn('Loaded pattern has 0 nodes, initializing default pattern instead');
+      savedGraph = null;
       initializeDefaultPattern();
       return;
     }
     
     // Force sync the loaded pattern to connected devices
-    forceSyncCurrentPattern();
+    pushLoaded();
     
     console.log('Pattern loaded successfully with', nodes.length, 'nodes and', edges.length, 'edges');
   } catch (error) {
@@ -1506,12 +1539,13 @@ export async function loadSerializedPattern(serializedPattern: SerializedPattern
       
       // Mark pattern as clean after loading
       markPatternClean();
+      savedGraph = contentKey(serializeCurrentPattern());
       
       // Clear loading state
       patternLoading = false;
       
       // Force sync the loaded pattern to connected devices
-      forceSyncCurrentPattern();
+      pushLoaded();
       
       console.log('Pattern loaded with fallback method');
     } catch (fallbackError) {

@@ -71,8 +71,15 @@ Sections, top to bottom:
     last-writer-wins by `updatedAt`, the device gets your newer version on connect. Never "two
     patterns," because identity isn't the name or the content.
   - *Rename* → same id, so it never orphans/duplicates.
-- **Editing edits it everywhere it lives.** Disconnected devices miss it; they get it
-  automatically on reconnect. The online copy updates too (if you're the author).
+- **Editing edits it in your library and on connected devices.** Your other signed-in clients
+  follow; an open editor reloads. A save happens only when the content changed, so looking at a
+  pattern never makes that copy the newest. Disconnected devices keep the old version until the
+  pattern is selected with them connected, or synced; `N synced` counts only up-to-date copies.
+- **The gallery copy changes only when you publish again** (✅ on the pattern).
+- **Updating an import you've edited** (the author published a new version) keeps your version as
+  "Name (my version)" and updates the original in place.
+- **Renaming an import** replaces it with a pattern of your own; **renaming or saving onto a name
+  that's taken** replaces that pattern. What was replaced is deleted from your account too.
 - **Importing + tweaking params does NOT make you the author.** Import = a locally editable copy
   still owned by its author; your tweaks stay on your library + your devices and do **not**
   rewrite the author's online version. You become author **only** by renaming or explicit copy —
@@ -100,7 +107,9 @@ sync/online path needs, and it's small.
 
 - **The current pattern is always in the device library.** A few seconds after the current
   pattern changes (selected, edited, renamed), the app writes it into every connected
-  device's library, and so into its cycle and its button set. A rename deletes the old name
+  device's library, and so into its cycle and its button set. An edit
+  still goes out if you move on to another pattern before that. While cycling, a change to what
+  the devices hold sends them a new name list. A rename deletes the old name
   on the devices. (This replaces "only an explicit sync" above.)
 - **The cycle clock is real time.** slot = epoch ms / interval; the pattern is
   `cycleList[(slot + skip) % count]`. The epoch comes from the app's time sync (it sets the
