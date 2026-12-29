@@ -1,7 +1,7 @@
 {
-  "version": "1.3.490",
-  "downloadUrl": "https://chromabay.app/live-update-1.3.490.zip",
-  "buildDate": "2026-12-29T21:00:04Z",
-  "commitHash": "46fc43d6997f7357e920d06b69471b0e431c72b7",
-  "commitMessage": "Patterns: worded device and gallery buttons that say when a copy is behind"
+  "version": "1.3.491",
+  "downloadUrl": "https://chromabay.app/live-update-1.3.491.zip",
+  "buildDate": "2026-12-29T22:53:42Z",
+  "commitHash": "f9cb3e5e462cfffa5afb803a1647d4d43a98e5a2",
+  "commitMessage": "Merge branch 'main' of https://github.com/hobzcalvin/chromabay into claude/wonderful-bardeen-m2esyq"
 }
