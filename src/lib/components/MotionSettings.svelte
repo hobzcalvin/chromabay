@@ -7,6 +7,10 @@
     readMotionStatus, writeMotionSettings, MOTION_AXES,
     type MotionStatus, type MotionSettingsPatch,
   } from '$lib/ble';
+  import {
+    axisMount, boardAngle, frontIs, mirrorMount, mountFromWire, mountPatch, setBoardAngle, snapMount,
+    steadyReading, turnMount, upIs, type Mount, type Vec3,
+  } from '$lib/motionMount';
   import { gpioChoices } from '$lib/gpio';
   import { addGalleryMotionExamples } from '$lib/examplePatterns';
 
@@ -34,6 +38,10 @@
   let en = $state(false), sim = $state(false);
   let sda = $state(-1), scl = $state(-1);
   let ri = $state(0), up = $state(2);
+  // Any angle: the mount is `mount`, not the ri / up axes. Older firmware only knows the axes.
+  let free = $state(false);
+  let mount = $state<Mount>(axisMount(0, 2));
+  const canFree = $derived(status?.mv?.length === 6);
   let tap = $state(50), tapbtn = $state(false);
 
   const gpios = $derived(gpioChoices(chip));
@@ -42,6 +50,8 @@
     en = s.en === 1; sim = s.sim === 1;
     sda = s.sda; scl = s.scl;
     ri = s.ri; up = s.up;
+    free = s.free === 1;
+    mount = s.mv?.length === 6 ? mountFromWire(s.mv) : axisMount(s.ri, s.up);
     tap = s.tap; tapbtn = s.tapbtn === 1;
   }
 
@@ -51,7 +61,7 @@
     const poll = async () => {
       if (stop) return;
       const s = await readMotionStatus(deviceId).catch(() => null);
-      if (s && !stop) status = s;
+      if (s && !stop) { status = s; onSample?.(s.raw); }
       timer = setTimeout(poll, 150);
     };
     readMotionStatus(deviceId).then((s) => {
@@ -61,7 +71,7 @@
       loaded = true;
       timer = setTimeout(poll, 150);
     });
-    return () => { stop = true; clearTimeout(timer); };
+    return () => { stop = true; clearTimeout(timer); clearTimeout(captureTimer); };
   });
 
   // Coalesced writes, at most one in flight (as in AudioSettings).
@@ -97,7 +107,8 @@
   function setMount(r: number, u: number) {
     if (axisOf(r) === axisOf(u)) return;
     ri = r; up = u;
-    send({ ri, up });
+    mount = axisMount(r, u);
+    send(canFree ? { ri, up, free: 0 } : { ri, up });
   }
   // Up = the sensor axis the accelerometer reads +1 g along right now (it reads "up" at rest).
   function upFromNow() {
@@ -111,9 +122,51 @@
     setMount(r, u);
   }
   // Turn the picture a quarter turn: right becomes down, up becomes right.
-  function rotate() { setMount(neg(up), ri); }
+  function rotate() { if (free) setFree(turnMount(mount, 90)); else setMount(neg(up), ri); }
   // Face the other way (the sensor seen from behind): left and right swap.
-  function flip() { setMount(neg(ri), up); }
+  function flip() { if (free) setFree(mirrorMount(mount)); else setMount(neg(ri), up); }
+
+  function setFree(m: Mount) { free = true; mount = m; send(mountPatch(m)); }
+  function useAxes() {
+    if (!free) return;
+    free = false;
+    const s = snapMount(mount);
+    setMount(s.ri, s.up);
+  }
+  const angle = $derived(boardAngle(mount));
+  const angleShown = $derived(Math.round(angle.deg * 10) / 10 || 0);
+
+  // Any angle, set by example: average the sensor over the next few polls (about a second) with
+  // the display held still, then work the mount out from that.
+  const SAMPLES = 8;
+  let onSample: ((raw: Vec3) => void) | null = null;
+  let captureTimer: ReturnType<typeof setTimeout> | undefined;
+  let capturing = $state<'up' | 'front' | ''>('');
+  let captureMsg = $state('');
+  let captureErr = $state(false);
+  function capture(what: 'up' | 'front') {
+    const got: Vec3[] = [];
+    capturing = what;
+    captureErr = false;
+    captureMsg = 'Hold still…';
+    const finish = (msg: string, err = false) => {
+      clearTimeout(captureTimer);
+      onSample = null; capturing = ''; captureMsg = msg; captureErr = err;
+    };
+    clearTimeout(captureTimer);
+    captureTimer = setTimeout(() => finish('The sensor didn’t answer. Try again.', true), 8000);
+    onSample = (raw) => {
+      got.push([...raw]);
+      if (got.length < SAMPLES) return;
+      const a = steadyReading(got);
+      if (!a) return finish('It was moving. Hold it still and press again.', true);
+      if (what === 'up') { setFree(upIs(mount, a)); return finish('Up is set.'); }
+      const m = frontIs(mount, a);
+      if (!m) return finish('Tip it back further, or lay it face up, and press again.', true);
+      setFree(m);
+      finish('Front is set.');
+    };
+  }
   const upChoices = $derived([0, 1, 2, 3, 4, 5].filter((c) => axisOf(c) !== axisOf(ri)));
   const rightChoices = $derived([0, 1, 2, 3, 4, 5].filter((c) => axisOf(c) !== axisOf(up)));
 
@@ -203,6 +256,29 @@
 
       <div class="field">
         <div class="row"><span class="lbl">Which way is up</span></div>
+        <div class="seg" role="group" aria-label="How the board is mounted">
+          <button type="button" class:on={!free} aria-pressed={!free} disabled={!!capturing} onclick={useAxes}>Square to the display</button>
+          <button type="button" class:on={free} aria-pressed={free} disabled={!canFree || !!capturing} onclick={() => { if (!free) setFree(mount); }}>Any angle</button>
+        </div>
+        {#if !canFree}<p class="help">Update this device's firmware to use a board mounted at any angle.</p>{/if}
+        {#if free}
+        {#if !sim}
+          <div class="buttons">
+            <button type="button" class="btn small" disabled={!status.run || !!capturing} onclick={() => capture('up')}>Up = how it hangs now</button>
+            <button type="button" class="btn small" disabled={!status.run || !!capturing} onclick={() => capture('front')}>Front = tipped back now</button>
+          </div>
+          <p class="help" class:err={captureErr} aria-live="polite">{captureMsg}&nbsp;</p>
+          <p class="help"><b>1.</b> Hang or stand the display exactly the way it will be used and press <b>Up = how it hangs now</b>. <b>2.</b> Lay it on its back (or tip its top well away from you) and press <b>Front = tipped back now</b>. That finds the board's angle, whatever it is.</p>
+        {/if}
+        <label class="pin angle"><span class="lbl">Board turned <i>degrees clockwise</i></span>
+          <input type="number" min="-180" max="180" step="1" value={angleShown} disabled={!!capturing}
+            onchange={(e) => { const d = e.currentTarget.valueAsNumber; if (Number.isFinite(d)) setFree(setBoardAngle(mount, d)); else e.currentTarget.value = String(angleShown); }} /></label>
+        <p class="help">To adjust it by hand: which way the sensor's {MOTION_AXES[angle.axis]} arrow points as you face the display. 0 is the top, 90 the right.</p>
+        <div class="buttons">
+          <button type="button" class="btn small" disabled={!!capturing} onclick={rotate}>Rotate 90°</button>
+          <button type="button" class="btn small" disabled={!!capturing} onclick={flip}>Mirror left/right</button>
+        </div>
+        {:else}
         <div class="mount">
           <label class="pin"><span class="lbl">Up is the sensor's</span>
             <select value={up} onchange={(e) => setMount(ri, +e.currentTarget.value)}>
@@ -219,6 +295,7 @@
           <button type="button" class="btn small" onclick={flip}>Mirror left/right</button>
         </div>
         <p class="help">Hang or stand the display the way it will be used, then press <b>Up = how it hangs now</b>. Then tip it to the right: if the ball goes left, press <b>Mirror</b>; if it goes up or down, press <b>Rotate</b> until it goes right. For a display lying flat (a table), choose up as the direction the top edge points.</p>
+        {/if}
       </div>
 
       <div class="slider">
@@ -257,6 +334,12 @@
     padding: 0.5rem 0.55rem; border-radius: 8px; border: 1px solid rgba(255,255,255,0.15);
     background: rgba(255,255,255,0.06); color: inherit; font-size: 0.95rem;
   }
+  input[type=number] {
+    padding: 0.5rem 0.55rem; border-radius: 8px; border: 1px solid rgba(255,255,255,0.15);
+    background: rgba(255,255,255,0.06); color: inherit; font-size: 1rem; width: 7rem;
+  }
+  .help.err { color: #fca5a5; opacity: 1; }
+  .seg button:disabled { opacity: 0.5; cursor: default; }
   .pins, .mount { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 0.5rem; }
   input[type=range] { width: 100%; height: 2rem; accent-color: #4f8cff; }
   .help { margin: 0; font-size: 0.75rem; opacity: 0.6; line-height: 1.35; }

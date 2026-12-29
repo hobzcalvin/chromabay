@@ -86,6 +86,27 @@ int main() {
         Motion::Mount bad{ Motion::PX, Motion::NX };
         Motion::Mount fixed = Motion::sanitize(bad);
         check(fixed.right == Motion::PX && fixed.up == Motion::PY, "an impossible mount (right and up on one axis) falls back to the default");
+
+        // Any angle: a board turned 30 degrees in the display's plane.
+        Motion::Mount fr; fr.free = true;
+        const float c30 = cosf(0.5235988f), s30 = sinf(0.5235988f);
+        fr.r[0] = c30; fr.r[1] = -s30; fr.r[2] = 0; fr.u[0] = s30; fr.u[1] = c30; fr.u[2] = 0;
+        Motion::toPattern(fr, fr.u, p);
+        check(near(p[0], 0, 1e-4f) && near(p[1], -1, 1e-4f) && near(p[2], 0, 1e-4f), "any angle: the up vector reads as straight up");
+        Motion::toPattern(fr, s, p);
+        check(near(p[2], 1, 1e-4f), "any angle: turned in the display's plane, sensor +Z still faces the viewer");
+        // Rough input is straightened: unit length, perpendicular, up kept.
+        Motion::Mount rough; rough.free = true;
+        const float rr[3] = { 0.9f, 0.4f, 0.2f }, ru[3] = { 0.3f, 0.5f, 0.9f };
+        for (int i = 0; i < 3; i++) { rough.r[i] = rr[i]; rough.u[i] = ru[i]; }
+        rough = Motion::sanitize(rough);
+        check(rough.free && near(Motion::dot3(rough.r, rough.u), 0, 1e-5f) && near(Motion::dot3(rough.r, rough.r), 1, 1e-5f) &&
+              near(rough.u[2] / rough.u[0], 3, 1e-3f), "any angle: rough vectors become perpendicular unit vectors, up kept");
+        // Directions that don't define a rotation fall back to the axes.
+        Motion::Mount par; par.free = true; par.right = Motion::PZ; par.up = Motion::NX;
+        for (int i = 0; i < 3; i++) par.r[i] = par.u[i] = 0.5f;
+        par = Motion::sanitize(par);
+        check(!par.free && near(par.r[2], 1) && near(par.u[0], -1), "any angle: parallel vectors fall back to the axis mount");
     }
 
     // ---- Processor ----

@@ -1113,7 +1113,7 @@ export const scenarios = [
         .readLong(3.1, M).readLong(3.12, W).readLong(3.14, I)
         .write(3.2, B, [200]).write(3.25, P, '17')
         .write(3.4, M, msgpackEncode({ en: 1, sda: 17, scl: 18 })).readLong(3.7, M)
-        .write(3.8, M, msgpackEncode({ sim: 1, tap: 70 })).readLong(3.95, M);
+        .write(3.8, M, msgpackEncode({ sim: 1, tap: 70, free: 1, r0: 866, r1: -500, r2: 0, u0: 500, u1: 866, u2: 0 })).readLong(3.95, M);
       pushPattern(sc, T_SAND, h, onePattern('EmuSand', 'sand', { amount: 0.5, colors: 1 }), false);
       sc.write(7.6, W, msgpackEncode({ maxma: 100 })).readLong(8.2, W);
       sc.reboot(REBOOT).connect(RECONNECT).mtu(RECONNECT + 0.05, 517).readLong(RECONNECT + 0.3, M).readLong(RECONNECT + 0.35, W);
@@ -1132,6 +1132,11 @@ export const scenarios = [
       const sim = json(run, oneRead(run, M, 3.95), 'motion config (simulated)');
       check(sim.run === 1 && sim.sim === 1 && sim.status === 'simulated' && sim.tap === 70, () => `simulated sensor: ${JSON.stringify(sim)}`, run);
 
+      const tilted = (m) => m.free === 1 && [866, -500, 0, 500, 866, 0].every((v, i) => Math.abs(v - m.mv[i]) <= 1);
+      check(m0.free === 0 && m0.mv.join() === '1000,0,0,0,1000,0', () => `the default mount as vectors: ${JSON.stringify(m0)}`, run);
+      check(tilted(sim), () => `a sensor mounted at 30 degrees: ${JSON.stringify(sim)}`, run);
+      check(oneRead(run, M, 3.95).length <= 512, 'the motion read is over the 512 bytes a BLE read carries', run);
+
       // Sand on the 64-pixel strip: 32 grains (half of it), sliding with the simulated rocking.
       // The emulated board shows the first 12 LEDs, so those fill up when the pile slides to
       // that end and empty when it slides away.
@@ -1145,7 +1150,7 @@ export const scenarios = [
       check(lim.maxma === 100 && lim.abl < 255 && lim.ma <= 100, () => `the current limiter should cap a 100 mA budget: ${JSON.stringify(lim)}`, run);
 
       const m1 = json(run, oneRead(run, M, RECONNECT + 0.3), 'motion config after reboot');
-      check(m1.en === 1 && m1.sim === 1 && m1.run === 1 && m1.tap === 70, () => `motion settings after reboot: ${JSON.stringify(m1)}`, run);
+      check(m1.en === 1 && m1.sim === 1 && m1.run === 1 && m1.tap === 70 && tilted(m1), () => `motion settings after reboot: ${JSON.stringify(m1)}`, run);
       const w1 = json(run, oneRead(run, W, RECONNECT + 0.35), 'power config after reboot');
       check(w1.maxma === 100, () => `power settings after reboot: ${JSON.stringify(w1)}`, run);
     },

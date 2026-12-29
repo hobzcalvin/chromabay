@@ -19,7 +19,7 @@ struct Settings {
     bool    enabled = false;
     int8_t  sda = -1, scl = -1;
     uint8_t addr = 0;              // 0 = find it (0x6A, 0x6B, then 0x68, 0x69)
-    Motion::Mount mount;           // which sensor axes are the pattern's right and up
+    Motion::Mount mount;           // which sensor directions are the pattern's right and up
     Motion::Config cfg;            // tap sensitivity
     bool    tapButton = false;     // a tap / double tap acts like a click / double click of the button
     bool    simulated = false;     // no sensor: the same rocking display the app's preview shows
@@ -46,6 +46,11 @@ inline Settings load(const Settings& defaults) {
     s.addr = p.getUChar("addr", s.addr);
     s.mount.right = p.getUChar("ri", s.mount.right);
     s.mount.up = p.getUChar("up", s.mount.up);
+    float v[6]; // any-angle mount: right, then up
+    if (p.getBytesLength("mvec") == sizeof(v) && p.getBytes("mvec", v, sizeof(v)) == sizeof(v)) {
+        s.mount.free = p.getBool("free", false);
+        for (int i = 0; i < 3; i++) { s.mount.r[i] = v[i]; s.mount.u[i] = v[3 + i]; }
+    }
     s.cfg.tapSens = p.getUChar("tap", s.cfg.tapSens);
     s.tapButton = p.getBool("tapbtn", s.tapButton);
     s.simulated = p.getBool("sim", s.simulated);
@@ -60,6 +65,12 @@ inline void save(const Settings& s) {
     p.putBool("en", s.enabled);
     p.putChar("sda", s.sda); p.putChar("scl", s.scl); p.putUChar("addr", s.addr);
     p.putUChar("ri", s.mount.right); p.putUChar("up", s.mount.up);
+    p.putBool("free", s.mount.free);
+    if (s.mount.free) {
+        float v[6];
+        for (int i = 0; i < 3; i++) { v[i] = s.mount.r[i]; v[3 + i] = s.mount.u[i]; }
+        p.putBytes("mvec", v, sizeof(v));
+    }
     p.putUChar("tap", s.cfg.tapSens); p.putBool("tapbtn", s.tapButton);
     p.putBool("sim", s.simulated);
     p.end();

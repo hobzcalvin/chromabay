@@ -16,7 +16,8 @@
 // Mount says how the sensor sits relative to the pattern, as two of the sensor's six
 // signed axes: the one pointing to the pattern's right and the one pointing up. The third
 // (toward the viewer) is their cross product, so every one of the 24 rotations is reachable
-// and a mirror image is not.
+// and a mirror image is not. A board built in at any other angle uses a "free" mount instead:
+// the same two directions as arbitrary vectors in the sensor's frame.
 //
 // No FastLED/Arduino dependency, so it can be unit-tested on a host compiler.
 #include <cstdint>
@@ -58,6 +59,9 @@ enum Axis : uint8_t { PX = 0, NX = 1, PY = 2, NY = 3, PZ = 4, NZ = 5 };
 struct Mount {
     uint8_t right = PX;   // sensor axis pointing to the pattern's right
     uint8_t up = PY;      // sensor axis pointing to the pattern's top
+    bool free = false;    // any angle: use the two vectors below instead of the axes above
+    float r[3] = { 1.0f, 0.0f, 0.0f }; // the pattern's right, in the sensor's frame
+    float u[3] = { 0.0f, 1.0f, 0.0f }; // the pattern's up, in the sensor's frame
 };
 
 inline void axisVec(uint8_t code, float v[3]) {
@@ -66,22 +70,41 @@ inline void axisVec(uint8_t code, float v[3]) {
     v[code / 2] = (code & 1) ? -1.0f : 1.0f;
 }
 
-/** A usable mount: right and up must be different, perpendicular axes. */
+inline float dot3(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+/** Scale to unit length; false (untouched) when it's too short to have a direction. */
+inline bool normalize3(float v[3]) {
+    const float n = sqrtf(dot3(v, v));
+    if (!(n > 0.05f) || !(n < 1e6f)) return false;
+    for (int i = 0; i < 3; i++) v[i] /= n;
+    return true;
+}
+
+/**
+ * A usable mount: right and up must be different, perpendicular axes. A free mount's vectors are
+ * made unit length and perpendicular (up is kept, right gives way); if they can't be, it falls
+ * back to the axes.
+ */
 inline Mount sanitize(Mount m) {
-    if (m.right > NZ || m.up > NZ || m.right / 2 == m.up / 2) return Mount{};
+    if (m.right > NZ || m.up > NZ || m.right / 2 == m.up / 2) { m.right = PX; m.up = PY; }
+    if (m.free) {
+        m.free = normalize3(m.u) && normalize3(m.r);
+        if (m.free) {
+            const float d = dot3(m.r, m.u);
+            for (int i = 0; i < 3; i++) m.r[i] -= d * m.u[i];
+            m.free = normalize3(m.r);
+        }
+    }
+    if (!m.free) { axisVec(m.right, m.r); axisVec(m.up, m.u); }
     return m;
 }
 
 /** Sensor-frame vector → pattern frame (x right, y DOWN, z toward the viewer). */
 inline void toPattern(const Mount& mIn, const float s[3], float p[3]) {
     const Mount m = sanitize(mIn);
-    float r[3], u[3];
-    axisVec(m.right, r); axisVec(m.up, u);
+    const float *r = m.r, *u = m.u; // sanitize() fills these in for axis mounts too
     const float z[3] = { r[1] * u[2] - r[2] * u[1], r[2] * u[0] - r[0] * u[2], r[0] * u[1] - r[1] * u[0] };
-    const float x = s[0] * r[0] + s[1] * r[1] + s[2] * r[2];
-    const float up = s[0] * u[0] + s[1] * u[1] + s[2] * u[2];
-    const float tz = s[0] * z[0] + s[1] * z[1] + s[2] * z[2];
-    p[0] = x; p[1] = -up; p[2] = tz;
+    p[0] = dot3(s, r); p[1] = -dot3(s, u); p[2] = dot3(s, z);
 }
 
 // Rotation rates turn the other way round the flipped y axis: a rate about "up" is minus a

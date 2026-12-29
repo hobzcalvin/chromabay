@@ -4120,6 +4120,7 @@ static void startMotion(const MotionInput::Settings& m) {
     if (m.enabled) SentryReporting::logInfo("motion: %s", MotionInput::g_status);
 }
 
+// At most 512 bytes: a longer BLE read is cut off (Endpoints::Link::maxLen).
 static String motionJson() {
     const MotionInput::Settings& s = MotionInput::g_settings;
     const Motion::Features& f = Motion::get();
@@ -4128,17 +4129,24 @@ static String motionJson() {
     snprintf(b, sizeof(b), "\"en\":%d,\"sda\":%d,\"scl\":%d,\"addr\":%u,\"ri\":%u,\"up\":%u,\"tap\":%u,\"tapbtn\":%d,\"sim\":%d,",
              s.enabled ? 1 : 0, s.sda, s.scl, s.addr, s.mount.right, s.mount.up, s.cfg.tapSens, s.tapButton ? 1 : 0, s.simulated ? 1 : 0);
     j += b;
+    // The mount as vectors (thousandths, sensor frame): right x y z, up x y z. Always sent, so its
+    // presence also tells the app that this firmware takes any angle.
+    const Motion::Mount mt = Motion::sanitize(s.mount);
+    auto k = [](float v) { return (int)lroundf(v * 1000.0f); };
+    snprintf(b, sizeof(b), "\"free\":%d,\"mv\":[%d,%d,%d,%d,%d,%d],", mt.free ? 1 : 0,
+             k(mt.r[0]), k(mt.r[1]), k(mt.r[2]), k(mt.u[0]), k(mt.u[1]), k(mt.u[2]));
+    j += b;
     j += "\"status\":\"" + String(MotionInput::g_status) + "\",";
     snprintf(b, sizeof(b), "\"run\":%d,\"board\":%d,\"n\":%u,\"err\":%u,\"temp\":%.1f,\"raw\":[%.3f,%.3f,%.3f],",
              (MotionInput::g_running || Motion::g_source == Motion::SOURCE_SIMULATED) ? 1 : 0, gBoardDetected ? 1 : 0,
              (unsigned)MotionInput::g_samples, (unsigned)MotionInput::g_errors, (double)MotionInput::g_temp,
              (double)MotionInput::g_raw[0], (double)MotionInput::g_raw[1], (double)MotionInput::g_raw[2]);
     j += b;
-    snprintf(b, sizeof(b), "\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,\"dx\":%.3f,\"dy\":%.3f,\"dz\":%.3f,\"rx\":%.1f,\"ry\":%.1f,\"rz\":%.1f,",
+    snprintf(b, sizeof(b), "\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,\"dx\":%.3f,\"dy\":%.3f,\"dz\":%.3f,\"rx\":%.0f,\"ry\":%.0f,\"rz\":%.0f,",
              f.ax, f.ay, f.az, f.dx, f.dy, f.dz, f.rx, f.ry, f.rz);
     j += b;
-    snprintf(b, sizeof(b), "\"ang\":%.3f,\"mot\":%.3f,\"spin\":%.3f,\"tapv\":%.3f,\"taps\":%u,\"dtaps\":%u,\"shakes\":%u,\"ff\":%d}",
-             f.angle, f.motion, f.spin, f.tap, (unsigned)f.taps, (unsigned)f.doubleTaps, (unsigned)f.shakes, f.freefall ? 1 : 0);
+    snprintf(b, sizeof(b), "\"ang\":%.3f,\"mot\":%.3f,\"spin\":%.3f,\"taps\":%u,\"dtaps\":%u,\"shakes\":%u,\"ff\":%d}",
+             f.angle, f.motion, f.spin, (unsigned)f.taps, (unsigned)f.doubleTaps, (unsigned)f.shakes, f.freefall ? 1 : 0);
     j += b;
     return j;
 }
@@ -4200,6 +4208,7 @@ static void processMotionConfig() {
     if (!buf) return;
     MotionInput::Settings m = MotionInput::g_settings;
     bool restart = false;
+    int freeWanted = -1; bool axes = false; // `ri` / `up` without `free` (an older app) = back to the axes
     auto pin = [](int p) -> int8_t { return (int8_t)(p < 0 || p > 48 ? -1 : p); };
     bool ok = forEachIntKey(buf, len, [&](const char* key, int x) {
         if      (!strcmp(key, "en"))     { m.enabled = x != 0; restart = true; }
@@ -4207,13 +4216,18 @@ static void processMotionConfig() {
         else if (!strcmp(key, "scl"))    { m.scl = pin(x); restart = true; }
         else if (!strcmp(key, "addr"))   { m.addr = (uint8_t)(x == 0x6A || x == 0x6B || x == 0x68 || x == 0x69 ? x : 0); restart = true; }
         else if (!strcmp(key, "sim"))    { m.simulated = x != 0; restart = true; }
-        else if (!strcmp(key, "ri"))     m.mount.right = (uint8_t)constrain(x, 0, 5);
-        else if (!strcmp(key, "up"))     m.mount.up = (uint8_t)constrain(x, 0, 5);
+        else if (!strcmp(key, "ri"))     { m.mount.right = (uint8_t)constrain(x, 0, 5); axes = true; }
+        else if (!strcmp(key, "up"))     { m.mount.up = (uint8_t)constrain(x, 0, 5); axes = true; }
+        else if (!strcmp(key, "free"))   freeWanted = x != 0;
+        else if ((key[0] == 'r' || key[0] == 'u') && key[1] >= '0' && key[1] <= '2' && !key[2]) // r0..r2, u0..u2: thousandths
+            (key[0] == 'r' ? m.mount.r : m.mount.u)[key[1] - '0'] = (float)constrain(x, -2000, 2000) * 0.001f;
         else if (!strcmp(key, "tap"))    m.cfg.tapSens = (uint8_t)constrain(x, 0, 100);
         else if (!strcmp(key, "tapbtn")) m.tapButton = x != 0;
     });
     free(buf);
     if (!ok) { Serial.println("[Motion] bad msgpack patch"); return; }
+    if (freeWanted >= 0) m.mount.free = freeWanted != 0;
+    else if (axes) m.mount.free = false;
     m.mount = Motion::sanitize(m.mount);
     if (restart || !MotionInput::g_settings.enabled) {
         MotionInput::save(m);

@@ -186,21 +186,27 @@ export const MOTION_AXES = ['+X', '−X', '+Y', '−Y', '+Z', '−Z'] as const;
 export interface MotionSettings {
   en: number; sda: number; scl: number; addr: number;
   ri: number; up: number;     // sensor axis pointing to the pattern's right / up
+  free?: number;              // 1 = any angle: the mount is the vectors, not ri / up
   tap: number;                // tap sensitivity 0..100
   tapbtn: number;             // 1 = taps act like button clicks
   sim: number;                // 1 = simulated (no sensor)
 }
 /** A read: settings, status and the live values (pattern frame: x right, y down, z toward you). */
 export interface MotionStatus extends MotionSettings {
+  // The mount as vectors, in thousandths, in the sensor's frame: right x y z, up x y z.
+  // Missing on firmware that only knows ri / up.
+  mv?: number[];
   status: string; run: number; board: number; n: number; err: number; temp: number;
   raw: [number, number, number];   // accelerometer in the SENSOR's frame (g)
   ax: number; ay: number; az: number; // apparent gravity incl. shakes (g)
   dx: number; dy: number; dz: number; // steady "down"
   rx: number; ry: number; rz: number; // rotation rate (deg/s)
-  ang: number; mot: number; spin: number; tapv: number;
+  ang: number; mot: number; spin: number;
   taps: number; dtaps: number; shakes: number; ff: number;
 }
-export type MotionSettingsPatch = Partial<MotionSettings>;
+export type MotionSettingsPatch = Partial<MotionSettings> &
+  // The any-angle mount's vectors, in thousandths (sent with free: 1).
+  Partial<Record<'r0' | 'r1' | 'r2' | 'u0' | 'u1' | 'u2', number>>;
 
 export async function readMotionStatus(deviceId: string): Promise<MotionStatus | null> {
   try {

@@ -41,10 +41,18 @@ Set up under **Devices → (device) → Motion**. It applies as you change it.
 - **Live view**: a square standing for the display as you face it, with a ball that rolls
   downhill, plus how it's oriented ("upright", "lying face up", …), how far it's turned, shake and
   spin levels, and tap counters.
-- **Which way is up**: two of the sensor's six signed axes, *up* and *right* (the third follows,
+- **Which way is up**, *Square to the display*: two of the sensor's six signed axes, *up* and *right* (the third follows,
   so all 24 rotations are possible and mirror images are not). Hang the display the way it will be
   used and press **Up = how it hangs now**; then tip it right and press **Mirror** or **Rotate 90°**
   until the ball rolls the same way. Defaults: up = sensor +Y, right = sensor +X.
+- **Which way is up**, *Any angle*: for a board built in at any other angle. **Up = how it hangs
+  now** averages the sensor for about a second (and refuses if the display moves) and takes exactly
+  that as up. One reading can't say which way the display faces, so that is kept as it was, which is
+  already right for a board parallel to the display with its component side toward you. **Front =
+  tipped back now**, pressed with the display on its back or tipped back 20° or more, settles the
+  rest for any mounting. **Board turned** shows the turn in the display's plane and can be typed.
+  Switching back to *Square* picks the nearest axes. The math is in `src/lib/motionMount.ts`.
+  An accelerometer's own offset (up to ~0.1 g on an MPU-6050) shifts the result by a few degrees.
   - *Not yet checked on a board:* which physical direction the sensor's axes point. From the
     footprint (unrotated, pin 1 toward the USB end) and ST's drawing, +Y should point toward the
     USB end and +Z out of the component side. The live view settles it either way.
@@ -106,7 +114,11 @@ stack and under 1% of a core.
 
 Wire protocol: endpoint `MOTION_CONFIG` (`a0be83e2-…`). A read returns JSON (settings, status,
 live values including the raw sensor-frame accelerometer); a write is a msgpack patch of
-`en sda scl addr ri up tap tapbtn sim`. Device info reports `"motion":1`.
+`en sda scl addr ri up tap tapbtn sim`, plus for any angle `free` (1) and the display's right and
+up as vectors in the sensor's frame, `r0 r1 r2 u0 u1 u2`, in thousandths. The firmware makes them
+perpendicular unit vectors. `ri` / `up` without `free` (an older app) goes back to the axes. A read
+always has the mount in use as `mv` (six thousandths, right then up), which is also how the app knows
+the firmware takes any angle. Keep the read under 512 bytes, the most a BLE read carries. Device info reports `"motion":1`.
 
 ## Battery, current limit and the status light
 
@@ -163,7 +175,7 @@ bresm bresn dimfrom dimovr chg state note`. Device info reports `"power":1` and,
 ## Tests
 
 - `esp32/test/motion_test.cpp` (the `motion` scenario of `esp32/test/emu/run.mjs`): the mount's
-  24 rotations, the processor (upright / turned / flat, shakes, taps, spin, free fall), the
+  24 rotations and any-angle mounts, the processor (upright / turned / flat, shakes, taps, spin, free fall), the
   simulation, the motion shapes, Sand / Fluid / Motion physics, and G-Force (upright, flat and tipped mounts, held braking, settling, Turn, strips) on 16 × 16, strips and large
   canvases.
 - Verified on a rev A board (ChromaBay_DA90): board recognised, sensor at 100 Hz with |a| = 1.008 g
