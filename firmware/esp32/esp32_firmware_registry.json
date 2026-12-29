@@ -1,5 +1,75 @@
 [
   {
+    "version": "fwv0.1.211",
+    "chip": "esp32c3",
+    "wifi": true,
+    "size": 1647712,
+    "hardwareVersion": "hwv0.0.1",
+    "path": "firmware/esp32/fwv0.1.211/esp32c3/firmware.bin",
+    "signaturePath": "firmware/esp32/fwv0.1.211/esp32c3/firmware.sig",
+    "date": "2026-12-29T08:39:54Z"
+  },
+  {
+    "version": "fwv0.1.211",
+    "chip": "esp32c3",
+    "wifi": false,
+    "size": 1155680,
+    "hardwareVersion": "hwv0.0.1",
+    "path": "firmware/esp32/fwv0.1.211/esp32c3/firmware-nowifi.bin",
+    "signaturePath": "firmware/esp32/fwv0.1.211/esp32c3/firmware-nowifi.sig",
+    "date": "2026-12-29T08:39:54Z"
+  },
+  {
+    "version": "fwv0.1.211",
+    "chip": "esp32s3",
+    "wifi": true,
+    "size": 1523520,
+    "hardwareVersion": "hwv0.0.1",
+    "path": "firmware/esp32/fwv0.1.211/esp32s3/firmware.bin",
+    "signaturePath": "firmware/esp32/fwv0.1.211/esp32s3/firmware.sig",
+    "date": "2026-12-29T08:39:54Z"
+  },
+  {
+    "version": "fwv0.1.211",
+    "chip": "esp32s3",
+    "wifi": false,
+    "size": 1077600,
+    "hardwareVersion": "hwv0.0.1",
+    "path": "firmware/esp32/fwv0.1.211/esp32s3/firmware-nowifi.bin",
+    "signaturePath": "firmware/esp32/fwv0.1.211/esp32s3/firmware-nowifi.sig",
+    "date": "2026-12-29T08:39:54Z"
+  },
+  {
+    "version": "fwv0.1.211",
+    "chip": "esp32",
+    "wifi": true,
+    "size": 1605440,
+    "hardwareVersion": "hwv0.0.1",
+    "path": "firmware/esp32/fwv0.1.211/esp32/firmware.bin",
+    "signaturePath": "firmware/esp32/fwv0.1.211/esp32/firmware.sig",
+    "date": "2026-12-29T08:39:54Z"
+  },
+  {
+    "version": "fwv0.1.211",
+    "chip": "esp32",
+    "wifi": true,
+    "size": 1536752,
+    "hardwareVersion": "hwv0.0.1",
+    "path": "firmware/esp32/fwv0.1.211/esp32/firmware-small.bin",
+    "signaturePath": "firmware/esp32/fwv0.1.211/esp32/firmware-small.sig",
+    "date": "2026-12-29T08:39:54Z"
+  },
+  {
+    "version": "fwv0.1.211",
+    "chip": "esp32",
+    "wifi": false,
+    "size": 1134528,
+    "hardwareVersion": "hwv0.0.1",
+    "path": "firmware/esp32/fwv0.1.211/esp32/firmware-nowifi.bin",
+    "signaturePath": "firmware/esp32/fwv0.1.211/esp32/firmware-nowifi.sig",
+    "date": "2026-12-29T08:39:54Z"
+  },
+  {
     "version": "fwv0.1.208",
     "chip": "esp32c3",
     "wifi": true,
