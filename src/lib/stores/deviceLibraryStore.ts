@@ -33,6 +33,18 @@ async function featOf(deviceId: string): Promise<number | undefined> {
 }
 
 let inFlight: Promise<void> | null = null;
+
+/** Patterns (by id) on their way to the devices by themselves: picked or edited moments ago. */
+export const savingToDevices = writable<Set<string>>(new Set());
+
+// What the app changed on a device while its list was being read (name → pattern, null = removed).
+// The read may have passed that pattern already, so its older answer must not win.
+const changedDuringRead = new Map<string, Map<string, SerializedPattern | null>>();
+function applyChanges(lib: SerializedPattern[], changes: Map<string, SerializedPattern | null>): SerializedPattern[] {
+  const out = lib.filter((p) => !changes.has(p.meta?.name ?? ''));
+  for (const p of changes.values()) if (p) out.push(p);
+  return out;
+}
 // Devices whose last pull completed and was genuinely empty. Without this an empty library
 // looked like "never pulled", so every Patterns-page visit dumped that device again.
 const pulledEmpty = new Set<string>();
@@ -87,7 +99,9 @@ async function pullWithRetry(deviceId: string, fallback: SerializedPattern[], fo
  * we changed a device's library via sync/remove, or an explicit user refresh).
  */
 export function refreshDeviceLibraries(opts: { force?: boolean; only?: string[] } = {}): Promise<void> {
-  // One at a time; a caller during a refresh gets that one's result, not an unfinished list.
+  // One at a time; a caller during a refresh gets that one's result, not an unfinished list. A
+  // forced one asks for a fresh read, so it runs after.
+  if (opts.force && inFlight) return inFlight.catch(() => {}).then(() => refreshDeviceLibraries(opts));
   inFlight ??= refresh(opts).finally(() => { inFlight = null; });
   return inFlight;
 }
@@ -116,8 +130,14 @@ async function refresh(opts: { force?: boolean; only?: string[] }): Promise<void
       const known = libraryKnown(d.deviceId);
       if (!opts.force && known && !staleReconnect) continue;
       pulledEmpty.delete(d.deviceId);
-      const lib = await pullWithRetry(d.deviceId, have ?? [], opts.force);
-      deviceLibraries.update((libs) => ({ ...libs, [d.deviceId]: lib }));
+      const changes = new Map<string, SerializedPattern | null>();
+      changedDuringRead.set(d.deviceId, changes);
+      try {
+        const lib = await pullWithRetry(d.deviceId, have ?? [], opts.force);
+        deviceLibraries.update((libs) => ({ ...libs, [d.deviceId]: applyChanges(lib, changes) }));
+      } finally {
+        changedDuringRead.delete(d.deviceId);
+      }
     }
     libraryHeldBack.set(heldBack);
   } finally {
@@ -136,6 +156,7 @@ export function markSyncedLocally(deviceIds: Iterable<string>, pattern: Serializ
     const next = { ...libs };
     for (const id of deviceIds) {
       if (!next[id]?.length && !pulledEmpty.has(id)) onlyPushed.add(id);
+      changedDuringRead.get(id)?.set(name, pattern);
       const lib = next[id] ?? [];
       next[id] = lib.some((p) => p.meta?.name === name)
         ? lib.map((p) => (p.meta?.name === name ? pattern : p))
@@ -162,6 +183,7 @@ export function markUnsyncedLocally(name: string): void {
 export function markUnsyncedLocallyOn(deviceId: string, name: string): void {
   deviceLibraries.update((libs) => {
     const lib = libs[deviceId];
+    changedDuringRead.get(deviceId)?.set(name, null);
     if (!lib) return libs;
     return { ...libs, [deviceId]: lib.filter((p) => p.meta?.name !== name) };
   });
@@ -169,21 +191,24 @@ export function markUnsyncedLocallyOn(deviceId: string, name: string): void {
 
 // Optimistically empty ONE device's cached library (per-device "Delete all").
 export function clearDeviceLibraryLocally(deviceId: string): void {
+  const reading = changedDuringRead.get(deviceId);
+  for (const p of get(deviceLibraries)[deviceId] ?? []) if (p.meta?.name) reading?.set(p.meta.name, null);
   deviceLibraries.update((libs) => ({ ...libs, [deviceId]: [] }));
 }
 
 /** Where a pattern stands on the given (connected) devices: some hold an older version, some don't
- *  have it, or all hold it as it is now. */
+ *  have it, or all hold it as it is now. Unknown while `loading` a list that could have it. */
 export function deviceStateOf(
   libs: Record<string, SerializedPattern[]>,
   pattern: SerializedPattern,
   connectedIds: Iterable<string>,
-): 'older' | 'missing' | 'current' {
-  let missing = false;
+  loading = false,
+): 'older' | 'missing' | 'current' | 'unknown' {
+  let missing = false, unknown = false;
   for (const id of connectedIds) {
     const theirs = (libs[id] ?? []).find((p) => p.meta?.name === pattern.meta?.name);
-    if (!theirs) missing = true;
+    if (!theirs) { if (loading && !libraryKnown(id)) unknown = true; else missing = true; }
     else if (playedKey(theirs) !== playedKey(pattern)) return 'older';
   }
-  return missing ? 'missing' : 'current';
+  return unknown ? 'unknown' : missing ? 'missing' : 'current';
 }

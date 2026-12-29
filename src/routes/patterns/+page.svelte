@@ -9,7 +9,7 @@
   import { uniqueKeys } from '$lib/patternKey';
   import { contentKey } from '$lib/patternHash';
   import { deletePatternOnAllDevices, sendSinglePatternToDevice, deletePatternOnDevice, clearDeviceLibrary, previewPatternOnDevices, syncPatternToAllDevices, setCycleOnDevice } from '$lib/ble';
-  import { deviceLibraries, libraryHeldBack, refreshDeviceLibraries, deviceStateOf, markSyncedLocally, markUnsyncedLocallyOn, clearDeviceLibraryLocally } from '$lib/stores/deviceLibraryStore';
+  import { deviceLibraries, deviceLibrariesLoading, savingToDevices, libraryHeldBack, refreshDeviceLibraries, deviceStateOf, markSyncedLocally, markUnsyncedLocallyOn, clearDeviceLibraryLocally } from '$lib/stores/deviceLibraryStore';
   import { currentPattern } from '$lib/stores/patternsStore';
   import { connectedDevices, getConnectedDevicesList } from '$lib/stores/deviceStore';
   import { authUser } from '$lib/stores/authStore';
@@ -671,10 +671,12 @@
                  something to do (amber: a copy there is behind this one), else plain text. -->
             <div class="action-row">
               {#if connectedList.length > 0}
-                {@const onDevices = deviceStateOf($deviceLibraries, pattern, connectedIds)}
+                {@const onDevices = deviceStateOf($deviceLibraries, pattern, connectedIds, $deviceLibrariesLoading)}
                 {@const devices = connectedList.length === 1 ? 'device' : 'devices'}
-                {#if syncing[patternName]}
+                {#if syncing[patternName] || (onDevices !== 'current' && $savingToDevices.has(pattern.meta?.id ?? ''))}
                   <span class="action-note">Syncing…</span>
+                {:else if onDevices === 'unknown'}
+                  <span class="action-note">Checking {devices}…</span>
                 {:else if onDevices === 'current'}
                   <span class="action-note">{connectedList.length === 1 ? 'On device' : 'On all devices'}</span>
                 {:else}

@@ -42,7 +42,8 @@ Sections, top to bottom:
    what's on connected devices (a pattern can be "0 synced"). Per-pattern buttons:
    - **Devices button** (hidden with none connected): `Sync to devices` when one lacks the pattern,
      amber `Update on devices` when one has an older version, plain `On all devices` when done.
-     Tapping it stores the pattern on *all* connected devices.
+     `Syncing…` while it's on its way, also by itself after you pick or edit it; `Checking…` while
+     the device's list is still being read. Tapping it stores the pattern on *all* connected devices.
    - **Gallery button**: `Share to gallery`; amber `Update gallery entry` when your copy differs
      from what you published; plain `In gallery` when it's the same; `Copy to customize` on an
      import. Hidden while what you've published isn't known.

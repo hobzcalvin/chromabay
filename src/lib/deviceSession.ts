@@ -23,7 +23,7 @@ import {
 } from './ble';
 import { syncCore } from './deviceSync';
 import { connectedDevices, getConnectedDevicesList } from './stores/deviceStore';
-import { deviceLibraries, markSyncedLocally, markUnsyncedLocallyOn } from './stores/deviceLibraryStore';
+import { deviceLibraries, markSyncedLocally, markUnsyncedLocallyOn, savingToDevices } from './stores/deviceLibraryStore';
 import { patterns, currentPattern, importLibraryPattern, loadPatterns, setForkRenameHook } from './stores/patternsStore';
 import { cycleEnabled, adoptCycleState, applyCycleTo, connectedCycleList, normalizedCycleSettings, refreshCycleList } from './stores/cycleStore';
 import { storedKey } from './devicePattern';
@@ -123,7 +123,9 @@ const edited = new Set<string>();
 
 function scheduleLibrarySave(delayMs = SAVE_SETTLE_MS) {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => { void saveCurrentToLibraries(); }, delayMs);
+  saveTimer = setTimeout(() => { saveTimer = undefined; void saveCurrentToLibraries(); }, delayMs);
+  const id = get(currentPattern)?.meta?.id;
+  savingToDevices.set(new Set(id ? [...edited, id] : edited));
 }
 
 async function saveCurrentToLibraries() {
@@ -159,6 +161,7 @@ async function saveCurrentToLibraries() {
   } finally {
     saving = false;
     if (saveAgain) { saveAgain = false; scheduleLibrarySave(); }
+    else if (!saveTimer) savingToDevices.set(new Set());
   }
 }
 
