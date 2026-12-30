@@ -1,7 +1,7 @@
 {
-  "version": "1.3.493",
-  "downloadUrl": "https://chromabay.app/live-update-1.3.493.zip",
-  "buildDate": "2026-12-30T00:03:45Z",
-  "commitHash": "5749b4b6e87b80dbd583d38857b78cfd095e7f1e",
-  "commitMessage": "Devices: a renamed device shows its set name, not the browser's remembered one"
+  "version": "1.3.494",
+  "downloadUrl": "https://chromabay.app/live-update-1.3.494.zip",
+  "buildDate": "2026-12-30T01:13:46Z",
+  "commitHash": "244baccd6f488a43d12235ab8ddf07131fb379fe",
+  "commitMessage": "Merge remote-tracking branch 'origin/main' into claude/zen-gauss-opz57j"
 }
