@@ -56,7 +56,9 @@ export function updateDeviceInfo(deviceId: string, info: any) {
     const device = devices.get(deviceId);
     if (!device) return devices;
     const next = new Map(devices);
-    next.set(deviceId, { ...device, deviceInfo: info });
+    // The name it was connected under can be out of date: browsers and phones keep the Bluetooth
+    // name they first saw, even after a rename. What the device says its name is wins.
+    next.set(deviceId, { ...device, name: info?.name || device.name, deviceInfo: info });
     return next;
   });
 }
