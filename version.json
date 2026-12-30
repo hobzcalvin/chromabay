@@ -1,7 +1,7 @@
 {
-  "version": "1.3.492",
-  "downloadUrl": "https://chromabay.app/live-update-1.3.492.zip",
-  "buildDate": "2026-12-29T23:01:13Z",
-  "commitHash": "07cd9432ecba49738be11e51faea9becab1c6437",
-  "commitMessage": "Patterns: a just-synced pattern no longer says Update on device"
+  "version": "1.3.493",
+  "downloadUrl": "https://chromabay.app/live-update-1.3.493.zip",
+  "buildDate": "2026-12-30T00:03:45Z",
+  "commitHash": "5749b4b6e87b80dbd583d38857b78cfd095e7f1e",
+  "commitMessage": "Devices: a renamed device shows its set name, not the browser's remembered one"
 }
