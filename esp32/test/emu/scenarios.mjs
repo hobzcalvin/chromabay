@@ -1590,6 +1590,21 @@ export const scenarios = [
     },
   },
   {
+    name: 'mic-guard',
+    what: 'host unit test of which crashes turn the microphone off (esp32/test/mic_guard_test.cpp)',
+    async run() {
+      fs.mkdirSync(OUT_DIR, { recursive: true });
+      const exe = path.join(OUT_DIR, 'mic_guard_test');
+      const cc = spawnSync(process.env.CXX || 'c++', ['-std=c++17', '-O1', '-DESP32_BUILD', '-I' + path.join(ROOT, 'esp32/test/host'),
+        path.join(ROOT, 'esp32/test/mic_guard_test.cpp'), '-o', exe], { encoding: 'utf8' });
+      check(cc.status === 0, `mic_guard_test.cpp did not compile:\n${cc.stderr}`);
+      const r = spawnSync(exe, { encoding: 'utf8' });
+      fs.writeFileSync(path.join(OUT_DIR, 'mic-guard.log'), r.stdout + r.stderr);
+      const fails = r.stdout.split('\n').filter((l) => l.startsWith('FAIL'));
+      check(r.status === 0, `mic_guard_test failed (${fails.length} checks):\n${fails.join('\n') || r.stdout.slice(-2000)}`);
+    },
+  },
+  {
     name: 'sk9822-hd',
     what: 'host unit test of the SK9822 per-pixel 5-bit current level split (esp32/test/sk9822_hd_test.cpp)',
     async run() {

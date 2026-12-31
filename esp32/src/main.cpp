@@ -53,6 +53,8 @@
 #include "sentry_reporting.h" // Crash/reset-reason reporting (no-op unless a DSN is baked in)
 #include "pattern_renderer_base.h" // Include pattern renderer
 #include "audio_input.h"     // I2S/PDM microphone → Audio::g_features (audio reactivity)
+#include "mic_guard.h"       // which crashes turn the mic off
+#include <esp_core_dump.h>
 #include "motion_input.h"    // I2C motion sensor → Motion::g_features (motion reactivity)
 #include "power.h"           // battery monitor + status LED
 #include "buttons.h"         // push buttons: gestures, actions, settings format
@@ -3861,12 +3863,28 @@ static int audioPinConflict(const AudioInput::Settings& a) {
     return -1;
 }
 
-// Survives a crash-reboot (not a power cycle): set while capture is starting, cleared once it
-// has run for a few seconds. Found still set at boot, the last start crashed the board, so
-// this boot skips the mic instead of crashing again forever.
-static RTC_NOINIT_ATTR uint32_t gAudioStarting;
-static const uint32_t AUDIO_STARTING_MAGIC = 0xA0D10CA5;
-static uint32_t gAudioStartedAt = 0;
+// Whether a crash was the mic's doing, and what to do about it: see mic_guard.h.
+static RTC_NOINIT_ATTR uint32_t gMicMark;
+static uint32_t gMicStartedAt = 0;
+static bool gLastBootCrashed = false;
+static char gCrashTask[16] = "";  // the task that crashed the last boot, "" if unknown
+
+// Reads the core dump, so before crash reporting starts: that erases it.
+static void readLastCrash() {
+    // Only a crash counts: a panic or a watchdog. A reset pin, USB reset, OTA reboot or power cycle
+    // in those first seconds is not the mic's fault (an external reset used to turn it off).
+    const esp_reset_reason_t why = esp_reset_reason();
+    gLastBootCrashed = why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_WDT;
+    // The RTC watchdog (ESP_RST_WDT) resets without a dump, so one found then is an older crash's.
+    if (!gLastBootCrashed || why == ESP_RST_WDT || esp_core_dump_image_check() != ESP_OK) return;
+    esp_core_dump_summary_t* sum = (esp_core_dump_summary_t*)malloc(sizeof(*sum)); // over 1 KB on the C3
+    if (!sum) return;
+    if (esp_core_dump_get_summary(sum) == ESP_OK) {
+        strncpy(gCrashTask, sum->exc_task, sizeof(gCrashTask) - 1);
+        Serial.printf("[Boot] the last boot crashed in task %s\n", gCrashTask);
+    }
+    free(sum);
+}
 
 static void startAudio(const AudioInput::Settings& a) {
     int clash = audioPinConflict(a);
@@ -3879,27 +3897,32 @@ static void startAudio(const AudioInput::Settings& a) {
         SentryReporting::logWarn("audio: %s", msg);
         return;
     }
-    // Only a crash counts: a panic or a watchdog. A reset pin, USB reset, OTA reboot or power cycle
-    // in those first seconds is not the mic's fault (an external reset used to turn it off).
-    const esp_reset_reason_t why = esp_reset_reason();
-    const bool crashed = why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_WDT;
-    if (gAudioStarting == AUDIO_STARTING_MAGIC && crashed) {
-        gAudioStarting = 0;
-        // Turned off and saved, so it stays off until someone changes the settings; the
-        // status says why.
+    // The last boot's crash is judged once, at boot: later starts are someone changing settings.
+    static bool judged = false;
+    uint32_t crashes = 0;
+    const MicGuard::Verdict verdict = judged ? MicGuard::START : MicGuard::judge(gMicMark, gLastBootCrashed, gCrashTask, crashes);
+    judged = true;
+    gMicMark = 0;
+    if (a.enabled && verdict != MicGuard::START) {
         AudioInput::Settings off = a;
-        off.enabled = false;
-        AudioInput::save(off);
+        if (verdict == MicGuard::TURN_OFF) {
+            // Saved, so it stays off until someone changes the settings; the status says why.
+            off.enabled = false;
+            AudioInput::save(off);
+        }
         AudioInput::stop();
         AudioInput::g_settings = off;
-        AudioInput::setStatus("turned off: it crashed while starting");
-        SentryReporting::logError("audio: skipped, the last start crashed (reset %d)", (int)esp_reset_reason());
+        AudioInput::setStatus(verdict == MicGuard::TURN_OFF ? "turned off: it crashed while starting"
+                                                            : "off until restart: repeated crashes");
+        SentryReporting::logError("audio: %s (reset %d, task %s)", AudioInput::g_status, (int)esp_reset_reason(),
+                                  gCrashTask[0] ? gCrashTask : "?");
         DiagLog::note("audio skipped after crash");
         return;
     }
-    gAudioStarting = a.enabled ? AUDIO_STARTING_MAGIC : 0;
-    gAudioStartedAt = millis();
+    if (a.enabled) gMicMark = MicGuard::mark(MicGuard::STARTING, crashes);
     bool ok = AudioInput::start(a);
+    gMicMark = ok ? MicGuard::mark(MicGuard::RUNNING, crashes) : 0;
+    gMicStartedAt = millis();
     Serial.printf("[Audio] %s (type %u, sd %d ws %d sck %d)\n", AudioInput::g_status, a.type, a.sd, a.ws, a.sck);
     DiagLog::note("audio %s", ok ? "on" : AudioInput::g_status);
     // Reaches Sentry too, so a problem report can tell "mic not configured" from "mic silent".
@@ -3909,7 +3932,7 @@ static void startAudio(const AudioInput::Settings& a) {
 // The mic's status also changes on its own (it locks onto a slot, or finds no signal): note
 // each change on the loop task, for problem reports and Sentry.
 static void watchAudioStatus() {
-    if (gAudioStarting == AUDIO_STARTING_MAGIC && millis() - gAudioStartedAt > 5000) gAudioStarting = 0;
+    if (gMicMark && millis() - gMicStartedAt > MicGuard::SETTLED_MS) gMicMark = 0;
     if (audioSaveDue && (int32_t)(millis() - audioSaveDue) >= 0) {
         audioSaveDue = 0;
         AudioInput::save(AudioInput::g_settings);
@@ -6179,6 +6202,7 @@ void setup() {
     // the filesystem: a device in BLE mode has no route to the internet at boot, so the report
     // of the crash it just came back from waits on flash until the app connects (or WiFi
     // associates) and tick() can deliver it. Inert unless a DSN has been provisioned.
+    readLastCrash();
     SentryReporting::begin();
     SentryReporting::reportLastBoot();
     HeapLedger::mark("sentry");

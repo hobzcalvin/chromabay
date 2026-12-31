@@ -211,6 +211,8 @@ static const uint32_t LOG_HIGH_WATER = 4;
 // Set for the duration of a firmware update. See otaBegin().
 static bool gOtaActive = false;
 static uint32_t gOtaActiveMs = 0;
+// The task setup() and loop() run on, the only one that may send.
+static TaskHandle_t gLoopTask = nullptr;
 // Longer than any OTA this device can survive, and a backstop rather than a timeout: every
 // path out of an update calls otaFinish(), but if one ever failed to, this is the difference
 // between a device that stops reporting for a minute and one that stops reporting forever.
@@ -618,9 +620,11 @@ inline void recordVitals(uint32_t) {}
 static sentry::Transaction gOtaTxn;
 static sentry_span_t *gOtaSpan = nullptr;
 static bool gOtaTracing = false;
+// An update that ended on another task, for tick() to send. See otaFinish().
+static volatile bool gOtaFinishPending = false;
 
 inline void otaBeginTrace() {
-    if (gOtaTracing || !sentry_is_enabled() || !clockIsSet()) return;
+    if (gOtaTracing || gOtaFinishPending || !sentry_is_enabled() || !clockIsSet()) return;
     gOtaTracing = sentry::transaction_start(gOtaTxn, "firmware update", "device.ota");
     gOtaSpan = nullptr;
 }
@@ -641,13 +645,24 @@ inline void otaFinishTrace() {
     if (!gOtaTracing) return;
     if (gOtaSpan) { sentry::span_finish(gOtaSpan); gOtaSpan = nullptr; }
     gOtaTracing = false;
+    // Finishing SENDS: an envelope of 2 KB on the stack, then the relay or LittleFS. The NimBLE
+    // host task has 4 KB in all, and a disconnect mid-update used to overflow it.
+    if (xTaskGetCurrentTaskHandle() != gLoopTask) { gOtaFinishPending = true; return; }
     sentry::transaction_finish(gOtaTxn);
+}
+
+/** Loop task: send the trace of an update that ended on the NimBLE host task. */
+inline void otaFinishStaged() {
+    if (!gOtaFinishPending) return;
+    sentry::transaction_finish(gOtaTxn);
+    gOtaFinishPending = false; // only now may another update reuse the transaction
 }
 #else
 inline void otaBeginTrace() {}
 inline void otaPhase(const char *) {}
 inline void otaSet(const char *, int64_t) {}
 inline void otaFinishTrace() {}
+inline void otaFinishStaged() {}
 #endif  // CHROMABAY_SENTRY_SPANS
 
 /**
@@ -666,11 +681,9 @@ inline void otaBegin() {
  * The update ended, either way. MUST be called before esp_restart() on the success path — a
  * reboot is not a flush, and the whole point is measuring the update that just happened.
  *
- * The flush is on the success path only. Failure can arrive from the NimBLE host task (a
- * disconnect mid-update is one of the ways this fails), and a send that fails there is
- * buffered to LittleFS — filesystem work on the host task, which is exactly what the rest of
- * this file stages onto the loop task to avoid. The failure's log lines are not lost by
- * waiting: nothing reboots on that path, so the next tick() sends them.
+ * Success always ends on the loop task, and flushes. Failure can arrive from the NimBLE host
+ * task (a disconnect mid-update is one of the ways this fails), which must not send: the trace
+ * is staged for the next tick(), and the log lines wait for it too. Nothing reboots on that path.
  */
 inline void otaFinish(bool ok) {
     gOtaActive = false;
@@ -812,7 +825,10 @@ inline void initSdk() {
  * before anything that might crash — it reads the PREVIOUS boot's reset reason, so whatever
  * reboots ahead of this point is invisible.
  */
-inline void begin() { initSdk(); }
+inline void begin() {
+    gLoopTask = xTaskGetCurrentTaskHandle();
+    initSdk();
+}
 
 /**
  * Hand over the notify characteristic for device→app relay frames.
@@ -1005,6 +1021,7 @@ inline void tick(uint32_t nowMs) {
     gRelayWasReady = ready;
 
     // Not while an update is streaming over the same link. See otaBegin().
+    if (!gOtaActive) otaFinishStaged();
     if (gOtaActive) {
         if (nowMs - gOtaActiveMs < OTA_ACTIVE_MAX_MS) return;
         Serial.println("[Sentry] OTA flag stuck; resuming reporting");
