@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BaseOperator.h"
+#include "OpUtil.h"
 #include <vector>
 #include <cmath>
 
@@ -68,13 +69,19 @@ public:
 
         if (mode != 3) _accValid = false; // re-seed from the last frame when Smooth is picked again
 
+        // Without memory for Smooth's buffer, the input as it is.
+        bool smooth = in1 && mode == 3;
+        if (smooth && _acc.size() != total * 3) {
+            _accValid = false;
+            smooth = OpUtil::tryAssign(_acc, (size_t)total * 3, (uint16_t)0);
+        }
+
         if (!in1) { for (uint32_t i = 0; i < total; i++) out[i] = CRGB::Black; }
-        else if (mode == 3) {
+        else if (smooth) {
             // Smooth: the output EASES toward the input instead of jumping to it, in both
             // directions (the other modes only smooth the way down: a brighter input shows
             // up at once). Each second, `feedback` of the remaining difference is left, so
             // 0 = no smoothing, ~0.4 = about 1 s to settle, 1 = frozen.
-            if (_acc.size() != total * 3) { _acc.assign(total * 3, 0); _accValid = false; }
             if (!_accValid) {
                 // Seed from what's on screen (no jump when switching modes), else the input.
                 bool fromPrev = _have && _prev.size() == total;
@@ -112,7 +119,7 @@ public:
                 }
             }
         }
-        else if (!_have || _prev.size() != total) {
+        else if (mode == 3 || !_have || _prev.size() != total) {
             for (uint32_t i = 0; i < total; i++) out[i] = in1[i]; // first frame: just the input
         } else {
             float cx = width * 0.5f, cy = height * 0.5f;
@@ -142,7 +149,10 @@ public:
         }
 
         // Remember this frame for the next one.
-        if (_prev.size() != total) _prev.resize(total);
+        if (_prev.size() != total && !OpUtil::tryAssign(_prev, total, CRGB(0, 0, 0))) {
+            _have = false; // no memory for it: the input passes through
+            return;
+        }
         for (uint32_t i = 0; i < total; i++) _prev[i] = out[i];
         _have = true;
     }

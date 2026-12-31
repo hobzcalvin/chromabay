@@ -25,8 +25,13 @@ class ScriptOperator : public BaseOperator {
     uint32_t _frameBudget = ChromaScript::Machine::kFrameBudget, _prepBudget = ChromaScript::Machine::kFrameBudget;
 
     void load(const std::string& code) {
-        _loaded = code;
         std::vector<uint8_t> bytes;
+        // The text, its bytes and the parsed program are all held at once while loading.
+        if (!OpUtil::hasRoom(code.size() * 3)) {
+            _vm.load(bytes); _loaded.clear(); // dark, and try again next frame
+            return;
+        }
+        _loaded = code;
         if (code.empty()) { _vm.load(bytes); }
         else if (!ChromaScript::base64Decode(code, bytes)) { _vm.load(std::vector<uint8_t>()); _vm.status = ChromaScript::ST_BAD_CODE; }
         else _vm.load(bytes);
@@ -85,8 +90,11 @@ public:
         env.in2 = in2 ? (const uint8_t*)in2 : nullptr;
         bool usePrev = (_vm.prog.flags & FLAG_PREV) != 0;
         if (usePrev) {
-            if (_prevW != width || _prevH != height) { _prev.assign(n, CRGB::Black); _prevW = width; _prevH = height; }
-            env.prev = (const uint8_t*)_prev.data();
+            if (_prevW != width || _prevH != height) {
+                const bool ok = OpUtil::tryAssign(_prev, n, CRGB(0, 0, 0));
+                _prevW = ok ? width : 0; _prevH = ok ? height : 0;
+            }
+            env.prev = _prev.size() == n ? (const uint8_t*)_prev.data() : nullptr; // no memory: reads black
         }
         env.width = width; env.height = height;
         env.cx = fr.cx; env.cy = fr.cy; env.inv = fr.inv;

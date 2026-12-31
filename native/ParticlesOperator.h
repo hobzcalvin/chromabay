@@ -12,13 +12,14 @@ class ParticlesOperator : public BaseOperator {
     struct P { float x, y, vx, vy, life, maxLife; uint8_t hue; bool rocket; };
     std::vector<P> _ps;
     std::vector<CRGB> _trail;
+    uint32_t _n = 0;                     // canvas size the particles belong to
     float _spawnAcc = 0.0f;
     uint32_t _rng = 0x9E3779B9u;
     float rnd() { _rng ^= _rng << 13; _rng ^= _rng >> 17; _rng ^= _rng << 5; return (float)(_rng & 0xFFFFFF) / 16777216.0f; }
     static const int MAXP = 160;
 
     void spawn(int mode, float speed, float hue, float hueSpread, float life, float hx, float hy, float g) {
-        if ((int)_ps.size() >= MAXP) return;
+        if (_ps.size() >= _ps.capacity()) return; // reserved in render()
         P q; q.rocket = false; q.maxLife = life * (0.6f + 0.8f * rnd()); q.life = q.maxLife;
         q.hue = (uint8_t)((int)(hue + (rnd() - 0.5f) * hueSpread) & 255);
         switch (mode) {
@@ -61,7 +62,13 @@ public:
         float hueSpread = getFloat(p, 7, 60.0f);
         float sat = getFloat(p, 8, 220.0f);
         uint32_t n = width * height;
-        if (_trail.size() != n) { _trail.assign(n, CRGB::Black); _ps.clear(); }
+        if (n != _n) { _ps.clear(); _n = n; }
+        // All the particles there can be, or as many as there's memory for.
+        for (size_t want = MAXP; want >= 10 && _ps.capacity() < want; want /= 2) OpUtil::tryReserve(_ps, want);
+        // Without memory for the trails, draw straight to the output.
+        const bool hasTrail = _trail.size() == n || OpUtil::tryAssign(_trail, n, CRGB(0, 0, 0));
+        if (!hasTrail) OpUtil::fillBlack(out, n);
+        CRGB* canvas = hasTrail ? _trail.data() : out;
         float dt = (float)deltaTimeMs * 0.001f;
         if (dt <= 0.0f || dt > 0.1f) dt = 0.016f;
         OpUtil::Frame f(width, height);
@@ -74,7 +81,7 @@ public:
         // Trails: fade last frame instead of clearing it.
         uint8_t keep = (uint8_t)(OpUtil::clamp01(trails) * 235.0f);
         for (uint32_t i = 0; i < n; i++) { // (scaled by hand: CRGB::nscale8 isn't in the WASM's FastLED bundles)
-            CRGB& t = _trail[i];
+            CRGB& t = canvas[i];
             t.r = (uint8_t)((t.r * keep) >> 8); t.g = (uint8_t)((t.g * keep) >> 8); t.b = (uint8_t)((t.b * keep) >> 8);
         }
 
@@ -86,7 +93,7 @@ public:
                 float bx = q.x, by = q.y; uint8_t bh = q.hue;
                 _ps.erase(_ps.begin() + i);
                 int k = 24;
-                for (int j = 0; j < k && (int)_ps.size() < MAXP; j++) {
+                for (int j = 0; j < k && _ps.size() < _ps.capacity(); j++) {
                     P s; s.rocket = false; s.x = bx; s.y = by;
                     float a = rnd() * OpUtil::TAU_F, sp = (0.3f + rnd() * 0.5f) * speed;
                     s.vx = cosf(a) * sp; s.vy = sinf(a) * sp;
@@ -108,12 +115,12 @@ public:
                 if (xx < 0 || yy < 0 || xx >= (int)width || yy >= (int)height) continue;
                 float w = (dx ? tx : 1 - tx) * (dy ? ty : 1 - ty);
                 CRGB s = c; s.nscale8_video(OpUtil::to8(w));
-                CRGB& t = _trail[(size_t)yy * width + xx];
+                CRGB& t = canvas[(size_t)yy * width + xx];
                 t.r = qadd8(t.r, s.r); t.g = qadd8(t.g, s.g); t.b = qadd8(t.b, s.b);
             }
             i++;
         }
-        for (uint32_t i = 0; i < n; i++) out[i] = _trail[i];
+        if (hasTrail) for (uint32_t i = 0; i < n; i++) out[i] = _trail[i];
     }
     const char* getName() const override { return "particles"; }
     const char* getDisplayName() const override { return "Particles"; }

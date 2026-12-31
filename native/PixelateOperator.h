@@ -18,8 +18,9 @@ public:
         if (bx < 1) bx = 1; if (by < 1) by = 1;
         if (bx > (int)width) bx = width; if (by > (int)height) by = height;
         size_t cells = (size_t)bx * by;
-        _acc.assign(cells * 4, 0);
-        for (uint32_t y = 0; y < height; y++) {
+        // Many blocks take a lot of memory to average (up to 64 KB); without it, centre samples.
+        if (average) average = OpUtil::tryAssign(_acc, cells * 4, (uint32_t)0);
+        if (average) for (uint32_t y = 0; y < height; y++) {
             int cy = (int)((uint64_t)y * by / height);
             for (uint32_t x = 0; x < width; x++) {
                 int cx = (int)((uint64_t)x * bx / width);

@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cmath>
 #include <cstring>
+#include "HeapRoom.h"
 
 namespace Audio {
 
@@ -659,7 +660,10 @@ inline Simulator* g_sim = nullptr;
 // the source. A no-op for other sources. The simulator (~20 KB) is made on first use.
 inline void tick(uint32_t tMs) {
     if (g_source != SOURCE_SIMULATED) return;
-    if (!g_sim) g_sim = new Simulator();
+    if (!g_sim) {
+        if (!OpUtil::hasRoom(sizeof(Simulator))) { g_features = Features{}; return; } // silence until there's memory
+        g_sim = new Simulator();
+    }
     g_sim->advanceTo(tMs);
     g_features = g_sim->features();
 }

@@ -1575,6 +1575,21 @@ export const scenarios = [
     },
   },
   {
+    name: 'memory',
+    what: 'host unit test that no operator crashes when memory runs short (esp32/test/memory_test.cpp)',
+    async run() {
+      fs.mkdirSync(OUT_DIR, { recursive: true });
+      const exe = path.join(OUT_DIR, 'memory_test');
+      const cc = spawnSync(process.env.CXX || 'c++', ['-std=c++17', '-O1', '-DESP32_BUILD', '-I' + path.join(ROOT, 'esp32/test/host'),
+        path.join(ROOT, 'esp32/test/memory_test.cpp'), '-o', exe], { encoding: 'utf8' });
+      check(cc.status === 0, `memory_test.cpp did not compile:\n${cc.stderr}`);
+      const r = spawnSync(exe, { encoding: 'utf8' });
+      fs.writeFileSync(path.join(OUT_DIR, 'memory.log'), r.stdout + r.stderr);
+      const fails = r.stdout.split('\n').filter((l) => l.startsWith('FAIL'));
+      check(r.status === 0, `memory_test failed (${fails.length} checks):\n${fails.join('\n') || r.stdout.slice(-2000)}`);
+    },
+  },
+  {
     name: 'sk9822-hd',
     what: 'host unit test of the SK9822 per-pixel 5-bit current level split (esp32/test/sk9822_hd_test.cpp)',
     async run() {

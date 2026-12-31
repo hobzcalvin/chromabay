@@ -37,6 +37,7 @@
 #include <vector>
 #include <string>
 #include "AudioReactive.h"
+#include "HeapRoom.h"
 
 namespace ChromaScript {
 
@@ -311,7 +312,7 @@ public:
         status = ST_OK;
         memset(R, 0, sizeof(R));
         for (size_t i = 0; i < prog.constReg.size(); i++) R[prog.constReg[i]] = prog.constVal[i];
-        arrayStart.clear(); arrayLen.clear(); arrays.clear();
+        arrayStart.clear(); arrayLen.clear(); std::vector<float>().swap(arrays);
         laidW = laidH = 0;
         layout(1, 1);
         frames = 0;
@@ -340,6 +341,12 @@ public:
             if (isDisplaySized(prog.arraySize[i]) && want > room) len[i] = (uint32_t)((uint64_t)len[i] * room / want);
             if (len[i] < 1) len[i] = 1;
             start[i] = total; total += len[i];
+        }
+        // Short of memory: shorter arrays (still valid, see above), or the ones there are.
+        while (total > n && !OpUtil::hasRoom(total * sizeof(float))) {
+            total = 0;
+            for (size_t i = 0; i < n; i++) { len[i] = len[i] > 1 ? len[i] / 2 : 1; start[i] = total; total += len[i]; }
+            if (!arrayLen.empty() && total <= arrays.size()) { laidW = w; laidH = h; return; }
         }
         std::vector<float> next(total, 0.0f);
         for (size_t i = 0; i < arrayLen.size() && i < n; i++)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BaseOperator.h"
+#include "OpUtil.h"
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -85,8 +86,11 @@ public:
         }
 
         // --- Render: per-blob Gaussian profiles along x and along y, multiplied ---
-        if (gx_.size() != 3 * width) gx_.assign(3 * width, 0.0f);
-        if (gy_.size() != 3 * height) gy_.assign(3 * height, 0.0f);
+        if ((gx_.size() != 3 * width && !OpUtil::tryAssign(gx_, 3 * (size_t)width, 0.0f)) ||
+            (gy_.size() != 3 * height && !OpUtil::tryAssign(gy_, 3 * (size_t)height, 0.0f))) {
+            OpUtil::fillBlack(outputBuffer, width * height); // no memory: dark
+            return;
+        }
         bool on[3];
         for (int c = 0; c < 3; c++) {
             float sigma = blob_size[c] * SIGMA_PER_SIZE * maxDim;

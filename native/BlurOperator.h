@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BaseOperator.h"
+#include "OpUtil.h"
 #include <vector>
 #include <cmath>
 
@@ -54,7 +55,10 @@ public:
         if (R <= 0 || px <= 0.01f || amount <= 0.0f) { for (uint32_t i = 0; i < total; i++) out[i] = in1[i]; return; }
 
         if (px != _lastPx || type != _lastType) { buildKernel(type, px); _lastPx = px; _lastType = type; }
-        if (_tmp.size() != total) _tmp.resize(total);
+        if (_tmp.size() != total && !OpUtil::tryAssign(_tmp, total, CRGB(0, 0, 0))) {
+            for (uint32_t i = 0; i < total; i++) out[i] = in1[i]; // no memory: unblurred
+            return;
+        }
 
         // Horizontal pass: in1 → _tmp (edges clamp). Reads in1 only; safe even if in1 aliases out.
         for (uint32_t y = 0; y < height; y++) {

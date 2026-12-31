@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BaseOperator.h"
+#include "OpUtil.h"
 #include <map>
 #include <vector>
 #include <math.h>
@@ -217,7 +218,11 @@ public:
         if (f.w != simW || f.h != simH) {
             f.w = simW;
             f.h = simH;
-            f.heat.assign((size_t)simW * simH, 0);
+            if (!OpUtil::tryAssign(f.heat, (size_t)simW * simH, (uint8_t)0)) {
+                f.w = f.h = 0; // no memory: dark, and try again next frame
+                OpUtil::fillBlack(outputBuffer, width * height);
+                return;
+            }
             seedField(f);
             f.accum = 0.0f;
             f.started = false;

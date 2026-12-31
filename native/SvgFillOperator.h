@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BaseOperator.h"
+#include "OpUtil.h"
 #include <string>
 #include <vector>
 #include <algorithm>
@@ -35,7 +36,11 @@ public:
         // and fresh nodes render a shape rather than black.
         std::string path = getString(parameters, 0, kHeart);
         if (path.empty()) path = kHeart;
-        if (path != _lastPath) { decode(path); _lastPath = path; }
+        if (path != _lastPath) {
+            _contours.clear(); _lastPath.clear();
+            if (!OpUtil::hasRoom(path.size() * 4)) return; // no memory for it: dark, and try again next frame
+            decode(path); _lastPath = path;
+        }
         if (_contours.empty()) return;
 
         const float rot   = getFloat(parameters, 1, 0.0f) * (float)M_PI / 180.0f;
@@ -53,12 +58,11 @@ public:
         const float cy = height * 0.5f + offY * (float)height;
 
         // Transform normalised contours → pixel space once per frame.
-        _px.clear();
         _px.resize(_contours.size());
         for (size_t c = 0; c < _contours.size(); c++) {
             const std::vector<float>& src = _contours[c];
             std::vector<float>& dst = _px[c];
-            dst.resize(src.size());
+            if (dst.size() != src.size() && !OpUtil::tryAssign(dst, src.size(), 0.0f)) continue; // left out
             for (size_t i = 0; i + 1 < src.size(); i += 2) {
                 const float nx = src[i], ny = src[i + 1];
                 const float rx = nx * cs - ny * sn;
@@ -81,6 +85,7 @@ public:
                     const float x0 = p[i * 2], y0 = p[i * 2 + 1];
                     const float x1 = p[j * 2], y1 = p[j * 2 + 1];
                     if ((y0 <= yc && y1 > yc) || (y1 <= yc && y0 > yc)) {
+                        if (_xs.size() == _xs.capacity() && !OpUtil::tryReserve(_xs, _xs.size() * 2 + 16)) continue;
                         const float t = (yc - y0) / (y1 - y0);
                         _xs.push_back({ x0 + t * (x1 - x0), y1 > y0 ? 1 : -1 });
                     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BaseOperator.h"
+#include "OpUtil.h"
 #include <map>
 #include <vector>
 
@@ -64,7 +65,11 @@ public:
         Field& f = fields_[key];
         if (f.w != width || f.h != height) {
             f.w = (uint16_t)width; f.h = (uint16_t)height;
-            f.v.assign((size_t)width * height, 0);
+            if (!OpUtil::tryAssign(f.v, (size_t)width * height, (uint8_t)0)) {
+                f.w = f.h = 0; // no memory: dark, and try again next frame
+                OpUtil::fillBlack(outputBuffer, width * height);
+                return;
+            }
             f.accum = 0.0f; f.started = false;
         }
 

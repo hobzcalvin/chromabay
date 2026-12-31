@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BaseOperator.h"
+#include "OpUtil.h"
 #include <vector>
 
 // Convolve - a 3x3 kernel filter. One node covers a whole family of "funky" filters via
@@ -51,7 +52,10 @@ public:
         // Snapshot the input so a 3x3 neighbourhood read is always the ORIGINAL, even when the
         // buffer system hands us the same lane for input and output (in-place convolution would
         // otherwise read pixels we've already overwritten).
-        if (_src.size() != total) _src.resize(total);
+        if (_src.size() != total && !OpUtil::tryAssign(_src, total, CRGB(0, 0, 0))) {
+            for (uint32_t i = 0; i < total; i++) out[i] = in1[i]; // no memory: unfiltered
+            return;
+        }
         for (uint32_t i = 0; i < total; i++) _src[i] = in1[i];
 
         // Resolution-independent reach. A 3x3 kernel is defined in pixels, so on a high-res
