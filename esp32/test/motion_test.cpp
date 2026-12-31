@@ -6,6 +6,40 @@
 //   c++ -std=c++17 -O1 -Wall -DESP32_BUILD -Iesp32/test/host esp32/test/motion_test.cpp -o /tmp/motion_test && /tmp/motion_test
 //
 // CI runs it as the motion scenario of esp32/test/emu/run.mjs (firmware-emu.yml).
+#include <cstddef>
+#include <cstdlib>
+#include <new>
+
+// A small heap, for the low-memory checks: while `limit` is set, allocations may hold that much
+// in total and `maxBlock` in one piece (a fragmented heap). A plain `new` that doesn't fit is
+// what aborts the device, so it's counted (and served anyway, to carry on).
+namespace TestHeap {
+static size_t limit = 0, maxBlock = 0, used = 0;
+static int aborts = 0;
+struct Head { alignas(std::max_align_t) size_t counted; };
+static bool fits(size_t n) { return !limit || (n <= maxBlock && used + n <= limit); }
+static void* take(size_t n) {
+    Head* h = (Head*)std::malloc(sizeof(Head) + n);
+    h->counted = limit ? n : 0;
+    used += h->counted;
+    return h + 1;
+}
+static void* tryTake(size_t n) { return fits(n) ? take(n) : nullptr; }
+static void give(void* p) {
+    if (!p) return;
+    Head* h = (Head*)p - 1;
+    used -= h->counted;
+    std::free(h);
+}
+static void begin(size_t total, size_t block) { limit = total; maxBlock = block; used = 0; aborts = 0; }
+static void end() { limit = 0; }
+}
+void* operator new(size_t n) { if (!TestHeap::fits(n)) TestHeap::aborts++; return TestHeap::take(n); }
+void operator delete(void* p) noexcept { TestHeap::give(p); }
+void operator delete(void* p, size_t) noexcept { TestHeap::give(p); }
+#define OPUTIL_MALLOC TestHeap::tryTake
+#define OPUTIL_FREE TestHeap::give
+
 #include "../../native/MotionInput.h"
 #include "../../native/Modulation.h"
 #include "../../native/SandOperator.h"
@@ -392,6 +426,46 @@ int main() {
             GForceOperator one; run(one, out, 1, 1, 5, prm);
             check(true, "G-Force: a 1x1 canvas doesn't crash");
         }
+    }
+
+    // ---- Short of memory: never abort, do with less ----
+    {
+        setGravity(0, 1);
+        const uint32_t W = 32, H = 32;
+        const std::vector<ParameterValue> fluidP = { ParameterValue(0.45f), ParameterValue(1.0f), ParameterValue(0.6f), ParameterValue(2),
+                                                     ParameterValue(CRGB(0, 0, 255)), ParameterValue(0.0f), ParameterValue(4.0f) };
+        std::vector<ParameterValue> fluidMore = fluidP; fluidMore[0] = ParameterValue(0.9f);
+        const std::vector<ParameterValue> sandP = { ParameterValue(0.9f) };
+        const std::vector<ParameterValue> gP = { ParameterValue(0.5f), ParameterValue(0.12f), ParameterValue(1),
+                                                 ParameterValue(CRGB(255, 255, 255)), ParameterValue(0.5f) };
+        std::vector<CRGB> out(W * H);
+        int aborts = 0, fluidDark = 0, sandDark = 0, gDark = 0;
+        for (size_t kb = 0; kb <= 128; kb += 4) for (size_t block : { kb, kb / 2, kb / 4 }) {
+            const size_t total = kb * 1024 + 1;
+            {
+                FluidOperator op; TestHeap::begin(total, block * 1024 + 1);
+                run(op, out, W, H, 10, fluidP);
+                if (kb >= 40 && block >= 10 && lit(out) < 100) fluidDark++;
+                run(op, out, W, H, 10, fluidMore); // turned up while running
+                aborts += TestHeap::aborts; TestHeap::end();
+            }
+            {
+                SandOperator op; TestHeap::begin(total, block * 1024 + 1);
+                run(op, out, W, H, 10, sandP);
+                if (kb >= 20 && block >= 10 && lit(out) < 50) sandDark++;
+                aborts += TestHeap::aborts; TestHeap::end();
+            }
+            {
+                GForceOperator op; TestHeap::begin(total, block * 1024 + 1);
+                run(op, out, W, H, 10, gP);
+                if (lit(out) < 1) gDark++;
+                aborts += TestHeap::aborts; TestHeap::end();
+            }
+        }
+        check(aborts == 0, "low memory: Fluid, Sand and G-Force never allocate what isn't there");
+        check(fluidDark == 0, "low memory: Fluid still shows water, on a coarser grid");
+        check(sandDark == 0, "low memory: Sand still shows grains");
+        check(gDark == 0, "low memory: G-Force still shows its dot");
     }
 
     printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");

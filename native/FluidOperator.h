@@ -13,7 +13,8 @@
 // coarse grid makes it incompressible. Gravity is Motion::g_features' apparent gravity.
 //
 // The grid is the pixel grid, capped at 32 x 32 cells (larger canvases simulate at a coarser
-// resolution and are drawn smooth). About two particles per filled cell.
+// resolution and are drawn smooth), or coarser still where memory is short. About two particles
+// per filled cell.
 //
 // Rain keeps it from sitting still: each drop takes the particles at the pool's surface and
 // drops them back in from the far side as a blob, along "down" (so the amount of water stays the
@@ -39,21 +40,53 @@ class FluidOperator : public BaseOperator {
     int U(int i, int j) const { return j * (_nx + 1) + i; }
     int V(int i, int j) const { return j * _nx + i; }
 
-    void reset(uint32_t w, uint32_t h) {
-        _w = w; _h = h;
+    static int wanted(float amount, int cells) { // two particles per filled cell
+        const int n = (int)lroundf(amount * (float)cells * 2.0f);
+        return n > MAXP ? MAXP : (n < 0 ? 0 : n);
+    }
+
+    // Room for n particles (and the index lists as long as they are)?
+    bool reserveParticles(int n) {
+        return OpUtil::tryReserve(_p, (size_t)n) && OpUtil::tryReserve(_cellIdx, (size_t)n) &&
+               OpUtil::tryReserve(_order, (size_t)n);
+    }
+
+    void release() {
+        for (std::vector<float>* f : { &_u, &_v, &_du, &_dv, &_wu, &_wv, &_pu, &_pv, &_dens, &_acc }) std::vector<float>().swap(*f);
+        for (std::vector<uint16_t>* i : { &_cellStart, &_cellIdx, &_cellIdxFill, &_order }) std::vector<uint16_t>().swap(*i);
+        std::vector<uint8_t>().swap(_fluid);
+        std::vector<P>().swap(_p);
+        _w = _h = 0;
+    }
+
+    // Set up for a w x h canvas with a grid of at most `maxCells` per side. False (holding
+    // nothing) when there isn't memory for all of it.
+    bool setup(uint32_t w, uint32_t h, int maxCells, float amount) {
         uint32_t big = w > h ? w : h;
-        _scale = big > (uint32_t)MAXN ? (float)big / (float)MAXN : 1.0f;
+        _scale = big > (uint32_t)maxCells ? (float)big / (float)maxCells : 1.0f;
         _nx = (int)ceilf((float)w / _scale); _ny = (int)ceilf((float)h / _scale);
         if (_nx < 1) _nx = 1;
         if (_ny < 1) _ny = 1;
         const size_t nu = (size_t)(_nx + 1) * _ny, nv = (size_t)_nx * (_ny + 1), nc = (size_t)_nx * _ny;
-        _u.assign(nu, 0); _du.assign(nu, 0); _wu.assign(nu, 0); _pu.assign(nu, 0);
-        _v.assign(nv, 0); _dv.assign(nv, 0); _wv.assign(nv, 0); _pv.assign(nv, 0);
-        _dens.assign(nc, 0); _fluid.assign(nc, 0);
-        _cellStart.assign(nc + 1, 0);
-        _acc.assign((size_t)_nx * _ny * 4, 0);
         _p.clear();
         _rest = 0.0f;
+        bool ok = reserveParticles(wanted(amount, (int)nc)); // the biggest block first
+        ok = ok && OpUtil::tryAssign(_acc, nc * 4, 0.0f);
+        for (std::vector<float>* f : { &_u, &_du, &_wu, &_pu }) ok = ok && OpUtil::tryAssign(*f, nu, 0.0f);
+        for (std::vector<float>* f : { &_v, &_dv, &_wv, &_pv }) ok = ok && OpUtil::tryAssign(*f, nv, 0.0f);
+        ok = ok && OpUtil::tryAssign(_dens, nc, 0.0f) && OpUtil::tryAssign(_fluid, nc, (uint8_t)0);
+        ok = ok && OpUtil::tryAssign(_cellStart, nc + 1, (uint16_t)0) && OpUtil::tryAssign(_cellIdxFill, nc, (uint16_t)0);
+        if (!ok) { release(); return false; }
+        _w = w; _h = h;
+        return true;
+    }
+
+    // A full 32 x 32 simulation takes about 85 KB, more than a classic ESP32 may have left.
+    // Short of memory, simulate on a coarser grid (drawn smooth, like a big canvas).
+    bool reset(uint32_t w, uint32_t h, float amount) {
+        release();
+        for (int cells : { MAXN + 0, 24, 16, 12, 8 }) if (setup(w, h, cells, amount)) return true;
+        return false;
     }
 
     // Grow or shrink to `want` particles. New ones start as a block at the "bottom" (+y).
@@ -61,6 +94,8 @@ class FluidOperator : public BaseOperator {
         if (want > MAXP) want = MAXP;
         if (want < 0) want = 0;
         if ((int)_p.size() > want) { _p.resize((size_t)want); return; }
+        // More water than was set up for, and no memory for it: keep what there is.
+        if (!reserveParticles(want)) return;
         const float spacing = 0.7071f; // two per cell
         const int perRow = (int)((float)_nx / spacing);
         int k = (int)_p.size();
@@ -272,9 +307,12 @@ public:
         const float dropSize = getFloat(p, 7, 1.2f);   // radius, in cells
         const float dropSpeed = getFloat(p, 8, 0.12f);  // x the speed water falls at
 
-        if (width != _w || height != _h) reset(width, height);
-        // Two particles per filled cell.
-        setCount((int)lroundf(amount * (float)(_nx * _ny) * 2.0f));
+        if ((width != _w || height != _h) && !reset(width, height, amount)) {
+            // No memory for even the coarsest grid: dark, and try again next frame.
+            for (uint32_t i = 0; i < width * height; i++) out[i] = CRGB::Black;
+            return;
+        }
+        setCount(wanted(amount, _nx * _ny));
 
         float dt = (float)deltaTimeMs * 0.001f;
         if (!(dt > 0.0f) || dt > 0.1f) dt = 0.016f;

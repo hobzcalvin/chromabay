@@ -24,9 +24,9 @@ class SandOperator : public BaseOperator {
 
     uint32_t rnd() { _rng ^= _rng << 13; _rng ^= _rng >> 17; _rng ^= _rng << 5; return _rng; }
 
-    void reset(uint32_t w, uint32_t h) {
+    bool reset(uint32_t w, uint32_t h) {
         _w = w; _h = h; _g.clear();
-        _occ.assign((size_t)w * h, 0);
+        return OpUtil::tryAssign(_occ, (size_t)w * h, (uint16_t)0);
     }
 
     // Grow or shrink to `want` grains. New grains go in random free pixels.
@@ -35,6 +35,8 @@ class SandOperator : public BaseOperator {
         if (want > cells - 1) want = cells - 1;
         if (want > MAXG) want = MAXG;
         if (want < 0) want = 0;
+        // Short of memory: as many grains as fit.
+        while (want > (int)_g.size() && !OpUtil::tryReserve(_g, (size_t)want)) want -= (want - (int)_g.size() + 1) / 2;
         while ((int)_g.size() > want) {
             const Grain& q = _g.back();
             _occ[(size_t)(q.y / S) * _w + (uint32_t)(q.x / S)] = 0;
@@ -147,7 +149,12 @@ public:
         const float hueShift = getFloat(p, 5, 0.0f);
         const float bg = OpUtil::clamp01(getFloat(p, 6, 0.0f));
 
-        if (width != _w || height != _h || _occ.size() != (size_t)width * height) reset(width, height);
+        if (width != _w || height != _h || _occ.size() != (size_t)width * height) {
+            if (!reset(width, height)) { // no memory for even the grid: dark, and try again next frame
+                for (uint32_t i = 0; i < width * height; i++) out[i] = CRGB::Black;
+                return;
+            }
+        }
         setCount((int)lroundf(amount * (float)(width * height)));
 
         float dt = (float)deltaTimeMs * 0.001f;

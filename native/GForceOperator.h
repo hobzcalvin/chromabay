@@ -112,9 +112,10 @@ public:
         }
 
         const uint32_t n = width * height;
-        const bool useTrail = trail > 0.001f;
+        bool useTrail = trail > 0.001f;
+        // Without memory for the trail, just the dot.
+        if (useTrail && _trail.size() != (size_t)n * 3) useTrail = OpUtil::tryAssign(_trail, (size_t)n * 3, 0.0f);
         if (useTrail) {
-            if (_trail.size() != (size_t)n * 3) _trail.assign((size_t)n * 3, 0.0f);
             const float fade = expf(-dt / (trail * 1.5f)); // Trail 1 = ~1.5 s of tail
             for (float& v : _trail) v *= fade;
         } else if (!_trail.empty()) {
