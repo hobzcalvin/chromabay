@@ -1,7 +1,7 @@
 {
-  "version": "1.3.497",
-  "downloadUrl": "https://chromabay.app/live-update-1.3.497.zip",
-  "buildDate": "2026-12-31T07:36:21Z",
-  "commitHash": "59c06e6a34fb71fc88b66dc5855f79e5a4f82686",
-  "commitMessage": "Bluetooth drop mid-update no longer crashes, or turns the mic off"
+  "version": "1.3.498",
+  "downloadUrl": "https://chromabay.app/live-update-1.3.498.zip",
+  "buildDate": "2027-01-02T06:34:39Z",
+  "commitHash": "42c0956a8b70044570f8fadd2f83320cf04df801",
+  "commitMessage": "USB install follows a board that keeps dropping off USB, and never sticks on Connecting"
 }
