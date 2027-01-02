@@ -8,6 +8,7 @@
   import { Capacitor } from '@capacitor/core';
   import { firmwareManifestUrl } from '$lib/channel';
   import { pickBuildByFlashSize } from '$lib/usbFlashSize';
+  import { followBoardInDialog, retryLostConnects } from '$lib/usbReconnect';
   import FirmwareDownloads from './FirmwareDownloads.svelte';
 
   // Single source of truth: the manifest the firmware CI publishes, pointing at the newest
@@ -30,7 +31,10 @@
     try {
       const { ESPLoader } = await import('esptool-js');
       pickBuildByFlashSize(ESPLoader); // before esp-web-tools uses it
+      retryLostConnects(ESPLoader);
       await import('esp-web-tools'); // registers <esp-web-install-button>
+      const { EwtInstallDialog } = await import('esp-web-tools/dist/install-dialog.js');
+      followBoardInDialog(EwtInstallDialog);
       // Confirm the published manifest exists (it appears after the first firmware build
       // that includes the merged image). Same-origin in prod; a dev/CORS failure just
       // falls through to the button, which will surface its own error if truly missing.
@@ -72,6 +76,9 @@
           <span slot="not-allowed" class="note">Allow the serial device when prompted, then retry.</span>
         </esp-web-install-button>
         <p class="hint">Connect the board with USB, then click to install.</p>
+        <p class="hint">Won't connect? Hold the board's <strong>BOOT</strong> button, tap <strong>RESET</strong>
+          (or unplug it and plug it back in), then let go of BOOT and install again.
+          Afterwards, tap RESET to start ChromaBay.</p>
         <details class="dl-details">
           <summary>What's the “Erase device” checkbox?</summary>
           <p class="hint">The install dialog offers an <strong>Erase device</strong> option — it's a full-chip
